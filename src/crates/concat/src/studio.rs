@@ -851,6 +851,9 @@ pub struct Models {
     pub caption_styles: Rc<VecModel<TextPresetData>>,
     /// The Claude assistant's conversation, a row each.
     pub assistant_items: Rc<VecModel<AssistantItemData>>,
+    /// The models its pickers offer, and a note beside each.
+    pub assistant_models: Rc<VecModel<SharedString>>,
+    pub assistant_model_notes: Rc<VecModel<SharedString>>,
 }
 
 impl Models {
@@ -929,6 +932,8 @@ impl Models {
             font_matches: Rc::new(VecModel::default()),
             caption_styles: Rc::new(VecModel::default()),
             assistant_items: Rc::new(VecModel::default()),
+            assistant_models: Rc::new(VecModel::default()),
+            assistant_model_notes: Rc::new(VecModel::default()),
         }
     }
 }

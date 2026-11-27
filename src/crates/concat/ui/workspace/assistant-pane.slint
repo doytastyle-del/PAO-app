@@ -16,12 +16,18 @@ import { Focus } from "../util.slint";
 import { Button } from "../primitives/modal.slint";
 import { ThinScrollbar } from "../primitives/scrollbar.slint";
 import { ResizeBox } from "../primitives/resize-box.slint";
+import { Select } from "../primitives/select.slint";
 import { Pane, PaneHeader } from "pane.slint";
 import { PaneKind, PaneSwitcher } from "pane-switcher.slint";
 
 export struct AssistantData {
-    /// The model running, by its family's name: "Sonnet".
+    /// The model running, by the full name Claude Code resolved the one
+    /// asked for to ("claude-sonnet-5-5"); empty until a turn has said.
     model: string,
+    /// The model asked for, by its row in the global's `models`.
+    model-choice: int,
+    /// The picker takes a pick: not while a turn runs.
+    can-pick-model: bool,
     /// "Connected", "Starting…", ... beside the model; empty says nothing.
     status: string,
     /// The dot before it: 0 off, 1 connected, 2 starting, 3 a problem.
@@ -60,11 +66,17 @@ export struct AssistantItemData {
 export global Assistant {
     in property <AssistantData> data;
     in property <[AssistantItemData]> items;
+    /// The models the pane's picker and Settings offer, and a note on
+    /// each: one list, from Rust.
+    in property <[string]> models;
+    in property <[string]> model-notes;
 
     callback send(text: string);
     callback stop();
     callback new-chat();
     callback open-settings();
+    /// Another model, from the pane's picker: a new conversation on it.
+    callback model-picked(index: int);
 }
 
 // The conversation's column: wheel-scrolled like every pane body, and held
@@ -261,8 +273,9 @@ export component AssistantPane inherits Pane {
         }
     }
 
-    // Which model, and whether it is connected; under it, the plan's
-    // usage once it is worth a word.
+    // Whether it is connected and the model Claude Code is running, with
+    // the picker for another at the end; under it, the plan's usage once
+    // it is worth a word.
     VerticalLayout {
         padding-left: Theme.pad;
         padding-right: Theme.pad;
@@ -288,12 +301,28 @@ export component AssistantPane inherits Pane {
 
             Text {
                 horizontal-stretch: 1;
-                text: Assistant.data.status == "" ? Assistant.data.model
+                text: Assistant.data.model == "" ? Assistant.data.status
+                    : Assistant.data.status == "" ? Assistant.data.model
                     : Assistant.data.model + " · " + Assistant.data.status;
                 color: Theme.fg-muted;
                 font-size: Theme.fs;
                 vertical-alignment: center;
                 overflow: elide;
+            }
+
+            // At the end, so its list opens back into the pane.
+            VerticalLayout {
+                alignment: center;
+                Select {
+                    width: Math.min(self.natural-width, root.width * 0.55);
+                    flat: true;
+                    snug: true;
+                    options: Assistant.models;
+                    details: Assistant.model-notes;
+                    current: Assistant.data.model-choice;
+                    enabled: Assistant.data.can-pick-model;
+                    changed(index) => { Assistant.model-picked(index); }
+                }
             }
         }
 

@@ -77,6 +77,9 @@ pub enum Notice {
     NewProject(String),
     /// A message could not be handed to the process.
     NotSent(String),
+    /// A new conversation, on the model of this name: the person chose
+    /// another.
+    ModelChanged(String),
 }
 
 /// How a turn failed, as the CLI put it.
@@ -304,6 +307,12 @@ impl Chat {
         Effect::None
     }
 
+    /// Whether the person has asked anything in this conversation: until
+    /// then the pane still shows its invitation, whatever notice is there.
+    pub fn asked(&self) -> bool {
+        self.items.iter().any(|item| matches!(item, Item::User(_)))
+    }
+
     /// The whole reply so far, the text of every reply joined: what a test
     /// or the smoke run reads back.
     pub fn replies(&self) -> String {
@@ -464,6 +473,11 @@ fn notice_row(notice: &Notice, usage: Option<&Usage>, now: u64) -> Row {
             Tone::Info,
         ),
         Notice::NotSent(why) => row(t("assistant.notSent"), short(why), Tone::Error),
+        Notice::ModelChanged(name) => row(
+            tf("assistant.modelChanged", &[name]),
+            String::new(),
+            Tone::Info,
+        ),
     }
 }
 

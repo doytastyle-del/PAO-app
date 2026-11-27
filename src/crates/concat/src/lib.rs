@@ -686,6 +686,10 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         editor.set_caption_languages(ModelRc::from(models.caption_languages.clone()));
         app.global::<Assistant>()
             .set_items(ModelRc::from(models.assistant_items.clone()));
+        app.global::<Assistant>()
+            .set_models(ModelRc::from(models.assistant_models.clone()));
+        app.global::<Assistant>()
+            .set_model_notes(ModelRc::from(models.assistant_model_notes.clone()));
         app.global::<Speech>()
             .set_models(ModelRc::from(models.speech_models.clone()));
         app.global::<Speech>()
@@ -2494,6 +2498,11 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     app.on_settings_assistant_model_changed(on_window!(|state, index: i32| {
         state.handle(Msg::Settings(SettingsMsg::AssistantModelChanged(index)));
     }));
+    app.on_settings_assistant_model_id_edited(on_window!(|state, text: SharedString| {
+        state.handle(Msg::Settings(SettingsMsg::AssistantModelIdEdited(
+            text.to_string(),
+        )));
+    }));
     app.on_settings_assistant_path_edited(on_window!(|state, text: SharedString| {
         state.handle(Msg::Settings(SettingsMsg::AssistantPathEdited(
             text.to_string(),
@@ -2754,6 +2763,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         }));
         assistant.on_open_settings(on_window!(|state| {
             state.handle(Msg::Assistant(AssistantMsg::OpenSettings));
+        }));
+        assistant.on_model_picked(on_window!(|state, index: i32| {
+            state.handle(Msg::Assistant(AssistantMsg::ModelPicked(index)));
         }));
     }
 

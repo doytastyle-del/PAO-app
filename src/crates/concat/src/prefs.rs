@@ -412,9 +412,15 @@ pub const DEFAULT_LISTEN: &str = "127.0.0.1:7420";
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AssistantPrefs {
-    /// `sonnet`, `opus` or `haiku`; empty is Sonnet, which spends the
-    /// plan's limit slowest of the two that edit well.
+    /// One of Claude Code's model aliases the assistant offers
+    /// (`crate::panes::assistant::MODELS`): `sonnet`, `opus`, `opusplan`,
+    /// `haiku`, `fable` or `default`. Empty, or one no longer offered, is
+    /// Sonnet, which spends the plan's limit slowest of those that edit
+    /// well.
     pub model: String,
+    /// A full model ID typed in Settings (`claude-sonnet-5`), used in place
+    /// of `model` while it holds one. Empty uses `model`.
+    pub model_id: String,
     /// The `claude` program to run. Empty looks for it where it installs.
     pub claude_path: String,
 }

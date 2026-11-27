@@ -186,11 +186,21 @@ fn make(
     }
 
     studio.prefs.assistant.claude_path = claude.to_string_lossy().into_owned();
-    studio.prefs.assistant.model = if real {
+    // An alias of the pane's, or a full model ID.
+    let model = if real {
         std::env::var("CONCAT_SMOKE_MODEL").unwrap_or_else(|_| "haiku".to_owned())
     } else {
         String::new()
     };
+    let alias = crate::panes::assistant::MODELS
+        .iter()
+        .any(|choice| choice.alias == model);
+    if alias || model.is_empty() {
+        studio.prefs.assistant.model = model;
+        studio.prefs.assistant.model_id.clear();
+    } else {
+        studio.prefs.assistant.model_id = model;
+    }
     studio.handle(Msg::Assistant(AssistantMsg::Open));
     if !studio.dock.contains(crate::ui::PaneKind::Assistant) && !studio.compact {
         fail("the assistant's pane is not in the dock");

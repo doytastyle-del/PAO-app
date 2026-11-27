@@ -54,11 +54,56 @@ use chat::{Chat, Effect, Notice, RowKind, Step, Tone};
 /// exports, and nowhere else.
 pub const EXPORTS: &str = "exports";
 
-/// The models Settings offers, in its order: the CLI's name, and the
-/// name the pane shows. Sonnet first and the default: an assistant turn
+/// A model the assistant offers: Claude Code's alias for it, as its
+/// `--model` takes it, and its name and a note on it in the interface's
+/// language.
+pub struct ModelChoice {
+    pub alias: &'static str,
+    pub label: fn() -> String,
+    pub note: fn() -> String,
+}
+
+/// The models Settings and the pane's picker offer, in their order: the
+/// one list of them. Sonnet first and the default: an assistant turn
 /// reads some fifty thousand tokens of tool descriptions, and Sonnet
-/// spends the plan's limit slower than Opus.
-pub const MODELS: [(&str, &str); 3] = [("sonnet", "Sonnet"), ("opus", "Opus"), ("haiku", "Haiku")];
+/// spends the plan's limit slower than Opus. Any other model is a full ID
+/// typed in Settings (`AssistantPrefs::model_id`).
+pub const MODELS: [ModelChoice; 6] = [
+    ModelChoice {
+        alias: "sonnet",
+        label: || t("assistant.modelSonnet"),
+        note: || t("assistant.modelSonnetNote"),
+    },
+    ModelChoice {
+        alias: "opus",
+        label: || t("assistant.modelOpus"),
+        note: || t("assistant.modelOpusNote"),
+    },
+    ModelChoice {
+        alias: "opusplan",
+        label: || t("assistant.modelOpusPlan"),
+        note: String::new,
+    },
+    ModelChoice {
+        alias: "haiku",
+        label: || t("assistant.modelHaiku"),
+        note: || t("assistant.modelHaikuNote"),
+    },
+    ModelChoice {
+        alias: "fable",
+        label: || t("assistant.modelFable"),
+        note: || t("assistant.modelFableNote"),
+    },
+    ModelChoice {
+        alias: "default",
+        label: || t("assistant.modelDefault"),
+        note: String::new,
+    },
+];
+
+/// How long a model ID being typed in Settings waits for the next
+/// keystroke before the conversation starts again on it.
+const MODEL_ID_SETTLE: Duration = Duration::from_millis(900);
 
 /// How long a batch of events waits before it is tried again while the
 /// window's state is borrowed (a native dialog's own loop).
@@ -76,8 +121,17 @@ pub enum AssistantMsg {
     Hidden,
     /// The project on screen changed, or closed.
     ProjectChanged,
-    /// Settings changed what the next conversation runs.
-    SettingsChanged,
+    /// Settings chose another model: an open conversation starts again on
+    /// it.
+    ModelChanged,
+    /// Settings' model ID was typed into: the conversation starts again on
+    /// it once the typing stops.
+    ModelIdEdited,
+    /// The typing stopped, if this is still the latest keystroke.
+    ModelIdSettled(u64),
+    /// The pane's own picker: the model at this row of
+    /// [`model_options`], and a new conversation on it.
+    ModelPicked(i32),
     /// The person's message.
     Send(String),
     /// Stop the turn under way.
@@ -145,8 +199,11 @@ pub struct AssistantPane {
     generation: u64,
     /// The folder of the project the conversation is about.
     project: Option<String>,
-    /// The model the conversation runs, by the CLI's name.
+    /// The model the conversation runs, or is starting on, as `--model`
+    /// takes it: an alias or a full ID.
     model: String,
+    /// Moved on at each keystroke in Settings' model ID.
+    model_edits: u64,
     /// The `claude` last found, for Settings to show.
     pub found: Option<PathBuf>,
     /// Moved on to hand the field the keyboard.
@@ -202,12 +259,28 @@ impl AssistantPane {
                     self.phase = Phase::NoProject;
                 }
             }
-            AssistantMsg::SettingsChanged => {
-                // Nothing said yet is nothing lost: the conversation starts
-                // again on what Settings now says. Otherwise it waits for
-                // the next conversation.
-                if self.open && self.chat.items.is_empty() && !self.chat.running {
-                    self.begin(studio);
+            AssistantMsg::ModelChanged => self.model_changed(studio),
+            AssistantMsg::ModelIdEdited => {
+                // Each keystroke would start Claude Code again: only the
+                // last one does, once the typing has stopped.
+                self.model_edits += 1;
+                let edit = self.model_edits;
+                slint::Timer::single_shot(MODEL_ID_SETTLE, move || {
+                    on_ui(move |studio, _, _| {
+                        studio.handle(Msg::Assistant(AssistantMsg::ModelIdSettled(edit)));
+                    });
+                });
+            }
+            AssistantMsg::ModelIdSettled(edit) => {
+                if edit == self.model_edits {
+                    self.model_changed(studio);
+                }
+            }
+            AssistantMsg::ModelPicked(index) => {
+                if let Some(label) = pick_model(&mut studio.prefs.assistant, index) {
+                    log::info!("assistant: the model picked in the pane, {label}");
+                    studio.prefs.save(&studio.host.dirs);
+                    self.model_changed(studio);
                 }
             }
             AssistantMsg::Send(text) => self.send(&text),
@@ -295,6 +368,7 @@ impl AssistantPane {
             return;
         };
         self.project = Some(project);
+        self.model = wanted_model(&studio.prefs.assistant);
         self.phase = Phase::Starting;
         let generation = self.generation;
         let configured = Some(studio.prefs.assistant.claude_path.trim())
@@ -328,7 +402,7 @@ impl AssistantPane {
         let started = start_server(studio, &project).and_then(|(address, token, exports)| {
             let exe = std::env::current_exe()
                 .map_err(|error| format!("could not find this program's own file: {error}"))?;
-            let model = model_of(&studio.prefs.assistant.model).to_owned();
+            let model = self.model.clone();
             let mut config = Config::new(claude, model.clone(), folder(&studio.host.dirs));
             config.mcp = Some(McpServer::window(exe, address.to_string(), token));
             config.system_prompt = Some(system_prompt(
@@ -353,7 +427,6 @@ impl AssistantPane {
                     session.pid()
                 );
                 self.session = Some(session);
-                self.model = model;
                 self.phase = Phase::Ready;
             }
             Err(error) => {
@@ -376,6 +449,24 @@ impl AssistantPane {
         }
         self.chat.running = false;
         self.phase = Phase::Idle;
+    }
+
+    /// The model the person wants is another than the one the conversation
+    /// runs: Claude Code takes its model as it starts, so the conversation
+    /// starts again on it, and says so. A closed pane, or one with no
+    /// project, starts on it when there is something to start.
+    fn model_changed(&mut self, studio: &mut Studio) {
+        let wanted = wanted_model(&studio.prefs.assistant);
+        if !self.open || self.phase == Phase::NoProject {
+            return;
+        }
+        if wanted == self.model && matches!(self.phase, Phase::Starting | Phase::Ready) {
+            return;
+        }
+        log::info!("assistant: a new conversation on {wanted}");
+        self.chat.clear();
+        self.chat.notice(Notice::ModelChanged(model_name(&wanted)));
+        self.begin(studio);
     }
 
     fn send(&mut self, text: &str) {
@@ -415,11 +506,7 @@ impl AssistantPane {
 
     /// The assistant as the pane shows it.
     pub fn data(&self, studio: &Studio) -> AssistantData {
-        let model = if self.model.is_empty() {
-            model_of(&studio.prefs.assistant.model)
-        } else {
-            self.model.as_str()
-        };
+        let (_, _, model_choice) = model_options(&studio.prefs.assistant);
         let (status, state) = match &self.phase {
             Phase::Idle | Phase::NoProject => (String::new(), 0),
             Phase::Starting => (t("assistant.starting"), 2),
@@ -433,7 +520,11 @@ impl AssistantPane {
             _ => (String::new(), String::new(), false, false),
         };
         AssistantData {
-            model: model_label(model).into(),
+            // The model Claude Code resolved the asked-for one to, once a
+            // turn has said; the picker beside it names what was asked for.
+            model: self.chat.model.clone().unwrap_or_default().into(),
+            model_choice,
+            can_pick_model: !self.chat.running,
             status: status.into(),
             state,
             warning: self.chat.usage_warning(now()).unwrap_or_default().into(),
@@ -444,7 +535,7 @@ impl AssistantPane {
             problem_body: body.into(),
             can_retry: retry,
             can_open_settings: settings,
-            empty: self.chat.items.is_empty(),
+            empty: !self.chat.asked() && !self.chat.running,
             focus: self.focus,
         }
     }
@@ -485,6 +576,15 @@ impl Studio {
         app.global::<crate::ui::Assistant>()
             .set_data(self.assistant.data(self));
         sync(&models.assistant_items, self.assistant.rows());
+        let (labels, notes, _) = model_options(&self.prefs.assistant);
+        sync(
+            &models.assistant_models,
+            labels.into_iter().map(Into::into).collect(),
+        );
+        sync(
+            &models.assistant_model_notes,
+            notes.into_iter().map(Into::into).collect(),
+        );
     }
 
     /// After the assistant was opened or closed, or the window widened out
@@ -770,21 +870,82 @@ pub fn sweep(folder: &Path, pid: u32, now: SystemTime) -> usize {
     removed
 }
 
-/// The CLI's name for the model Settings chose.
+/// The alias of the model chosen from [`MODELS`]: Sonnet for none, or for
+/// one no longer offered, so every preference saved before still reads.
 pub fn model_of(chosen: &str) -> &'static str {
     MODELS
         .iter()
-        .find(|(name, _)| *name == chosen)
-        .map_or(MODELS[0].0, |(name, _)| name)
+        .find(|model| model.alias == chosen)
+        .map_or(MODELS[0].alias, |model| model.alias)
 }
 
-/// The name the pane shows for a model: the family's, for one Settings
-/// offers.
-fn model_label(model: &str) -> String {
+/// Whether `id` can be a model ID for `--model`: letters and digits and
+/// the marks model IDs are written with (`claude-sonnet-5`,
+/// `claude-opus-4-1@20250805`, `sonnet[1m]`, a Bedrock profile's ARN), and
+/// not a flag.
+pub fn valid_model_id(id: &str) -> bool {
+    id.len() <= 200
+        && id.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-._:/@[]".contains(c))
+}
+
+/// The model ID typed in Settings, when it is one.
+fn model_id(prefs: &crate::prefs::AssistantPrefs) -> Option<&str> {
+    Some(prefs.model_id.trim()).filter(|id| !id.is_empty() && valid_model_id(id))
+}
+
+/// The model the next conversation runs, as `--model` takes it: the ID
+/// typed in Settings, when there is one, or the alias chosen.
+pub fn wanted_model(prefs: &crate::prefs::AssistantPrefs) -> String {
+    model_id(prefs).map_or_else(|| model_of(&prefs.model).to_owned(), str::to_owned)
+}
+
+/// The models a picker offers, its names and its notes in the interface's
+/// language, and the row of the one in use: [`MODELS`], then the ID typed
+/// in Settings when there is one, which is then the one in use.
+pub fn model_options(prefs: &crate::prefs::AssistantPrefs) -> (Vec<String>, Vec<String>, i32) {
+    let mut labels: Vec<String> = MODELS.iter().map(|model| (model.label)()).collect();
+    let mut notes: Vec<String> = MODELS.iter().map(|model| (model.note)()).collect();
+    let current = match model_id(prefs) {
+        Some(id) => {
+            labels.push(id.to_owned());
+            notes.push(t("assistant.modelCustomNote"));
+            MODELS.len()
+        }
+        None => {
+            let alias = model_of(&prefs.model);
+            MODELS
+                .iter()
+                .position(|model| model.alias == alias)
+                .unwrap_or(0)
+        }
+    };
+    (labels, notes, current as i32)
+}
+
+/// The model at row `index` of [`model_options`], put in `prefs`. One of
+/// [`MODELS`] is chosen in place of an ID typed in Settings, so the ID is
+/// let go: it would otherwise still be the one used. The model's name, for
+/// the log, when anything changed.
+pub fn pick_model(prefs: &mut crate::prefs::AssistantPrefs, index: i32) -> Option<String> {
+    let model = MODELS.get(usize::try_from(index).ok()?)?;
+    if model_id(prefs).is_none() && model_of(&prefs.model) == model.alias {
+        return None;
+    }
+    prefs.model = model.alias.to_owned();
+    prefs.model_id.clear();
+    Some(model.alias.to_owned())
+}
+
+/// A model as the conversation names it: one of [`MODELS`] by its name,
+/// any other by its ID.
+fn model_name(model: &str) -> String {
     MODELS
         .iter()
-        .find(|(name, _)| *name == model)
-        .map_or_else(|| model.to_owned(), |(_, label)| (*label).to_owned())
+        .find(|choice| choice.alias == model)
+        .map_or_else(|| model.to_owned(), |choice| (choice.label)())
 }
 
 /// The language the interface is in, as the model is told to reply in it.
@@ -903,7 +1064,9 @@ pub fn activity(msg: &AssistantMsg) -> Option<(log::Level, String)> {
         AssistantMsg::Shown => (Info, "assistant: put in the dock".to_owned()),
         AssistantMsg::Hidden => (Info, "assistant: closed".to_owned()),
         AssistantMsg::ProjectChanged => (Debug, "assistant: the project changed".to_owned()),
-        AssistantMsg::SettingsChanged => (Debug, "assistant: settings changed".to_owned()),
+        AssistantMsg::ModelChanged => (Debug, "assistant: the model changed".to_owned()),
+        AssistantMsg::ModelIdEdited | AssistantMsg::ModelIdSettled(_) => return None,
+        AssistantMsg::ModelPicked(index) => (Info, format!("assistant: model {index} picked")),
         AssistantMsg::Stop => (Info, "assistant: stopped the turn".to_owned()),
         AssistantMsg::NewChat => (Info, "assistant: new conversation".to_owned()),
         AssistantMsg::OpenSettings => (Info, "assistant: settings asked for".to_owned()),
@@ -914,14 +1077,90 @@ pub fn activity(msg: &AssistantMsg) -> Option<(log::Level, String)> {
 mod tests {
     use super::*;
 
+    use crate::prefs::AssistantPrefs;
+
+    fn prefs(model: &str, model_id: &str) -> AssistantPrefs {
+        AssistantPrefs {
+            model: model.to_owned(),
+            model_id: model_id.to_owned(),
+            ..AssistantPrefs::default()
+        }
+    }
+
     #[test]
     fn sonnet_is_the_model_unless_another_is_chosen() {
         assert_eq!(model_of(""), "sonnet");
         assert_eq!(model_of("nonsense"), "sonnet");
-        assert_eq!(model_of("opus"), "opus");
-        assert_eq!(model_of("haiku"), "haiku");
-        assert_eq!(model_label("sonnet"), "Sonnet");
-        assert_eq!(model_label("claude-x"), "claude-x");
+        for alias in ["sonnet", "opus", "opusplan", "haiku", "fable", "default"] {
+            assert_eq!(model_of(alias), alias);
+        }
+        assert_eq!(model_name("claude-x"), "claude-x");
+    }
+
+    #[test]
+    fn preferences_saved_before_the_model_id_still_read() {
+        for model in ["sonnet", "opus", "haiku"] {
+            let text =
+                format!(r#"{{"assistant":{{"model":"{model}","claudePath":"/bin/claude"}}}}"#);
+            let read: crate::prefs::Preferences = serde_json::from_str(&text).unwrap();
+            assert_eq!(read.assistant.model, model);
+            assert_eq!(read.assistant.model_id, "");
+            assert_eq!(read.assistant.claude_path, "/bin/claude");
+            assert_eq!(wanted_model(&read.assistant), model);
+        }
+    }
+
+    #[test]
+    fn a_typed_model_id_comes_before_the_choice_and_is_a_row_of_its_own() {
+        assert_eq!(wanted_model(&prefs("opus", "")), "opus");
+        assert_eq!(
+            wanted_model(&prefs("opus", " claude-sonnet-5 ")),
+            "claude-sonnet-5"
+        );
+        // Not an ID: the choice stands.
+        assert_eq!(wanted_model(&prefs("opus", "--dangerously")), "opus");
+        assert_eq!(wanted_model(&prefs("opus", "a b")), "opus");
+
+        let (labels, notes, current) = model_options(&prefs("haiku", ""));
+        assert_eq!((labels.len(), notes.len()), (MODELS.len(), MODELS.len()));
+        assert_eq!(current, 3);
+        let (labels, notes, current) = model_options(&prefs("haiku", "claude-sonnet-5"));
+        assert_eq!(labels.len(), MODELS.len() + 1);
+        assert_eq!(notes.len(), labels.len());
+        assert_eq!(labels.last().map(String::as_str), Some("claude-sonnet-5"));
+        assert_eq!(current as usize, MODELS.len());
+    }
+
+    #[test]
+    fn picking_a_model_lets_a_typed_id_go_and_the_same_one_changes_nothing() {
+        let mut chosen = prefs("sonnet", "");
+        assert_eq!(pick_model(&mut chosen, 0), None, "already Sonnet");
+        assert_eq!(pick_model(&mut chosen, 1).as_deref(), Some("opus"));
+        assert_eq!(chosen, prefs("opus", ""));
+        let mut typed = prefs("opus", "claude-sonnet-5");
+        // The ID's own row, and a row past the list: nothing.
+        assert_eq!(pick_model(&mut typed, MODELS.len() as i32), None);
+        assert_eq!(pick_model(&mut typed, -1), None);
+        assert_eq!(typed, prefs("opus", "claude-sonnet-5"));
+        // The alias it already had is a change while the ID stood before it.
+        assert_eq!(pick_model(&mut typed, 1).as_deref(), Some("opus"));
+        assert_eq!(typed, prefs("opus", ""));
+    }
+
+    #[test]
+    fn model_ids_are_ids_and_never_flags() {
+        for id in [
+            "claude-sonnet-5",
+            "claude-opus-4-1@20250805",
+            "sonnet[1m]",
+            "arn:aws:bedrock:us-east-1:1:inference-profile/us.anthropic.claude",
+            "claude_3.5",
+        ] {
+            assert!(valid_model_id(id), "{id}");
+        }
+        for id in ["", "-x", "--model", "a b", "x;rm", "ý", &"a".repeat(201)] {
+            assert!(!valid_model_id(id), "{id}");
+        }
     }
 
     #[test]

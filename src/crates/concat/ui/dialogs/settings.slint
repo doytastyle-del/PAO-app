@@ -14,6 +14,7 @@ import { Select } from "../primitives/select.slint";
 import { PaneScroll } from "../workspace/pane.slint";
 import { HairlineSplitter } from "../workspace/splitter.slint";
 import { Editor } from "../editor.slint";
+import { Assistant } from "../workspace/assistant-pane.slint";
 
 // Settings: a fixed-height sheet with a column of pages down the side. The
 // model rows keep two things apart — a downloaded model is a *choice* and so
@@ -122,8 +123,12 @@ export struct SettingsData {
     server-local: bool,
     /// Scripts may edit the project on screen.
     server-live: bool,
-    /// The Claude assistant's model: its row among Sonnet, Opus, Haiku.
-    assistant-model: int,
+    /// A full model ID typed for the Claude assistant, used in place of
+    /// the model chosen while it holds one; the choice itself, and the
+    /// list it is made from, are the Assistant global's.
+    assistant-model-id: string,
+    /// Why the ID as typed is not used; empty when it is, or there is none.
+    assistant-model-id-note: string,
     /// Where Claude Code is, as typed; empty looks for it.
     assistant-path: string,
     /// Where it was last found, for the field's placeholder.
@@ -712,8 +717,10 @@ export component SettingsDialog inherits Sheet {
     callback server-apply();
     callback server-revert();
     callback server-live-changed(on: bool);
-    /// The Claude assistant's two rows: its model, and where Claude Code is.
+    /// The Claude assistant's rows: its model, a model ID in place of it,
+    /// and where Claude Code is.
     callback assistant-model-changed(index: int);
+    callback assistant-model-id-edited(text: string);
     callback assistant-path-edited(text: string);
     /// the Version page: look for the releases, pick one, put it in place
     callback check-updates();
@@ -1648,19 +1655,37 @@ export component SettingsDialog inherits Sheet {
 
                 // The Claude assistant: a server of its own, apart from the
                 // one above, so it has nothing to switch on here - only
-                // which model it runs and where Claude Code is.
+                // which model it runs and where Claude Code is. The models
+                // are the pane's picker's own list, published from Rust.
                 DialogSection {
                     ruled: false;
                     title: I18n.t("settings.assistantModel");
                     hint: I18n.t("settings.assistantHint");
-                    choices: ["Sonnet", "Opus", "Haiku"];
-                    choice-details: [
-                        I18n.t("settings.assistantSonnet"),
-                        I18n.t("settings.assistantOpus"),
-                        I18n.t("settings.assistantHaiku"),
-                    ];
-                    choice: root.data.assistant-model;
+                    choices: Assistant.models;
+                    choice-details: Assistant.model-notes;
+                    choice: Assistant.data.model-choice;
                     chose(index) => { root.assistant-model-changed(index); }
+                }
+
+                DialogSection {
+                    ruled: false;
+                    title: I18n.t("settings.assistantModelId");
+                    hint: I18n.t("settings.assistantModelIdHint");
+
+                    Field {
+                        value: root.data.assistant-model-id;
+                        // A model ID is the same in every language.
+                        placeholder: "claude-sonnet-5";
+                        technical: true;
+                        edited(text) => { root.assistant-model-id-edited(text); }
+                    }
+
+                    if root.data.assistant-model-id-note != "": Text {
+                        text: root.data.assistant-model-id-note;
+                        color: Theme.danger;
+                        font-size: Theme.fs-sm;
+                        wrap: word-wrap;
+                    }
                 }
 
                 DialogSection {

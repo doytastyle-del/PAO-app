@@ -75,8 +75,11 @@ pub enum SettingsMsg {
     ServerEnabledChanged(bool),
     ServerLiveChanged(bool),
     /// The Claude assistant's model, by its row in
-    /// [`crate::panes::assistant::MODELS`].
+    /// [`crate::panes::assistant::model_options`].
     AssistantModelChanged(i32),
+    /// A full model ID typed for the assistant, used in place of the
+    /// choice while it holds one.
+    AssistantModelIdEdited(String),
     /// Where Claude Code is, typed; empty looks for it.
     AssistantPathEdited(String),
     /// The address half of where the server listens; the port is its own
@@ -479,13 +482,19 @@ impl SettingsPane {
                 Self::apply_download_source(studio);
             }
             SettingsMsg::AssistantModelChanged(index) => {
-                let models = crate::panes::assistant::MODELS;
-                let (name, label) = models[(index.max(0) as usize).min(models.len() - 1)];
-                log::info!("settings: Claude assistant's model {label}");
-                studio.prefs.assistant.model = name.to_owned();
+                use crate::panes::assistant::{AssistantMsg, pick_model};
+                if let Some(model) = pick_model(&mut studio.prefs.assistant, index) {
+                    log::info!("settings: Claude assistant's model {model}");
+                    studio.prefs.save(&studio.host.dirs);
+                    studio.handle(Msg::Assistant(AssistantMsg::ModelChanged));
+                }
+            }
+            SettingsMsg::AssistantModelIdEdited(text) => {
+                log::debug!("settings: Claude assistant's model ID edited");
+                studio.prefs.assistant.model_id = text.trim().to_owned();
                 studio.prefs.save(&studio.host.dirs);
                 studio.handle(Msg::Assistant(
-                    crate::panes::assistant::AssistantMsg::SettingsChanged,
+                    crate::panes::assistant::AssistantMsg::ModelIdEdited,
                 ));
             }
             SettingsMsg::AssistantPathEdited(text) => {
@@ -1291,12 +1300,14 @@ impl SettingsPane {
             },
             server_local: is_loopback(&server_host),
             server_live: studio.prefs.server.live,
-            assistant_model: {
-                let chosen = crate::panes::assistant::model_of(&studio.prefs.assistant.model);
-                crate::panes::assistant::MODELS
-                    .iter()
-                    .position(|(name, _)| *name == chosen)
-                    .unwrap_or(0) as i32
+            assistant_model_id: studio.prefs.assistant.model_id.as_str().into(),
+            assistant_model_id_note: {
+                let id = studio.prefs.assistant.model_id.trim();
+                if id.is_empty() || crate::panes::assistant::valid_model_id(id) {
+                    SharedString::new()
+                } else {
+                    t("settings.assistantModelIdInvalid").into()
+                }
             },
             assistant_path: studio.prefs.assistant.claude_path.as_str().into(),
             assistant_found: studio

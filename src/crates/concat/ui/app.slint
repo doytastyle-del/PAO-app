@@ -423,6 +423,7 @@ export component App inherits Window {
     callback settings-server-revert();
     callback settings-server-live-changed(on: bool);
     callback settings-assistant-model-changed(index: int);
+    callback settings-assistant-model-id-edited(text: string);
     callback settings-assistant-path-edited(text: string);
     callback settings-check-updates();
     callback settings-version-chosen(index: int);
@@ -1027,6 +1028,7 @@ export component App inherits Window {
         server-revert => { root.settings-server-revert(); }
         server-live-changed(on) => { root.settings-server-live-changed(on); }
         assistant-model-changed(index) => { root.settings-assistant-model-changed(index); }
+        assistant-model-id-edited(text) => { root.settings-assistant-model-id-edited(text); }
         assistant-path-edited(text) => { root.settings-assistant-path-edited(text); }
         check-updates => { root.settings-check-updates(); }
         version-chosen(index) => { root.settings-version-chosen(index); }
