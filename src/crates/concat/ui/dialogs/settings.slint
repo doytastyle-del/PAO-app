@@ -989,16 +989,16 @@ export component SettingsDialog inherits Sheet {
                     ruled: false;
                     title: I18n.t("settings.downloads");
                     hint: I18n.t("settings.modelsFetchedFirstTime");
+                    // PAO never offers Concat's own mirror: it is its
+                    // author's server. The order is SourcePreference::ALL's.
                     choices: [
                         I18n.t("settings.automatic"),
-                        I18n.t("settings.concatsMirror"),
                         "hf-mirror.com",
                         I18n.t("settings.originalSource"),
                         I18n.t("settings.customUrl"),
                     ];
                     choice-details: [
                         "",
-                        "github.com",
                         I18n.t("settings.forMainlandChina"),
                         I18n.t("settings.whereEachModelCame"),
                         I18n.t("settings.mirrorOwn"),
@@ -1007,9 +1007,9 @@ export component SettingsDialog inherits Sheet {
                     chose(index) => { root.download-source-changed(index); }
                     // The body is only the custom source's address, so it
                     // folds away for every other choice.
-                    open: root.data.download-source == 4;
+                    open: root.data.download-source == 3;
 
-                    if root.data.download-source == 4: Field {
+                    if root.data.download-source == 3: Field {
                         value: root.data.download-base;
                         placeholder: "https://models.example.com/concat";
                         technical: true;
@@ -1698,83 +1698,22 @@ export component SettingsDialog inherits Sheet {
                             font-weight: Theme.weight-title;
                         }
 
+                        // PAO does not look for updates: Concat's releases
+                        // are not its own, and installing one would put
+                        // Concat in PAO's place. The page says so, and
+                        // whose work PAO is built on.
                         Text {
-                            text: root.data.update-status;
+                            text: I18n.t("settings.paoNoUpdates");
                             color: Theme.fg-muted;
                             font-size: Theme.fs-prose;
                             wrap: word-wrap;
                         }
 
-                        HorizontalLayout {
-                            alignment: start;
-
-                            Button {
-                                label: root.data.checking
-                                    ? I18n.t("settings.checkingForUpdates")
-                                    : I18n.t("settings.checkForUpdates");
-                                enabled: !root.data.checking;
-                                clicked => { root.check-updates(); }
-                            }
-                        }
-                    }
-                }
-
-                DialogSection {
-
-                    ruled: false;
-                    title: I18n.t("settings.switchVersion");
-                    hint: I18n.t("settings.switchVersionNote");
-
-                    VerticalLayout {
-                        spacing: 8px;
-
-                        HorizontalLayout {
-                            spacing: 8px;
-
-                            Select {
-                                horizontal-stretch: 1;
-                                options: root.versions;
-                                details: root.version-details;
-                                current: root.data.version-choice;
-                                placeholder: I18n.t("settings.noReleasesYet");
-                                enabled: root.versions.length > 0 && !root.data.installing;
-                                changed(index) => { root.version-chosen(index); }
-                            }
-
-                            if !root.data.installing: Button {
-                                label: I18n.t("settings.install");
-                                glyph: Glyph.import;
-                                primary: true;
-                                enabled: root.data.can-install;
-                                clicked => { root.install-version(); }
-                            }
-
-                            if root.data.installing: Button {
-                                label: I18n.t("common.cancel");
-                                glyph: Glyph.close;
-                                ghost: true;
-                                clicked => { root.install-cancel(); }
-                            }
-                        }
-
-                        if root.data.install-note != "": Text {
-                            text: root.data.install-note;
+                        Text {
+                            text: I18n.t("settings.paoBasedOn");
                             color: Theme.fg-muted;
                             font-size: Theme.fs-prose;
                             wrap: word-wrap;
-                        }
-
-                        if root.data.installing: VerticalLayout {
-                            spacing: 6px;
-
-                            Progress { value: root.data.install-progress; }
-
-                            Text {
-                                text: root.data.install-transferred;
-                                color: Theme.fg-muted;
-                                font-family: Theme.font-technical;
-                                font-size: Theme.fs-sm;
-                            }
                         }
                     }
                 }

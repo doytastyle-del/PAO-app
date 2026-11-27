@@ -737,6 +737,11 @@ impl SettingsPane {
     /// Asks GitHub for the releases on a worker; the answer comes back as
     /// [`SettingsMsg::UpdatesFetched`].
     fn check_updates(&mut self) {
+        // PAO asks no one for releases; see `updates::CHECKS`.
+        if !updates::CHECKS {
+            self.update_status = t("settings.paoNoUpdates");
+            return;
+        }
         if self.checking {
             return;
         }
@@ -1413,9 +1418,8 @@ const LOG_LEVEL_NAMES: [&str; 5] = ["Errors only", "Warnings", "Normal", "Debug"
 
 /// The download sources as the sheet names them, in
 /// [`SourcePreference::ALL`]'s order, for the log's line.
-const DOWNLOAD_SOURCE_NAMES: [&str; 5] = [
+const DOWNLOAD_SOURCE_NAMES: [&str; 4] = [
     "Automatic",
-    "Concat's mirror",
     "hf-mirror.com",
     "Original source",
     "Custom URL",
