@@ -64,6 +64,8 @@ pub enum CaptionsMsg {
     LanguageChanged(i32),
     PlacementChanged(i32),
     SizeChanged(i32),
+    /// Row in Length: 0 a whole line, 1 a short run of words, 2 one word.
+    LengthChanged(i32),
     /// Run the pass the sheet describes.
     Begin,
     Cancel,
@@ -132,6 +134,10 @@ pub struct CaptionsPane {
     pub placement: usize,
     /// 0 small, 1 medium, 2 large.
     pub size: usize,
+    /// How much each caption holds, as Length's row: 0 a whole line, 1 a
+    /// short run of words (the first time, as short videos caption
+    /// speech), 2 one word. Kept from one opening of the sheet to the next.
+    pub length: Option<usize>,
     pub running: bool,
     /// Where the running transcription runs: raised while it is in a
     /// worker of its own, down while it is in this process, through the
@@ -222,6 +228,9 @@ impl CaptionsPane {
                 self.placement = (index.max(0) as usize).min(2);
             }
             CaptionsMsg::SizeChanged(index) => self.size = (index.max(0) as usize).min(2),
+            CaptionsMsg::LengthChanged(index) => {
+                self.length = Some((index.max(0) as usize).min(2));
+            }
             CaptionsMsg::Begin => {
                 if self.from_voice {
                     self.run_sound(studio);
@@ -257,13 +266,15 @@ impl CaptionsPane {
                         };
                         let look = subject.look;
                         let (base, font) = caption_base(studio);
+                        let length = self.length.unwrap_or(SHORT_RUNS);
                         let cues: Vec<CaptionCue> = segments
-                            .into_iter()
+                            .iter()
                             .filter(|segment| !segment.text.trim().is_empty())
-                            .map(|segment| CaptionCue {
-                                start: subject.start + segment.start / subject.speed,
-                                duration: ((segment.end - segment.start) / subject.speed).max(0.2),
-                                text: segment.text.trim().to_owned(),
+                            .flat_map(|segment| caption_runs(segment, length))
+                            .map(|run| CaptionCue {
+                                start: subject.start + run.start / subject.speed,
+                                duration: ((run.end - run.start) / subject.speed).max(0.2),
+                                text: run.text,
                             })
                             .collect();
                         let count = cues.len();
@@ -515,6 +526,7 @@ impl CaptionsPane {
             ),
             placement: 0,
             size: 1,
+            length: self.length,
             timings: std::mem::take(&mut self.timings),
             shown: self.shown,
             ..CaptionsPane::default()
@@ -737,6 +749,7 @@ impl CaptionsPane {
             language_fixed: english_only,
             placement: self.placement as i32,
             size: self.size as i32,
+            length: self.length.unwrap_or(SHORT_RUNS) as i32,
             running: self.running,
             progress: self.pace.floor,
             ceiling: self.pace.ceiling,
@@ -784,6 +797,48 @@ fn opening_language(remembered: Option<&str>, chosen: bool, interface: &str) -> 
         .next()
         .is_some_and(|language| language.eq_ignore_ascii_case("vi"));
     (!chosen && vietnamese).then(|| "vi".to_owned())
+}
+
+/// Length's row for a short run of words: what the sheet opens on the
+/// first time.
+const SHORT_RUNS: usize = 1;
+
+/// The captions one line of speech becomes, in seconds of the window: the
+/// whole line for Length's row 0; for row 1 runs of at most four words
+/// and some twenty letters, as short videos caption speech; for row 2 one
+/// word each. Words are the line's own times where whisper kept them, its
+/// span shared by length where it did not. Each run ends where the next
+/// begins at the latest, so a short word padded to a readable length does
+/// not stand over the next.
+fn caption_runs(segment: &Segment, length: usize) -> Vec<concat_speech::words::Word> {
+    use concat_speech::words::{Word, chunk_words, share_by_length};
+    let text = segment.text.trim();
+    if length == 0 {
+        return vec![Word {
+            start: segment.start,
+            end: segment.end,
+            text: text.to_owned(),
+        }];
+    }
+    let words = if segment.words.is_empty() {
+        let texts: Vec<String> = text.split_whitespace().map(str::to_owned).collect();
+        share_by_length(&texts, segment.start, segment.end)
+    } else {
+        segment.words.clone()
+    };
+    let (max_words, max_chars) = if length == 1 {
+        (4, 22)
+    } else {
+        (1, usize::MAX)
+    };
+    let mut runs = chunk_words(&words, max_words, max_chars);
+    for index in 1..runs.len() {
+        let next = runs[index].start;
+        if runs[index - 1].end > next {
+            runs[index - 1].end = next;
+        }
+    }
+    runs
 }
 
 /// The language at row `index` of the list; `None` for "Auto-detect" and
@@ -1175,6 +1230,36 @@ mod tests {
             opening_language(Some("id"), true, "en").as_deref(),
             Some("id")
         );
+    }
+
+    /// A line becomes itself, runs of at most four words, or one word a
+    /// caption, in order, each ending where the next begins at the latest.
+    #[test]
+    fn a_line_is_cut_into_short_runs_or_words_as_length_asks() {
+        use super::caption_runs;
+        let line = concat_speech::transcribe::Segment {
+            start: 1.0,
+            end: 5.0,
+            text: "Hôm nay mình giới thiệu sản phẩm mới".to_owned(),
+            words: Vec::new(),
+        };
+        let whole = caption_runs(&line, 0);
+        assert_eq!(whole.len(), 1);
+        assert_eq!((whole[0].start, whole[0].end), (1.0, 5.0));
+        let short = caption_runs(&line, 1);
+        assert!(short.len() >= 2);
+        assert!(short.iter().all(|run| run.text.split(' ').count() <= 4));
+        let joined: Vec<&str> = short.iter().flat_map(|run| run.text.split(' ')).collect();
+        assert_eq!(joined, line.text.split(' ').collect::<Vec<_>>());
+        let words = caption_runs(&line, 2);
+        assert_eq!(words.len(), 8);
+        assert!(
+            words
+                .windows(2)
+                .all(|pair| pair[0].end <= pair[1].start + 1e-12)
+        );
+        assert_eq!(words.first().map(|w| w.start), Some(1.0));
+        assert_eq!(words.last().map(|w| w.end), Some(5.0));
     }
 
     #[test]

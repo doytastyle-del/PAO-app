@@ -871,6 +871,12 @@ pub struct Segment {
     pub end: f64,
     /// What was said.
     pub text: String,
+    /// Its words and when each was said, in seconds of the window like the
+    /// line's: whisper's own times where it kept them, the line's span
+    /// shared by length where it did not. What short captions and a word
+    /// highlight are cut from; never written into a project.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub words: Vec<crate::words::Word>,
 }
 
 /// What to transcribe.
@@ -1246,6 +1252,8 @@ impl Transcriber {
         params.set_print_progress(false);
         params.set_print_realtime(false);
         params.set_print_timestamps(false);
+        // Each token's own span, for the words of a line (`crate::words`).
+        params.set_token_timestamps(true);
         params.set_suppress_blank(true);
         // Non-speech tokens are left to whisper: "[Music]", "(tepuk
         // tangan)" and "♪" are how it says what it hears is not words,
@@ -1319,7 +1327,36 @@ impl Transcriber {
             if recipe.prune {
                 text = unloop(&text);
             }
-            keep_segment(start, end, text)
+            // The line's words, from its tokens' bytes (a letter can be cut
+            // across two) and their times; special tokens sit past
+            // end-of-text. A line `unloop` shortened no longer matches its
+            // tokens, so its words share its span by length instead.
+            let tokens: Vec<crate::words::Token> = (0..segment.n_tokens())
+                .filter_map(|index| segment.get_token(index))
+                .filter(|token| token.token_data().id < eot)
+                .filter_map(|token| {
+                    let data = token.token_data();
+                    let bytes = token.to_bytes().ok()?.to_vec();
+                    let span = (data.t1 > data.t0 && data.t0 >= 0).then(|| {
+                        (
+                            reel.to_source(data.t0 as f64 / 100.0),
+                            reel.to_source(data.t1 as f64 / 100.0),
+                        )
+                    });
+                    Some(crate::words::Token { bytes, span })
+                })
+                .collect();
+            let mut words = crate::words::words_from_tokens(&tokens);
+            let same_words = words
+                .iter()
+                .map(|word| word.text.as_str())
+                .eq(text.split_whitespace());
+            if !same_words {
+                let texts: Vec<String> = text.split_whitespace().map(str::to_owned).collect();
+                words = crate::words::share_by_length(&texts, start, end);
+            }
+            let words = crate::words::timed(words, start, end);
+            keep_segment(start, end, text).map(|line| Segment { words, ..line })
         });
         let lines: Vec<Segment> = lines.collect();
         Ok(if recipe.prune {
@@ -1367,7 +1404,12 @@ fn keep_segment(start: f64, end: f64, text: String) -> Option<Segment> {
     if direction || !text.chars().any(char::is_alphanumeric) {
         return None;
     }
-    (end > start).then_some(Segment { start, end, text })
+    (end > start).then_some(Segment {
+        start,
+        end,
+        text,
+        words: Vec::new(),
+    })
 }
 
 /// Whisper's own lines for what is not speech: a window it gives better
@@ -1981,6 +2023,7 @@ mod tests {
             start,
             end: start + 1.0,
             text: text.to_owned(),
+            words: Vec::new(),
         };
         let kept = drop_repeats(vec![
             line(0.0, "Yes."),

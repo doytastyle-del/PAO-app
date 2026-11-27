@@ -66,6 +66,9 @@ export struct CaptionsSheetData {
     placement: int,
     /// 0 Small, 1 Medium, 2 Large
     size: int,
+    /// How much each caption holds: 0 a whole line, 1 a short run of
+    /// words, 2 one word.
+    length: int,
     running: bool,
     /// 0..1: where the transcription surely is.
     progress: float,
@@ -102,6 +105,7 @@ export component CaptionsForm inherits VerticalLayout {
     callback language-changed(index: int);
     callback placement-changed(index: int);
     callback size-changed(index: int);
+    callback length-changed(index: int);
     callback begin();
     callback cancel();
     callback import-srt();
@@ -257,6 +261,21 @@ export component CaptionsForm inherits VerticalLayout {
                 }
             }
 
+            // How much each caption holds: whisper's whole line, a short
+            // run of words as short videos caption speech, or one word.
+            DialogRow {
+                label: I18n.t("captions.length");
+                SegmentedControl {
+                    options: [
+                        I18n.t("captions.lengthLine"),
+                        I18n.t("captions.lengthShort"),
+                        I18n.t("captions.lengthWord"),
+                    ];
+                    current: root.data.length;
+                    changed(index) => { root.length-changed(index); }
+                }
+            }
+
             Text {
                 text: root.from-voice
                     ? I18n.t("captions.oneTitlePerPhrase")
@@ -406,6 +425,7 @@ export component CaptionsDialog inherits Modal {
     callback language-changed(index: int);
     callback placement-changed(index: int);
     callback size-changed(index: int);
+    callback length-changed(index: int);
     callback begin();
     callback cancel();
     callback import-srt();
@@ -428,6 +448,7 @@ export component CaptionsDialog inherits Modal {
         language-changed(index) => { root.language-changed(index); }
         placement-changed(index) => { root.placement-changed(index); }
         size-changed(index) => { root.size-changed(index); }
+        length-changed(index) => { root.length-changed(index); }
         begin => { root.begin(); }
         cancel => { root.cancel(); }
         import-srt => { root.import-srt(); }

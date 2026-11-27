@@ -30,6 +30,7 @@ pub mod isolate;
 pub mod silence;
 pub mod transcribe;
 pub mod tts;
+pub mod words;
 pub mod vi_text;
 pub mod vits;
 #[cfg(feature = "isolate")]

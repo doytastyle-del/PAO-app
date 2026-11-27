@@ -19,7 +19,7 @@
 | 3 | Whisper large-v3-turbo, mặc định phụ đề `vi` | xong; turbo sai 7,5% từ trên FLEURS tiếng Việt, `small` sai khoảng 25% |
 | 4 | Font và mẫu chữ đủ dấu tiếng Việt | xong: 4 font OFL, mượn font theo cả từ, kệ 7 mẫu "Tiếng Việt" |
 | 5 | Đọc hàng loạt phụ đề thành giọng | chưa |
-| 6 | Mốc thời gian từng chữ, phụ đề cụm ngắn kiểu TikTok | chưa |
+| 6 | Mốc thời gian từng chữ, phụ đề cụm ngắn kiểu TikTok | xong: mốc từng từ từ token Whisper (ghép theo byte, đúng chữ có dấu); bảng Phụ đề có Độ dài: Cả câu / Cụm ngắn (mặc định) / Từng từ |
 | 7 | Hiệu ứng chữ karaoke, hiện dần | chưa |
 | 8 | Tự cắt khoảng lặng | xong: lệnh `keepSpans`, dò tiếng nói bằng Silero, `clips.cutSilences` cho API và Trợ lý, nút trong Thuộc tính › Âm thanh |
 
