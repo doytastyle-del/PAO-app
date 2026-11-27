@@ -124,6 +124,12 @@ pub struct StartPane {
     /// on screen.
     pub composing: bool,
     pub name: String,
+    /// The untitled name, in the language it was read in, that `name` was
+    /// made up from. The language can change before the next Compose -
+    /// the pane is made before the remembered one is chosen, and Settings
+    /// opens on the launch screen - and a name made up in the old one is
+    /// still one to move on past, not one somebody typed.
+    untitled: String,
     pub location: String,
     /// Index into [`ASPECTS`].
     pub aspect: usize,
@@ -153,9 +159,11 @@ pub struct StartPane {
 
 impl Default for StartPane {
     fn default() -> Self {
+        let untitled = untitled();
         Self {
             composing: false,
-            name: untitled(),
+            name: untitled.clone(),
+            untitled,
             location: default_location(),
             aspect: 0,
             // 1080p, not the first of the three. The size everything else
@@ -217,26 +225,25 @@ fn untitled() -> String {
     t("common.untitledProject")
 }
 
-/// Whether `name` is one this sheet made up rather than one somebody
-/// typed: "Untitled project", or that with a number after it.
-fn is_untitled(name: &str) -> bool {
-    let untitled = untitled();
+/// Whether `name` is one this sheet made up from `untitled` rather than
+/// one somebody typed: "Untitled project", or that with a number after it.
+fn is_untitled(name: &str, untitled: &str) -> bool {
     let name = name.trim();
     name.is_empty()
-        || name == untitled.as_str()
+        || name == untitled
         || name
-            .strip_prefix(untitled.as_str())
+            .strip_prefix(untitled)
             .and_then(|rest| rest.strip_prefix(' '))
             .is_some_and(|number| number.parse::<u32>().is_ok_and(|n| n >= 2))
 }
 
-/// The first of "Untitled project", "Untitled project 2", ... whose folder
-/// is not `taken`. A second new project in the same place used to be
-/// refused as "already exists" until it was renamed by hand.
+/// The first of "Untitled project", "Untitled project 2", ... - `untitled`
+/// and that numbered - whose folder is not `taken`. A second new project
+/// in the same place used to be refused as "already exists" until it was
+/// renamed by hand.
 /// https://github.com/jub0t/Concat/issues/151
-fn first_free_untitled(taken: impl Fn(&str) -> bool) -> String {
-    let untitled = untitled();
-    std::iter::once(untitled.clone())
+fn first_free_untitled(untitled: &str, taken: impl Fn(&str) -> bool) -> String {
+    std::iter::once(untitled.to_owned())
         .chain((2..).map(|n| format!("{untitled} {n}")))
         .find(|name| !taken(&projects::folder_name(name)))
         .expect("the numbers do not run out")
@@ -249,11 +256,7 @@ impl StartPane {
         match msg {
             StartMsg::Compose => {
                 self.composing = true;
-                // A name somebody typed is kept for next time; one this
-                // sheet made up moves on past the folders already there.
-                if is_untitled(&self.name) {
-                    self.name = self.free_untitled();
-                }
+                self.suggest(untitled());
             }
             StartMsg::Dismiss => {
                 self.composing = false;
@@ -401,7 +404,7 @@ impl StartPane {
     fn create(&mut self, studio: &mut Studio) {
         let name = self.name.trim().to_owned();
         let name = if name.is_empty() {
-            self.free_untitled()
+            self.free_untitled(&untitled())
         } else {
             name
         };
@@ -472,15 +475,28 @@ impl StartPane {
         }
     }
 
-    /// The first untitled name with no folder of that name where the sheet
-    /// says the project goes. Any folder counts, not only a project: a new
-    /// project is not made inside something that is already there.
-    fn free_untitled(&self) -> String {
+    /// The first name made from `untitled` with no folder of that name
+    /// where the sheet says the project goes. Any folder counts, not only a
+    /// project: a new project is not made inside something that is already
+    /// there.
+    fn free_untitled(&self, untitled: &str) -> String {
         let location = self.location.trim();
         if location.is_empty() {
-            return untitled();
+            return untitled.to_owned();
         }
-        first_free_untitled(|folder| Path::new(location).join(folder).exists())
+        first_free_untitled(untitled, |folder| Path::new(location).join(folder).exists())
+    }
+
+    /// The name the sheet offers as it comes up, `untitled` being the
+    /// interface's word for an unnamed project now. A name somebody typed
+    /// is kept for next time; one this sheet made up - in this language or
+    /// the one it was in when it was made up - moves on past the folders
+    /// already there, in this language.
+    fn suggest(&mut self, untitled: String) {
+        if is_untitled(&self.name, &self.untitled) || is_untitled(&self.name, &untitled) {
+            self.name = self.free_untitled(&untitled);
+            self.untitled = untitled;
+        }
     }
 
     /// Whether the frame is typed rather than picked.
@@ -579,19 +595,25 @@ mod tests {
     /// over at the plain name once that is free again.
     #[test]
     fn a_second_untitled_project_gets_a_name_of_its_own() {
-        // The name is the interface's, so the test holds English while it
-        // reads it: another test may choose a language at any moment.
-        let _english = crate::i18n::language_lock();
-        assert_eq!(first_free_untitled(|_| false), "Untitled project");
+        // The untitled name is passed in, not read off the interface's
+        // language, which another test may choose at any moment.
+        let untitled = "Untitled project";
+        assert_eq!(first_free_untitled(untitled, |_| false), "Untitled project");
         let taken = ["Untitled project", "Untitled project 2"];
         assert_eq!(
-            first_free_untitled(|folder| taken.contains(&folder)),
+            first_free_untitled(untitled, |folder| taken.contains(&folder)),
             "Untitled project 3"
         );
         let taken = ["Untitled project 2"];
         assert_eq!(
-            first_free_untitled(|folder| taken.contains(&folder)),
+            first_free_untitled(untitled, |folder| taken.contains(&folder)),
             "Untitled project"
+        );
+        let taken = ["Dự án chưa đặt tên"];
+        assert_eq!(
+            first_free_untitled("Dự án chưa đặt tên", |folder| taken
+                .contains(&folder)),
+            "Dự án chưa đặt tên 2"
         );
     }
 
@@ -664,7 +686,7 @@ mod tests {
     /// Only a name the sheet made up is replaced; a typed one is kept.
     #[test]
     fn only_a_made_up_name_moves_on() {
-        let _english = crate::i18n::language_lock();
+        let untitled = "Untitled project";
         for name in [
             "",
             "  ",
@@ -672,7 +694,7 @@ mod tests {
             "Untitled project 2",
             "Untitled project 41",
         ] {
-            assert!(is_untitled(name), "{name:?}");
+            assert!(is_untitled(name, untitled), "{name:?}");
         }
         for name in [
             "My film",
@@ -681,7 +703,19 @@ mod tests {
             "Untitled projects",
             "Untitled project 2 final",
         ] {
-            assert!(!is_untitled(name), "{name:?}");
+            assert!(!is_untitled(name, untitled), "{name:?}");
+        }
+    }
+
+    /// A pane in `location` whose name was made up from `untitled`, as
+    /// [`StartPane::default`] makes one, without reading the interface's
+    /// language.
+    fn pane_in(location: &Path, untitled: &str) -> StartPane {
+        StartPane {
+            name: untitled.to_owned(),
+            untitled: untitled.to_owned(),
+            location: location.to_string_lossy().into_owned(),
+            ..StartPane::default()
         }
     }
 
@@ -689,14 +723,39 @@ mod tests {
     /// the next free name, not the one that would be refused.
     #[test]
     fn compose_offers_a_name_that_is_free_in_the_location() {
-        let _english = crate::i18n::language_lock();
         let root = std::env::temp_dir().join(format!("concat-untitled-{}", std::process::id()));
         std::fs::create_dir_all(root.join("Untitled project")).unwrap();
-        let pane = StartPane {
-            location: root.to_string_lossy().into_owned(),
-            ..StartPane::default()
-        };
-        assert_eq!(pane.free_untitled(), "Untitled project 2");
+        let mut pane = pane_in(&root, "Untitled project");
+        assert_eq!(pane.free_untitled("Untitled project"), "Untitled project 2");
+        pane.suggest("Untitled project".to_owned());
+        assert_eq!(pane.name, "Untitled project 2");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A name made up in one language - the pane is made before the
+    /// remembered language is chosen, and the language can change in
+    /// Settings on the launch screen - is still a made-up name in the
+    /// next: Compose offers the next free name in the language the
+    /// interface is in now, and keeps a typed one.
+    /// https://github.com/jub0t/Concat/issues/151
+    #[test]
+    fn a_name_made_up_in_another_language_moves_on() {
+        let root = std::env::temp_dir().join(format!("concat-untitled-vi-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("Untitled project")).unwrap();
+        std::fs::create_dir_all(root.join("Dự án chưa đặt tên")).unwrap();
+
+        let mut pane = pane_in(&root, "Untitled project");
+        pane.suggest("Dự án chưa đặt tên".to_owned());
+        assert_eq!(pane.name, "Dự án chưa đặt tên 2");
+
+        // And back: the Vietnamese name it made up moves on in English.
+        pane.suggest("Untitled project".to_owned());
+        assert_eq!(pane.name, "Untitled project 2");
+
+        let mut pane = pane_in(&root, "Untitled project");
+        pane.name = "My film".to_owned();
+        pane.suggest("Dự án chưa đặt tên".to_owned());
+        assert_eq!(pane.name, "My film");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

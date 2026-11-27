@@ -515,9 +515,10 @@ component FormRow inherits Rectangle {
     /// The label over the value rather than beside it: the narrow shape.
     in property <bool> stacked;
 
-    /// The label column. Wide enough for the longest of them at 10px with
-    /// its tracking, which is what keeps every value on one x.
-    property <length> label-w: 84px;
+    /// The label column, the same on every row of the form, which is what
+    /// keeps every value on one x: the form sizes it to its longest label
+    /// in the interface's language. A label longer still wraps.
+    in property <length> label-w: 84px;
     property <length> body-x: root.stacked ? 0px : root.label-w + 20px;
     property <length> body-y: root.stacked ? 30px : 18px;
 
@@ -535,6 +536,7 @@ component FormRow inherits Rectangle {
         font-family: Theme.font-technical;
         font-size: Theme.fs-xs;
         letter-spacing: 0.9px;
+        wrap: word-wrap;
     }
 
     body := VerticalLayout {
@@ -2181,9 +2183,15 @@ export component NewProjectDialog inherits Modal {
     // sheet dismissed out from under a create is a create nobody hears
     // about.
     dismissable: !root.data.busy;
-    // Wide enough for six rates a row, with their readout beside an 84px
-    // label, and no wider than the window less a margin, on a phone.
+    // Wide enough for six rates a row, with their readout beside the
+    // label column, and no wider than the window less a margin, on a phone.
     surface-width: Math.min(640px, root.width - 32px);
+
+    /// The form's label column: as wide as its longest label in the
+    /// interface's language, so every value stands on one x - the 84px
+    /// English needs at the least, and 132px at the most, past which a
+    /// label wraps onto a second line.
+    property <length> label-w: Math.max(84px, Math.min(132px, labels.preferred-width));
 
     // The caret goes to the name each time the sheet comes up, with the
     // name selected, so the default is replaced by typing over it. From
@@ -2200,6 +2208,20 @@ export component NewProjectDialog inherits Modal {
         padding-right: root.narrow ? 18px : 26px;
         padding-top: 16px;
         padding-bottom: 22px;
+
+        // The form's labels one to a line, never drawn and taking no
+        // height: the widest line is the label column this language needs.
+        // Kept in step with the rows below.
+        labels := Text {
+            height: 0px;
+            visible: false;
+            text: I18n.upper("common.name") + "\n" + I18n.upper("start.location")
+                + "\n" + I18n.upper("start.shape") + "\n" + I18n.upper("common.size")
+                + "\n" + I18n.upper("common.frameRate") + "\n" + I18n.upper("start.background");
+            font-family: Theme.font-technical;
+            font-size: Theme.fs-xs;
+            letter-spacing: 0.9px;
+        }
 
         // What the form is for, before the form: the one line a person
         // should read before choosing.
@@ -2239,6 +2261,7 @@ export component NewProjectDialog inherits Modal {
 
         FormRow {
             label: I18n.upper("common.name");
+            label-w: root.label-w;
             stacked: root.narrow;
 
             name-field := PlainInput {
@@ -2255,6 +2278,7 @@ export component NewProjectDialog inherits Modal {
         // anybody can browse to, so the row is not shown.
         if !root.phone: FormRow {
             label: I18n.upper("start.location");
+            label-w: root.label-w;
             stacked: root.narrow;
 
             HorizontalLayout {
@@ -2293,6 +2317,7 @@ export component NewProjectDialog inherits Modal {
 
         FormRow {
             label: I18n.upper("start.shape");
+            label-w: root.label-w;
             stacked: root.narrow;
 
             HorizontalLayout {
@@ -2327,6 +2352,7 @@ export component NewProjectDialog inherits Modal {
 
         FormRow {
             label: I18n.upper("common.size");
+            label-w: root.label-w;
             stacked: root.narrow;
 
             VerticalLayout {
@@ -2401,6 +2427,7 @@ export component NewProjectDialog inherits Modal {
 
         FormRow {
             label: I18n.upper("common.frameRate");
+            label-w: root.label-w;
             stacked: root.narrow;
 
             VerticalLayout {
@@ -2457,6 +2484,7 @@ export component NewProjectDialog inherits Modal {
         // What shows where no picture covers the frame; see CanvasPicker.
         FormRow {
             label: I18n.upper("start.background");
+            label-w: root.label-w;
             last: true;
             stacked: root.narrow;
 

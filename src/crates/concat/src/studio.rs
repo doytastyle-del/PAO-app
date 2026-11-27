@@ -2524,6 +2524,14 @@ impl Studio {
     /// read off disk.
     pub fn new(host: Host) -> Self {
         let prefs = Preferences::load(&host.dirs);
+        // The words first, so everything made from here on is in the
+        // remembered language, or the system's until one is chosen - the
+        // launch sheet's untitled name among them.
+        let locale = match prefs.locale.as_deref() {
+            Some(chosen) => chosen,
+            None => i18n::system(),
+        };
+        i18n::select(locale, &host.dirs);
         let mut start = crate::panes::start::StartPane::default();
         if let Some(location) = prefs.project_location() {
             start.location = location.to_owned();
@@ -2539,9 +2547,6 @@ impl Studio {
         {
             concat_host::logs::set_level(level);
         }
-        // The words first, so everything published from here on is in
-        // the remembered language.
-        i18n::select(prefs.locale.as_deref().unwrap_or(i18n::ENGLISH), &host.dirs);
         let languages = i18n::languages(&host.dirs);
         let recents = projects::recents(&host.dirs.config);
         let text_presets = presets::all(&host.dirs);

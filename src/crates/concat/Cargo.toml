@@ -163,6 +163,11 @@ concat-vision.workspace = true
 # in a file, for the Text inspector's picker and its import button.
 concat-text.workspace = true
 
+# The system's preferred languages: the interface's language until one is
+# chosen (i18n.rs, `system`). The version Slint's core already builds on
+# every platform, so nothing new is compiled for it.
+sys-locale = "0.3"
+
 # Remembered preferences, as a small JSON file in the config directory.
 serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true

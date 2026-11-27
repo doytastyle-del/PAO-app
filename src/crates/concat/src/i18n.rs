@@ -25,6 +25,11 @@
 //! locale's code lays its entries over the shipped ones, so a correction
 //! is a file of the lines that change.
 //!
+//! Until a language is chosen in Settings, the interface is in the
+//! system's: the first of the person's preferred languages that a shipped
+//! locale answers to, else English. A choice, English included, is kept
+//! and wins from then on.
+//!
 //! One lookup is a hash-map read behind a read lock, and the active
 //! catalogue is swapped whole, so changing language is one write and every
 //! string reads it on its next evaluation. A file from before keys, keyed
@@ -48,7 +53,8 @@ pub struct Language {
     pub name: String,
 }
 
-/// The code the interface starts in, and the language of the keys.
+/// The language of the keys, and the interface's when the system asks
+/// for none the app ships.
 pub const ENGLISH: &str = "en";
 
 /// The locales the app ships, as `(code, file)`. `en.json` is the
@@ -198,6 +204,57 @@ pub fn languages(dirs: &AppDirs) -> Vec<Language> {
     added.sort_by(|a, b| a.code.cmp(&b.code));
     out.extend(added);
     out
+}
+
+/// The shipped locale the system asks for: the first of the person's
+/// preferred languages, in the system's order, that one answers to, and
+/// English when none does. What the interface is in until a language is
+/// chosen.
+pub fn system() -> &'static str {
+    sys_locale::get_locales()
+        .find_map(|tag| shipped_for(&tag))
+        .unwrap_or(ENGLISH)
+}
+
+/// The shipped locale a system's language tag reads in: "vi-VN" is `vi`,
+/// "pt-BR" is `pt-BR`, "en-US" is English. Chinese goes by its script -
+/// Traditional is `zh-TW`, Simplified `zh-Hans` - or, with none named, by
+/// its region, as Windows names it ("zh-HK", "zh-CN"). A language shipped
+/// once is that locale whatever the region: "pt-PT" reads Brazilian
+/// Portuguese sooner than English. POSIX's "C" is English: a Linux
+/// session with `LC_MESSAGES=C` or `LC_ALL=C` over a `LANG` in another
+/// language asks for its messages in English, and sys-locale lists the
+/// "C" first. `None` for a language nothing ships.
+fn shipped_for(tag: &str) -> Option<&'static str> {
+    // sys-locale gives BCP 47 on every platform, Linux's environment
+    // included; a POSIX name is read too, for safety, losing its encoding
+    // and modifier: "vi_VN.UTF-8" is "vi-VN".
+    let tag: String = tag
+        .chars()
+        .take_while(|c| *c != '.' && *c != '@')
+        .map(|c| if c == '_' { '-' } else { c })
+        .collect();
+    if tag.eq_ignore_ascii_case("C") || tag.eq_ignore_ascii_case("POSIX") {
+        return Some(ENGLISH);
+    }
+    let shipped = || BUILT_IN.iter().map(|(code, _)| *code);
+    if let Some(code) = shipped().find(|code| code.eq_ignore_ascii_case(&tag)) {
+        return Some(code);
+    }
+    let mut subtags = tag.split('-').filter(|subtag| !subtag.is_empty());
+    let language = subtags.next()?;
+    if language.eq_ignore_ascii_case("zh") {
+        let rest: Vec<&str> = subtags.collect();
+        let named = |name: &str| rest.iter().any(|subtag| subtag.eq_ignore_ascii_case(name));
+        let traditional =
+            named("Hant") || (!named("Hans") && (named("TW") || named("HK") || named("MO")));
+        return Some(if traditional { "zh-TW" } else { "zh-Hans" });
+    }
+    shipped().find(|code| {
+        code.split('-')
+            .next()
+            .is_some_and(|held| held.eq_ignore_ascii_case(language))
+    })
 }
 
 /// Makes `code` the interface's language: the shipped locale of that code,
@@ -425,6 +482,55 @@ mod tests {
         assert_eq!(t("common.export"), "Ausgabe");
         select(ENGLISH, &dirs);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A system's language tag, in BCP 47 as sys-locale gives it on every
+    /// platform (and a POSIX name, read for safety), reads in the shipped
+    /// locale of its language; POSIX's "C" in English; a language nothing
+    /// ships in none.
+    #[test]
+    fn a_system_language_reads_in_its_shipped_locale() {
+        for (tag, code) in [
+            ("vi", Some("vi")),
+            ("vi-VN", Some("vi")),
+            ("vi_VN.UTF-8", Some("vi")),
+            ("de_DE.UTF-8@euro", Some("de")),
+            ("en-US", Some(ENGLISH)),
+            ("en_GB", Some(ENGLISH)),
+            ("pt-BR", Some("pt-BR")),
+            ("pt_BR.UTF-8", Some("pt-BR")),
+            ("pt-PT", Some("pt-BR")),
+            ("zh-Hant-TW", Some("zh-TW")),
+            ("zh-Hant", Some("zh-TW")),
+            ("zh-TW", Some("zh-TW")),
+            ("zh-HK", Some("zh-TW")),
+            ("zh-Hans-CN", Some("zh-Hans")),
+            ("zh-Hans-HK", Some("zh-Hans")),
+            ("zh-CN", Some("zh-Hans")),
+            ("zh_CN.UTF-8", Some("zh-Hans")),
+            ("zh", Some("zh-Hans")),
+            ("az-Latn-AZ", Some("az")),
+            ("FR-ca", Some("fr")),
+            ("C", Some(ENGLISH)),
+            ("C.UTF-8", Some(ENGLISH)),
+            ("POSIX", Some(ENGLISH)),
+            ("sv-SE", None),
+            ("tlh", None),
+            ("", None),
+        ] {
+            let read = shipped_for(tag);
+            assert_eq!(read, code, "{tag:?}");
+            // Every answer is a locale the app ships, the Chinese ones
+            // named by hand included.
+            if let Some(read) = read {
+                assert!(
+                    BUILT_IN.iter().any(|(held, _)| *held == read),
+                    "{tag:?} reads as {read:?}, which is not shipped"
+                );
+            }
+        }
+        // Whatever the system says, the answer is a locale the app ships.
+        assert!(BUILT_IN.iter().any(|(held, _)| *held == system()));
     }
 
     #[test]

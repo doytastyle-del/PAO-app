@@ -1253,6 +1253,7 @@ dependencies = [
  "serde_json",
  "slint",
  "slint-build",
+ "sys-locale",
  "toml",
  "wayland-backend",
  "wayland-client",
