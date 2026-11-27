@@ -1,5 +1,32 @@
 # TODO: tính năng CapCut cho người làm video ngắn Việt Nam
 
+## Trạng thái (cập nhật 2026-11-27, nhánh `vi-capcut`, app tên PAO)
+
+**Đã xong (ngoài danh sách gốc):**
+- Giao diện tiếng Việt hoàn chỉnh; app tự mở theo ngôn ngữ hệ thống.
+- Chế độ sửa trực tiếp (live mode, PR #601 cộng phần gia cố).
+- Khung chat Trợ lý Claude (⌘J) chạy bằng Claude Code của người dùng; chọn được Sonnet, Opus, Opus lên kế hoạch + Sonnet thực hiện, Haiku, Fable, hoặc ID tùy ý.
+- Đổi tên thành PAO; không gọi máy chủ nào của Concat.
+
+**Upstream đã có, merge về rồi:** cắt theo nhịp nhạc (`beats.cut`), sticker, mẫu dựng (template), tách giọng, nhập dự án CapCut. Mục "khớp nhịp nhạc" trong phần Để sau coi như xong.
+
+**Đợt 1:**
+
+| # | Việc | Trạng thái |
+|---|---|---|
+| 1 | Giọng đọc tiếng Việt: Piper và Mimic 3, ghi rõ giấy phép từng giọng | đang làm |
+| 2 | Chuẩn hoá văn bản tiếng Việt trước khi đọc | đang làm |
+| 3 | Whisper large-v3-turbo, mặc định phụ đề `vi` | chưa |
+| 4 | Font và mẫu chữ đủ dấu tiếng Việt | chưa |
+| 5 | Đọc hàng loạt phụ đề thành giọng | chưa |
+| 6 | Mốc thời gian từng chữ, phụ đề cụm ngắn kiểu TikTok | chưa |
+| 7 | Hiệu ứng chữ karaoke, hiện dần | chưa |
+| 8 | Tự cắt khoảng lặng | chưa |
+
+**Hoãn:** cập nhật lên upstream sau 0.2.12. Upstream đã thay mô hình dự án bằng `concat-doc`, nên phải chuyển live mode và Trợ lý sang mô hình mới. Việc này làm thành một đợt riêng.
+
+---
+
 Khảo sát ngày 2026-11-03, trên code `main` tại `f2a26081`, trùng với `jub0t/Concat` main lúc khảo sát. Đối tượng: người Việt làm TikTok, Reels và Shorts để bán hàng hoặc làm marketing.
 
 **Nguồn đã đọc:**
