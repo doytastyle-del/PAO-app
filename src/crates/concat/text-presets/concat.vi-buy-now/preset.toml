@@ -1,0 +1,16 @@
+id = "concat.vi-buy-now"
+name = "Mua ngay"
+language = "Vietnamese"
+order = 60
+offsetY = 0.3
+sample = "Mua"
+
+# The call at the end: a friendly hand, dark on a yellow plate.
+[style]
+content = "Bấm mua ngay!"
+fontFamily = "Mali"
+fontWeight = 700
+fontSize = 0.07
+color = "#1a1a1a"
+background = "#ffd400"
+shadow = false

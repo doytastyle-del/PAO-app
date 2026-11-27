@@ -2,6 +2,9 @@ id = "concat.mystery"
 name = "Mystery"
 language = "Latin"
 order = 27
+# Its face lacks ơ, ư and most tone-marked vowels: a Vietnamese word is set
+# whole in another face, and the card says so in a Vietnamese window.
+vietnamese = false
 
 [style]
 content = "Mystery"

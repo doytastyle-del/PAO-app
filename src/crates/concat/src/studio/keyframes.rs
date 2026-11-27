@@ -1937,16 +1937,30 @@ impl Studio {
 
         // The Text page's presets: the look each card draws its name in.
         // All of them for the phone's one shelf; on the desktop, Styles
-        // has the Latin ones and Languages, under it, the rest.
+        // has the Latin ones, Languages, under it, the rest, and
+        // Vietnamese's a shelf of their own.
         let cards: Vec<TextPresetData> = self.text_presets.iter().map(preset_card).collect();
         let latin = |card: &TextPresetData| card.language.eq_ignore_ascii_case("latin");
+        let vietnamese = |card: &TextPresetData| card.language.eq_ignore_ascii_case("vietnamese");
         sync(
             &models.style_presets,
             cards.iter().filter(|card| latin(card)).cloned().collect(),
         );
         sync(
             &models.language_presets,
-            cards.iter().filter(|card| !latin(card)).cloned().collect(),
+            cards
+                .iter()
+                .filter(|card| !latin(card) && !vietnamese(card))
+                .cloned()
+                .collect(),
+        );
+        sync(
+            &models.vietnamese_presets,
+            cards
+                .iter()
+                .filter(|card| vietnamese(card))
+                .cloned()
+                .collect(),
         );
         sync(&models.text_presets, cards);
 
@@ -3005,6 +3019,7 @@ pub(crate) fn preset_card(preset: &TextPreset) -> TextPresetData {
         stroke: colour_of(&preset.style.stroke_color),
         stroke_width: preset.style.stroke_width as f32,
         align: align_of(preset.style.align),
+        lacks_vietnamese: !preset.vietnamese && preset.language.eq_ignore_ascii_case("latin"),
     }
 }
 

@@ -369,7 +369,14 @@ const BUNDLED: [&[u8]; 5] = [
 /// (regular) weight: fontdb sets no variation axes. Kosugi Maru carries
 /// Japanese, Secular One and Rubik Scribble Hebrew. The window registers the
 /// same bytes for its preset cards (concat's fonts.rs).
-pub const BASE_FONTS: [&[u8]; 41] = [
+///
+/// The last five are there for Vietnamese, every letter of which each
+/// draws (`VIETNAMESE_LETTERS`): Be Vietnam Pro, a sans drawn for it, at
+/// Bold and Black; Paytone One, round and heavy; Mali Bold, a friendly
+/// hand; and Dancing Script, a script, variable like Pixelify Sans and so
+/// drawn at its Regular. Each is the file in google/fonts at commit
+/// 5026800714d07231937d92eb4cceabf06e05d74e, under the OFL.
+pub const BASE_FONTS: [&[u8]; 46] = [
     include_bytes!("../fonts/Inter-Regular.ttf"),
     include_bytes!("../fonts/Inter-SemiBold.ttf"),
     include_bytes!("../fonts/Inter-Bold.ttf"),
@@ -411,7 +418,19 @@ pub const BASE_FONTS: [&[u8]; 41] = [
     include_bytes!("../fonts/EmilysCandy-Regular.ttf"),
     include_bytes!("../fonts/MysteryQuest-Regular.ttf"),
     include_bytes!("../fonts/ZenTokyoZoo-Regular.ttf"),
+    include_bytes!("../fonts/BeVietnamPro-Bold.ttf"),
+    include_bytes!("../fonts/BeVietnamPro-Black.ttf"),
+    include_bytes!("../fonts/PaytoneOne-Regular.ttf"),
+    include_bytes!("../fonts/Mali-Bold.ttf"),
+    include_bytes!("../fonts/DancingScript-Variable.ttf"),
 ];
+
+/// Every letter Vietnamese writes beyond the plain Latin alphabet: the
+/// seven of its own (ă â đ ê ô ơ ư) and every vowel under each of the five
+/// tone marks, small and capital. A face that has a glyph for each spells any
+/// Vietnamese word in itself; one that lacks any sets that word in a face
+/// that has them all (see `Fonts::whole_words`).
+pub const VIETNAMESE_LETTERS: &str = "ăâđêôơưĂÂĐÊÔƠƯàáảãạằắẳẵặầấẩẫậèéẻẽẹềếểễệìíỉĩịòóỏõọồốổỗộờớởỡợùúủũụừứửữựỳýỷỹỵÀÁẢÃẠẰẮẲẴẶẦẤẨẪẬÈÉẺẼẸỀẾỂỄỆÌÍỈĨỊÒÓỎÕỌỒỐỔỖỘỜỚỞỠỢÙÚỦŨỤỪỨỬỮỰỲÝỶỸỴ";
 
 /// Noto Sans CJK SC, cut to GB 2312, Big5 level 1, JIS X 0208, KS X 1001's
 /// Hangul, the kana, the CJK punctuation and fullwidth forms, and every
@@ -710,6 +729,22 @@ impl Fonts {
             })
             .map(|((_, ch), _)| ch)
             .collect();
+        // A Latin word with a letter its face lacks is set whole in a face
+        // that has every letter of it (see `Fonts::whole_words`): every
+        // letter of such a word is learnt about too.
+        for word in letter_runs(&style.content) {
+            let lacking = style.content[word.clone()].char_indices().any(|(at, ch)| {
+                ch.script() == Script::Latin
+                    && own_faces[own_of(word.start + at)].glyph_index(ch).is_none()
+            });
+            if lacking {
+                missing.extend(
+                    style.content[word]
+                        .chars()
+                        .filter(|&ch| !joins(ch) && !cache.covers.contains_key(&ch)),
+                );
+            }
+        }
         missing.sort_unstable();
         missing.dedup();
         self.learn(&mut cache, &missing);
@@ -825,7 +860,83 @@ impl Fonts {
             out[at..at + ch.len_utf8()].fill(index);
             last = index;
         }
+        self.whole_words(text, look_of, looks, owns, cache, ids, &mut out);
         out
+    }
+
+    /// Sets each Latin word a letter of which was borrowed whole in one
+    /// face that has every letter of it, rather than letter by letter:
+    /// "Người" in a face with no ư or ờ was two faces inside one word, the
+    /// borrowed letters standing out of the rest, which is how every
+    /// Vietnamese word read in a face drawn without its letters. The face
+    /// is the one the word borrowed from when that has every letter, else
+    /// another the title already borrows, else the nearest in weight and
+    /// slant. A word no face spells whole, or one that crosses into
+    /// another look, keeps the faces its letters were given; so does
+    /// every word in another script, whose borrowing is a script's, not a
+    /// letter's.
+    #[allow(clippy::too_many_arguments)]
+    fn whole_words(
+        &self,
+        text: &str,
+        look_of: &[usize],
+        looks: &[Look],
+        owns: &[usize],
+        cache: &Cache,
+        ids: &mut Vec<fontdb::ID>,
+        out: &mut [usize],
+    ) {
+        for word in letter_runs(text) {
+            let look = look_of.get(word.start).copied().unwrap_or(0);
+            let letters = || {
+                text[word.clone()]
+                    .char_indices()
+                    .map(|(at, ch)| (word.start + at, ch))
+            };
+            if letters().any(|(at, _)| look_of.get(at).copied().unwrap_or(0) != look) {
+                continue;
+            }
+            let own = owns[look];
+            let Some(borrowed) = letters()
+                .find(|&(at, ch)| out[at] != own && ch.script() == Script::Latin)
+                .map(|(at, _)| out[at])
+            else {
+                continue;
+            };
+            let spells = |id: fontdb::ID| {
+                letters().filter(|&(_, ch)| !joins(ch)).all(|(_, ch)| {
+                    cache
+                        .covers
+                        .get(&ch)
+                        .is_some_and(|covers| covers.plain.contains(&id))
+                })
+            };
+            let index = if spells(ids[borrowed]) {
+                Some(borrowed)
+            } else if let Some(index) =
+                (0..ids.len()).find(|&index| index != own && spells(ids[index]))
+            {
+                Some(index)
+            } else {
+                let want = Want {
+                    weight: looks[look].weight.clamp(100.0, 900.0).round() as u16,
+                    italic: looks[look].italic,
+                };
+                let first = letters().map(|(_, ch)| ch).find(|&ch| !joins(ch));
+                let candidates = first
+                    .and_then(|ch| cache.covers.get(&ch))
+                    .map(|covers| covers.plain.as_slice())
+                    .unwrap_or_default();
+                self.closest(candidates.iter().copied().filter(|&id| spells(id)), want)
+                    .map(|id| {
+                        ids.push(id);
+                        ids.len() - 1
+                    })
+            };
+            if let Some(index) = index {
+                out[word].fill(index);
+            }
+        }
     }
 
     /// The face to borrow for a character no face in use can lend: among
@@ -842,9 +953,14 @@ impl Fonts {
     ) -> Option<fontdb::ID> {
         let [first, rest] = covers?.in_order(presentation);
         let group = if first.is_empty() { rest } else { first };
-        group
-            .iter()
-            .filter_map(|&id| self.db.face(id))
+        self.closest(group.iter().copied(), want)
+    }
+
+    /// Of `faces`, the one nearest `want`: the same slant first, then the
+    /// nearest weight, then the first in the order given.
+    fn closest(&self, faces: impl Iterator<Item = fontdb::ID>, want: Want) -> Option<fontdb::ID> {
+        faces
+            .filter_map(|id| self.db.face(id))
             .min_by_key(|info| {
                 let italic = info.style != fontdb::Style::Normal;
                 (italic != want.italic, info.weight.0.abs_diff(want.weight))
@@ -965,6 +1081,28 @@ fn joins(ch: char) -> bool {
     ch.script() == Script::Inherited
         || ('\u{1F3FB}'..='\u{1F3FF}').contains(&ch)
         || ('\u{E0020}'..='\u{E007F}').contains(&ch)
+}
+
+/// The words of `text`, as byte ranges: each run of letters and digits,
+/// with the marks that sit on them. A space, a stop or a hyphen ends one.
+fn letter_runs(text: &str) -> Vec<Range<usize>> {
+    let mut runs = Vec::new();
+    let mut start: Option<usize> = None;
+    for (at, ch) in text.char_indices() {
+        let letter = ch.is_alphanumeric() || (start.is_some() && joins(ch));
+        match (letter, start) {
+            (true, None) => start = Some(at),
+            (false, Some(from)) => {
+                runs.push(from..at);
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    if let Some(from) = start {
+        runs.push(from..text.len());
+    }
+    runs
 }
 
 /// One shaped line: its outlines in pixels, pen at the origin, one path
@@ -2999,6 +3137,89 @@ mod tests {
             );
         }
         assert_eq!(face_of[0], face_of['漢'.len_utf8()], "one face for the run");
+    }
+
+    /// The faces bundled for Vietnamese have a glyph for every Vietnamese
+    /// letter, read off their own character maps, and a Vietnamese title
+    /// set in any of them borrows from no other face.
+    #[test]
+    fn a_vietnamese_title_in_a_vietnamese_face_borrows_nothing() {
+        let fonts = Fonts::bundled();
+        let faces = [
+            ("Be Vietnam Pro", 700.0),
+            ("Be Vietnam Pro", 900.0),
+            ("Paytone One", 400.0),
+            ("Mali", 700.0),
+            ("Dancing Script", 400.0),
+        ];
+        for (family, weight) in faces {
+            let missing = fonts.missing(family, weight as u16, VIETNAMESE_LETTERS);
+            assert!(missing.is_empty(), "{family} {weight} lacks {missing:?}");
+            let title = TitleStyle {
+                font_family: family.to_owned(),
+                font_weight: weight,
+                ..style("Người Việt ở đây")
+            };
+            let picked = fonts.pick(&title).expect("a face");
+            let info = fonts.db.face(picked).expect("the face");
+            assert!(
+                info.families.iter().any(|(name, _)| name == family),
+                "{family} picks {:?}",
+                info.families
+            );
+            assert_eq!(info.weight.0, weight as u16, "{family}");
+            let casting = fonts.cast(&title).expect("casts");
+            assert_eq!(casting.faces.len(), 1, "{family} {weight} borrowed");
+        }
+    }
+
+    /// A Vietnamese word in a face drawn without its letters is set whole
+    /// in one face that has them all, not letter by letter with the
+    /// borrowed ones standing out of the word; a word the face spells
+    /// keeps the face.
+    #[test]
+    fn a_word_its_face_cannot_spell_is_set_whole_in_one_that_can() {
+        let fonts = Fonts::bundled();
+        // Germania One has no ư, ơ, ờ or ệ, and has every letter of the
+        // first two words.
+        assert!(!fonts.missing("Germania One", 400, "ườệ").is_empty());
+        assert!(fonts.missing("Germania One", 400, "Xinchào").is_empty());
+        let content = "Xin chào, Người Việt";
+        let title = TitleStyle {
+            font_family: "Germania One".to_owned(),
+            font_weight: 400.0,
+            ..style(content)
+        };
+        let casting = fonts.cast(&title).expect("casts");
+        let face_of = &casting.paragraphs[0];
+        let faces: Vec<_> = casting
+            .faces
+            .iter()
+            .map(|(data, index)| {
+                ttf_parser::Face::parse((**data).as_ref(), *index).expect("parses")
+            })
+            .collect();
+        let word = |text: &str| {
+            let at = content.find(text).expect("the word");
+            face_of[at..at + text.len()].to_vec()
+        };
+        assert!(word("Xin chào").iter().all(|&face| face == 0));
+        for text in ["Người", "Việt"] {
+            let set = word(text);
+            assert!(set.iter().all(|&face| face == set[0]), "{text}: {set:?}");
+            assert_ne!(set[0], 0, "{text} is in the face that lacks its letters");
+            for ch in text.chars() {
+                assert!(
+                    faces[set[0]].glyph_index(ch).is_some(),
+                    "{text}: {ch} is a box"
+                );
+            }
+        }
+        assert_eq!(
+            word("Người")[0],
+            word("Việt")[0],
+            "one borrowed face for both"
+        );
     }
 
     /// A combining mark is set in the face of the character it sits on,

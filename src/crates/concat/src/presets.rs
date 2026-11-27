@@ -20,6 +20,7 @@
 //! language = "Latin"           # optional: the writing it is for; Latin when absent
 //! order = 10                   # optional: where it sorts; absent sorts last, by name
 //! sample = "Aa"                # optional: what its card draws; see TextPreset::sample
+//! vietnamese = false           # optional: its face lacks Vietnamese letters
 //!
 //! [style]                      # any of a title's fields; the rest default
 //! fontFamily = "Big Red"
@@ -70,6 +71,12 @@ pub struct TextPreset {
     /// Latin and the first two characters of its words for any other
     /// writing, so a Japanese card shows Japanese.
     pub sample: String,
+    /// Whether its face has every Vietnamese letter
+    /// (`concat_text::VIETNAMESE_LETTERS`). A file says `vietnamese =
+    /// false` when it has not: a Vietnamese word typed into it is set in
+    /// another face, so in a Vietnamese window its card says so. Absent is
+    /// true; only a Latin preset is held to it.
+    pub vietnamese: bool,
 }
 
 #[derive(Deserialize)]
@@ -89,6 +96,9 @@ struct PresetFile {
     /// What the card draws; see [`TextPreset::sample`].
     #[serde(default)]
     sample: Option<String>,
+    /// See [`TextPreset::vietnamese`].
+    #[serde(default)]
+    vietnamese: Option<bool>,
     #[serde(default)]
     style: PresetStyle,
 }
@@ -280,6 +290,7 @@ fn parse(text: &str, folder: Option<&Path>) -> Option<(i64, TextPreset)> {
             font,
             language,
             sample,
+            vietnamese: file.vietnamese.unwrap_or(true),
         },
     ))
 }
@@ -415,6 +426,109 @@ mod tests {
             "letters their face lacks:\n{}",
             wrong.join("\n")
         );
+    }
+
+    /// Every built-in Vietnamese preset is drawn in a face that has every
+    /// Vietnamese letter, at the title's weight and at each run's, so
+    /// whatever is typed into it stays in its face.
+    #[test]
+    fn vietnamese_presets_draw_every_vietnamese_letter() {
+        let fonts = concat_text::Fonts::bundled();
+        let vietnamese: Vec<TextPreset> = builtin()
+            .into_iter()
+            .filter(|preset| preset.language == "Vietnamese")
+            .collect();
+        assert!(
+            vietnamese.len() >= 6,
+            "{} Vietnamese presets",
+            vietnamese.len()
+        );
+        let mut wrong = Vec::new();
+        for preset in &vietnamese {
+            let style = &preset.style;
+            let weights = std::iter::once(style.font_weight)
+                .chain(style.runs.iter().filter_map(|run| run.style.font_weight));
+            for weight in weights {
+                let missing = fonts.missing(
+                    &style.font_family,
+                    weight.round() as u16,
+                    concat_text::VIETNAMESE_LETTERS,
+                );
+                if !missing.is_empty() {
+                    wrong.push(format!(
+                        "{} ({} {weight}): {missing:?}",
+                        preset.id, style.font_family
+                    ));
+                }
+            }
+            assert!(preset.vietnamese, "{} says it lacks Vietnamese", preset.id);
+        }
+        assert!(
+            wrong.is_empty(),
+            "Vietnamese letters their face lacks:\n{}",
+            wrong.join("\n")
+        );
+    }
+
+    /// A Latin preset says `vietnamese = false` exactly when its face lacks
+    /// a Vietnamese letter, so a Vietnamese window marks those cards and
+    /// no others. These are the eighteen whose faces were drawn without
+    /// ơ and ư.
+    #[test]
+    fn the_latin_presets_whose_face_lacks_vietnamese_say_so() {
+        let fonts = concat_text::Fonts::bundled();
+        let mut lacking = Vec::new();
+        let mut wrong = Vec::new();
+        for preset in builtin().iter().filter(|preset| preset.language == "Latin") {
+            let style = &preset.style;
+            let lacks = !fonts
+                .missing(
+                    &style.font_family,
+                    style.font_weight.round() as u16,
+                    concat_text::VIETNAMESE_LETTERS,
+                )
+                .is_empty();
+            if lacks {
+                lacking.push(preset.id.clone());
+            }
+            if lacks == preset.vietnamese {
+                wrong.push(format!(
+                    "{} ({}): vietnamese = {}, and its face {}",
+                    preset.id,
+                    style.font_family,
+                    preset.vietnamese,
+                    if lacks {
+                        "lacks letters"
+                    } else {
+                        "has every letter"
+                    }
+                ));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+        lacking.sort();
+        let expected = [
+            "atomic",
+            "blackletter",
+            "block",
+            "candy",
+            "cartoon",
+            "editorial",
+            "fashion",
+            "friendly",
+            "handwritten",
+            "marker",
+            "mystery",
+            "notes",
+            "pixel",
+            "poster",
+            "scribble",
+            "stencil",
+            "western",
+            "zoo",
+        ]
+        .map(|name| format!("concat.{name}"));
+        assert_eq!(lacking, expected);
     }
 
     #[test]

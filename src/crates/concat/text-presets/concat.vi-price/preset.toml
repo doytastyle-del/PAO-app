@@ -1,0 +1,21 @@
+id = "concat.vi-price"
+name = "Giá sốc"
+language = "Vietnamese"
+order = 60
+sample = "Giá"
+
+# A price to be seen: Paytone One outlined in red, the figure half as big
+# again and yellow.
+[style]
+content = "Chỉ còn 199.000đ"
+fontFamily = "Paytone One"
+fontWeight = 400
+fontSize = 0.08
+strokeWidth = 0.012
+strokeColor = "#c8102e"
+
+[[style.runs]]
+start = 8
+end = 16
+color = "#ffd400"
+fontScale = 1.5
