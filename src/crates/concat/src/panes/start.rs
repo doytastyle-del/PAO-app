@@ -94,34 +94,22 @@ pub fn shown<'a>(
     shown
 }
 
-/// The official site, which the guides and the developer docs are pages of.
+/// Concat's site and repository: PAO links to neither. They stay named
+/// here so a merge from upstream that adds a link shows up as a conflict
+/// rather than as a quiet way back to Concat's servers.
+#[allow(dead_code)]
 const SITE: &str = "https://concat.standalones.org";
 /// The repository: the code, the issues, the releases.
+#[allow(dead_code)]
 pub const REPOSITORY: &str = "https://github.com/jub0t/Concat";
 
 /// Where each of the launch screen's links goes, by the name the screen
-/// sends. One table, so a moved page is one line here. Every address is a
-/// page of the website's own content - src/content/guides in its
-/// repository - or the repository's, and None for a name nobody sends.
-/// "shortcuts" is not here: it opens Settings, not a page.
-pub fn link(name: &str) -> Option<String> {
-    Some(match name {
-        "guides" => format!("{SITE}/guides/"),
-        "report" => format!("{SITE}/guides/report-a-problem/"),
-        "github" => REPOSITORY.to_owned(),
-        // The gradient card: this version's "What's new" post on the
-        // website's blog, the polished telling of its release notes.
-        "news" => format!(
-            "{SITE}/blog/whats-new-in-{}/",
-            env!("CARGO_PKG_VERSION").replace('.', "-")
-        ),
-        // The invite the README carries.
-        "discord" => "https://discord.gg/DVuPfpXfqP".to_owned(),
-        // The notes for the release this build is, under the tag the
-        // release workflow pushes.
-        "release-notes" => format!("{REPOSITORY}/releases/tag/v{}", env!("CARGO_PKG_VERSION")),
-        _ => return None,
-    })
+/// sends. PAO is a fork with no site of its own, and Concat's site,
+/// repository, Discord and issue tracker are its author's, so no name
+/// leads anywhere: the screen shows none of those links. "shortcuts" is
+/// not here: it opens Settings, not a page.
+pub fn link(_name: &str) -> Option<String> {
+    None
 }
 
 /// The sheet on the launch screen.
@@ -723,7 +711,7 @@ mod tests {
     /// Every link the launch screen sends goes somewhere, and the release
     /// notes are this build's tag.
     #[test]
-    fn every_link_has_an_address() {
+    fn no_link_leaves_the_app() {
         for name in [
             "guides",
             "report",
@@ -731,17 +719,10 @@ mod tests {
             "discord",
             "news",
             "release-notes",
+            "nowhere",
         ] {
-            assert!(
-                link(name).is_some_and(|url| url.starts_with("https://")),
-                "{name}"
-            );
+            assert_eq!(link(name), None, "{name}");
         }
-        assert_eq!(
-            link("release-notes").unwrap(),
-            format!("{REPOSITORY}/releases/tag/v{}", env!("CARGO_PKG_VERSION"))
-        );
-        assert_eq!(link("nowhere"), None);
     }
 
     /// Only a name the sheet made up is replaced; a typed one is kept.

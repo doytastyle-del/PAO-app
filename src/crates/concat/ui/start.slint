@@ -1668,8 +1668,10 @@ global Links {
         name: "report", glyph: Glyph.bug, external: true,
         title: I18n.t("start.reportProblem"),
     };
-    out property <[HomeLink]> desk: [docs, keys, code, chat, report];
-    out property <[HomeLink]> phone: [docs, code, chat, report];
+    // PAO links to nothing outside the app: Concat's site, repository,
+    // Discord and issue tracker are its author's, not PAO's.
+    out property <[HomeLink]> desk: [keys];
+    out property <[HomeLink]> phone: [];
 }
 
 // A soft light of colour behind the news card: a radial fade from `tint`
@@ -1811,9 +1813,9 @@ component WideHome inherits Rectangle {
         property <length> verbs-h: self.verbs * 44px + (self.verbs - 1) * 8px;
         property <length> links-h: Links.desk.length * 34px;
         property <length> news-h: 156px;
-        /// The news card is the one thing here a short window can do
-        /// without: the verbs and the links keep their room first.
-        property <bool> news: self.height >= self.verbs-h + self.links-h + self.news-h + 64px;
+        /// PAO has no news card: the one Concat shows links to Concat's
+        /// own blog post for its release.
+        property <bool> news: false;
 
         VerticalLayout {
             padding: 12px;
@@ -2158,16 +2160,6 @@ component NarrowHome inherits Rectangle {
             }
 
             Rectangle { height: 32px; }
-
-            NewsCard {
-                height: 150px;
-                compact: true;
-                title: I18n.t1("start.whatsNew", root.version);
-                note: I18n.t("start.newsNote");
-                clicked => { root.link("news"); }
-            }
-
-            Rectangle { height: 12px; }
 
             // The page's links, as the sidebar's foot has them on a desk:
             // one line each, on one surface.

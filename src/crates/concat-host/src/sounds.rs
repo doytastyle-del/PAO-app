@@ -371,6 +371,15 @@ pub fn cache_dir(dirs: &AppDirs) -> PathBuf {
     dirs.data.join("sounds")
 }
 
+/// Whether the Audio page's shelf of Concat sounds is fetched at all. PAO
+/// does not fetch it: the list and the files live in Concat's author's
+/// repository. Sounds already downloaded by an earlier build still play
+/// from the cache.
+pub const ONLINE: bool = false;
+
+/// Why a sound was not fetched, when [`ONLINE`] is off.
+pub const OFFLINE: &str = "PAO does not download Concat's sounds";
+
 /// The manifest as last fetched, when it has been.
 pub fn cached_catalogue(dirs: &AppDirs) -> Option<Catalogue> {
     let bytes = std::fs::read(cache_dir(dirs).join("manifest.json")).ok()?;
@@ -383,6 +392,9 @@ pub fn cached_catalogue(dirs: &AppDirs) -> Option<Catalogue> {
 /// error.
 pub fn fetch_catalogue(dirs: &AppDirs) -> Result<Option<Catalogue>, String> {
     use std::io::Read;
+    if !ONLINE {
+        return Ok(cached_catalogue(dirs));
+    }
     let response = match crate::net::get(
         crate::models::SOUNDS_MANIFEST,
         std::time::Duration::from_secs(15),
@@ -431,6 +443,9 @@ pub fn fetch_sound(
     let target = cached_file(dirs, sound);
     if target.is_file() {
         return Ok(target);
+    }
+    if !ONLINE {
+        return Err(OFFLINE.into());
     }
     let dir = cache_dir(dirs);
     std::fs::create_dir_all(&dir)

@@ -170,8 +170,21 @@ fn github_message(value: &serde_json::Value) -> String {
         )
 }
 
-/// Asks GitHub for the releases; see [`releases_from_json`].
+/// Whether this build asks for releases at all. PAO does not: it is a
+/// fork, Concat's releases are not its updates, and installing one would
+/// replace PAO with Concat. Kept as a switch so the code below stays
+/// Concat's and an upstream merge stays small.
+pub const CHECKS: bool = false;
+
+/// Why nothing was asked, when [`CHECKS`] is off.
+pub const NO_CHECKS: &str = "PAO does not check for updates";
+
+/// Asks GitHub for the releases; see [`releases_from_json`]. Never
+/// reaches the network while [`CHECKS`] is off.
 pub fn fetch_releases() -> Result<Vec<Release>, String> {
+    if !CHECKS {
+        return Err(NO_CHECKS.to_owned());
+    }
     releases_from_json(&get_text(RELEASES_URL)?)
 }
 
@@ -417,7 +430,11 @@ pub fn manifest_url(tag: &str) -> String {
 }
 
 /// The package of `kind` for this machine in `release`, from its manifest.
+/// Never reaches the network while [`CHECKS`] is off.
 pub fn fetch_package(release: &Release, kind: PackageKind) -> Result<Package, String> {
+    if !CHECKS {
+        return Err(NO_CHECKS.to_owned());
+    }
     package_from_manifest(
         &get_text(&manifest_url(&release.tag))?,
         std::env::consts::OS,

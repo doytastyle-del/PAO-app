@@ -91,10 +91,13 @@ pub fn hf_mirror(url: &str) -> Option<String> {
 /// preference is where to look first, never the only place to look.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum SourcePreference {
-    /// Concat's mirror, then Hugging Face, then upstream, then hf-mirror.
+    /// The third party each model comes from, then hf-mirror. PAO never
+    /// asks Concat's mirror: it is Concat's author's server.
     #[default]
     Auto,
-    /// Concat's own release first.
+    /// Concat's own release first. PAO offers it in no menu and treats a
+    /// stored one as `Auto`; the variant stays so upstream code still
+    /// reads.
     Mirror,
     /// hf-mirror.com first: for mainland China, where GitHub's downloads
     /// crawl and huggingface.co needs a VPN, and hf-mirror.com does not.
@@ -108,9 +111,8 @@ pub enum SourcePreference {
 
 impl SourcePreference {
     /// Every preference, in the order a menu lists them.
-    pub const ALL: [SourcePreference; 5] = [
+    pub const ALL: [SourcePreference; 4] = [
         SourcePreference::Auto,
-        SourcePreference::Mirror,
         SourcePreference::HfMirror,
         SourcePreference::Upstream,
         SourcePreference::Custom,
@@ -178,7 +180,6 @@ fn sources_for(
     preference: SourcePreference,
     custom_base: &str,
 ) -> Vec<String> {
-    let github = mirror(file);
     let hugging_face = (!HF_REPO.is_empty())
         .then(|| format!("https://huggingface.co/{HF_REPO}/resolve/main/{file}"));
     let custom = (!custom_base.is_empty()).then(|| format!("{custom_base}/{file}"));
@@ -198,12 +199,14 @@ fn sources_for(
         }
     };
     match preference {
-        SourcePreference::Auto | SourcePreference::Mirror => {}
+        SourcePreference::Auto | SourcePreference::Mirror | SourcePreference::Upstream => {
+            push(upstream.to_owned())
+        }
         SourcePreference::HfMirror => hf_mirrored.iter().cloned().for_each(&mut push),
-        SourcePreference::Upstream => push(upstream.to_owned()),
         SourcePreference::Custom => custom.iter().cloned().for_each(&mut push),
     }
-    push(github);
+    // Concat's own mirror (`mirror(file)`) is never in the list: PAO asks
+    // only the model's publisher and the mirrors of Hugging Face.
     hugging_face.iter().cloned().for_each(&mut push);
     push(upstream.to_owned());
     hf_mirrored.iter().cloned().for_each(&mut push);
@@ -674,39 +677,39 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_mirror_comes_before_upstream() {
-        let list = sources_for(
-            "model.onnx",
-            "https://elsewhere.example/model.onnx",
+    fn concats_mirror_is_never_asked() {
+        let upstream = "https://elsewhere.example/model.onnx";
+        for preference in [
             SourcePreference::Auto,
-            "",
-        );
-        assert_eq!(
-            list[0],
-            format!("https://github.com/{REPO}/releases/download/{RELEASE}/model.onnx")
-        );
-        assert_eq!(list[1], "https://elsewhere.example/model.onnx");
-        assert_eq!(
-            list.len(),
-            2,
-            "nothing else holds a file from an unmirrored host"
-        );
+            SourcePreference::Mirror,
+            SourcePreference::HfMirror,
+            SourcePreference::Upstream,
+            SourcePreference::Custom,
+        ] {
+            let list = sources_for("model.onnx", upstream, preference, "");
+            assert_eq!(list, [upstream], "{preference:?}");
+            assert!(
+                list.iter().all(|url| !url.contains(REPO)),
+                "{preference:?} asked Concat's mirror"
+            );
+        }
     }
 
     #[test]
     fn a_hugging_face_upstream_is_also_offered_through_hf_mirror() {
         let upstream = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin";
         let list = sources_for("ggml-tiny.bin", upstream, SourcePreference::Auto, "");
-        assert_eq!(list.len(), 3);
-        assert_eq!(list[1], upstream);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0], upstream);
         assert_eq!(
-            list[2],
+            list[1],
             "https://hf-mirror.com/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin"
         );
         // and first, when that is the preference
         let list = sources_for("ggml-tiny.bin", upstream, SourcePreference::HfMirror, "");
         assert!(list[0].starts_with("https://hf-mirror.com/"));
-        assert_eq!(list.len(), 3);
+        assert_eq!(list[1], upstream);
+        assert_eq!(list.len(), 2);
         assert_eq!(hf_mirror("https://github.com/x/y"), None);
     }
 
@@ -719,7 +722,7 @@ mod tests {
             "https://models.example/concat",
         );
         assert_eq!(list[0], "https://models.example/concat/model.onnx");
-        assert_eq!(list.len(), 3);
+        assert_eq!(list.len(), 2);
         let list = sources_for(
             "model.onnx",
             "https://elsewhere.example/model.onnx",
@@ -727,10 +730,10 @@ mod tests {
             "https://models.example/concat",
         );
         assert_eq!(list[0], "https://elsewhere.example/model.onnx");
-        assert_eq!(list[2], "https://models.example/concat/model.onnx");
+        assert_eq!(list[1], "https://models.example/concat/model.onnx");
         // a custom preference with no base is a plain automatic
         let list = sources_for("m", "https://u.example/m", SourcePreference::Custom, "");
-        assert_eq!(list.len(), 2);
+        assert_eq!(list, ["https://u.example/m"]);
     }
 
     #[test]
@@ -739,6 +742,8 @@ mod tests {
             assert_eq!(SourcePreference::parse(preference.name()), preference);
         }
         assert_eq!(SourcePreference::parse("nonsense"), SourcePreference::Auto);
+        // Concat's mirror, stored by an earlier build, reads as automatic.
+        assert_eq!(SourcePreference::parse("mirror"), SourcePreference::Auto);
     }
 
     #[test]
