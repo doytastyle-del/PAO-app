@@ -7,6 +7,8 @@
 //!   timed caption segments.
 //! - [`tts`] - Chatterbox on the desktop, and the phone's own voice on
 //!   Android, turn typed narration into a WAV in the project folder.
+//! - [`vi_text`] - Vietnamese text as a voice should say it: prices,
+//!   percentages, phone numbers and dates written out in words.
 //!
 //! Both download their models on demand into the app's data directory and
 //! never bundle them. Both are one-at-a-time: a [`concat_host::SingleFlight`]
@@ -26,6 +28,7 @@ pub mod chatterbox;
 pub mod isolate;
 pub mod transcribe;
 pub mod tts;
+pub mod vi_text;
 #[cfg(feature = "isolate")]
 pub mod vocals;
 

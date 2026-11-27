@@ -45,6 +45,10 @@ concat-log.workspace = true
 # kernels are loaded by hand (transcribe.rs, `cpu_backend`).
 whisper-rs = { version = "0.16", features = ["raw-api"] }
 
+# Vietnamese text brought to NFC before it is read (vi_text.rs). Already
+# compiled in for ureq's URL handling, so nothing new is built for it.
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
+
 # Voice isolation's STFT: pure Rust, MIT or Apache-2.0.
 realfft = { version = "3.5", optional = true }
 
