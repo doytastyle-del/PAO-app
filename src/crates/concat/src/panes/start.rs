@@ -628,10 +628,7 @@ mod tests {
     fn each_platform_has_a_place_for_new_projects() {
         let home = |name: &str| format!("/home/{name}");
         let desktop = || Some(PathBuf::from("/desk"));
-        assert_eq!(
-            location_on("ios", desktop(), home),
-            "/home/Documents/PAO"
-        );
+        assert_eq!(location_on("ios", desktop(), home), "/home/Documents/PAO");
         assert_eq!(location_on("ios", None, home), "/home/Documents/PAO");
         assert_eq!(
             PathBuf::from(location_on("macos", desktop(), home)),

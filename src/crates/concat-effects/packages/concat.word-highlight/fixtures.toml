@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+# A probe is a flat picture with no title in it, so there is no word to
+# light: it comes through as it went in, at the defaults and at either end
+# of every knob. What the package does to a title's words is pinned by
+# concat-render's suite, on a title it bakes.
+
+[[probe]]
+name = "default, off a title, changes nothing"
+input = [0.18, 0.18, 0.18, 1]
+expect = [0.18, 0.18, 0.18, 1]
+
+[[probe]]
+name = "least, off a title, changes nothing"
+at = "min"
+input = [0.8, 0.5, 0.3, 1]
+expect = [0.8, 0.5, 0.3, 1]
+
+[[probe]]
+name = "most, off a title, changes nothing"
+at = "max"
+input = [0.05, 0.15, 0.4, 0.5]
+expect = [0.05, 0.15, 0.4, 0.5]

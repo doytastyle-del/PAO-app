@@ -328,10 +328,10 @@ pub struct ExportClip {
     /// by the flattener, which knows where the parts are kept.
     #[serde(default)]
     pub voice: Option<VoiceStems>,
-    /// A title's per-word reveal order, baked at rasterize time and set by
-    /// the host - never by the wire format, like `transition_chain`. Every
-    /// shader pass over this clip carries it, so a reveal effect can read
-    /// it back through `reveal_order()`.
+    /// A title's word numbers, baked at rasterize time and set by the
+    /// host, never by the wire format, like `transition_chain`. Every
+    /// shader pass over this clip carries it, so a word effect can read it
+    /// back through `reveal_word()`.
     #[serde(skip)]
     pub reveal_map: Option<Arc<RevealMap>>,
     /// What fills the frame behind the picture where it does not reach, as

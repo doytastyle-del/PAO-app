@@ -161,7 +161,7 @@ pub(crate) struct BuiltTimeline {
     /// each frame, because a knob with keys is worth something different
     /// each frame and the resolution is cheap.
     pub(crate) chains: HashMap<ClipId, Vec<AppliedFilter>>,
-    /// A title's per-word reveal order, for the clips that have one -
+    /// A title's word numbers, for the clips that have one -
     /// carried beside `chains` rather than inside it, since it is baked
     /// once by the host and never resolved per frame the way effects are.
     pub(crate) reveal_maps: HashMap<ClipId, Arc<RevealMap>>,

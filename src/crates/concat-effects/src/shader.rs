@@ -83,13 +83,26 @@ struct Frame {
 @group(3) @binding(0) var reveal_texture: texture_2d<f32>;
 @group(3) @binding(1) var reveal_sampler: sampler;
 
-/// A title's per-word reveal order at `uv`, 0..1 - the word painted there,
-/// 0 for the first and 1 for the last, and 0 wherever no word was. A
-/// pass over anything but a title reads the identity map here, which is
-/// 0 everywhere: `reveal_order(uv) <= progress` is then always true, so a
-/// package built on it is a no-op off a title with no special casing.
+/// The number of the title's word whose share of the canvas `uv` is in:
+/// 1 for the first word read, 2 for the second, up to 255, and 0 where no
+/// word's share reaches - the canvas around the title and the plate
+/// around its words. A word's share holds all it paints, its outline,
+/// shadow and marks included. A pass over anything but a title reads a
+/// map with no words, 0 everywhere, so a package that leaves 0 alone is a
+/// no-op off a title with no special casing. Read at the texel's centre,
+/// so a sample between two words is one word or the other, never a mix.
+fn reveal_word(uv: vec2<f32>) -> f32 {
+    let size = vec2<f32>(textureDimensions(reveal_texture));
+    let at = (floor(uv * size) + vec2<f32>(0.5)) / size;
+    return round(textureSampleLevel(reveal_texture, reveal_sampler, at, 0.0).r * 255.0);
+}
+
+/// The map's raw value at `uv`, 0..1: the word's number over 255, rising
+/// in reading order, and 0 where no word is. Kept for a package written
+/// before `reveal_word`; `reveal_order(uv) <= progress` still reveals the
+/// words in the order they are read and still changes nothing off a title.
 fn reveal_order(uv: vec2<f32>) -> f32 {
-    return textureSampleLevel(reveal_texture, reveal_sampler, uv, 0.0).r;
+    return reveal_word(uv) / 255.0;
 }
 "#;
 

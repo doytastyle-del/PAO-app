@@ -159,10 +159,13 @@ pub struct TitleRun {
     pub stroke_color: Option<String>,
 }
 
-/// One word's box in canvas pixels, top-left origin, in reading order
-/// (line by line, left to right within a line). A pixel-reveal effect
-/// keys off this order rather than the word itself, which is why it is
-/// exposed as rects and not text.
+/// One word's share of the canvas in canvas pixels, top-left origin, in
+/// reading order (line by line, and along a line in the order it is read).
+/// A pixel-reveal effect keys off this order rather than the word itself,
+/// which is why it is exposed as rects and not text. The share holds all
+/// the word paints - its marks above the ascent, its outline, its shadow -
+/// and runs halfway to the words beside it, so lighting or hiding it
+/// lights or hides the word whole; see `word_regions`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct WordRect {
     /// The box's left edge.
@@ -1455,6 +1458,109 @@ fn words(text: &str, range: Range<usize>) -> Vec<Range<usize>> {
     words
 }
 
+/// How many words a title saying `content` has, counted as its word shares
+/// are numbered (see [`WordRect`]): the stretches between the places a line
+/// may break, line by line. A caller keying an effect to a title's words -
+/// a caption lit word by word as it is said - numbers them by this, so its
+/// third word is the title's third.
+pub fn word_count(content: &str) -> usize {
+    content
+        .split(|c: char| c == '\n' || MANDATORY.contains(&c))
+        .map(|line| words(line, 0..line.len()).len())
+        .sum()
+}
+
+/// How far a line's paint reaches past its glyphs' outlines, each way, in
+/// pixels: the outline's outer half, the shadow's offset and blur.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Reach {
+    left: f32,
+    up: f32,
+    right: f32,
+    down: f32,
+}
+
+/// One laid line's words, for [`word_regions`], in the frame's pixels.
+#[derive(Clone, Debug, PartialEq)]
+struct LineWords {
+    /// Each word's advance, `(left, right)`, in reading order - which on a
+    /// right-to-left line runs right to left.
+    spans: Vec<(f32, f32)>,
+    /// The top of the line's ascent.
+    top: f32,
+    /// The bottom of its descent.
+    bottom: f32,
+    /// What its outlines cover, `(left, top, right, bottom)`; None for a
+    /// line drawn only in glyphs that paint their own colours.
+    ink: Option<(f32, f32, f32, f32)>,
+}
+
+/// Each word's share of the canvas, in reading order: what a per-word
+/// effect lights or hides as one. Across, a word runs from halfway to the
+/// word before it on the line to halfway to the one after - the line's
+/// first and last out to its ink and what paints past it. Down, every word
+/// of a line is as tall as what the line paints: its box, and its ink
+/// where that reaches further - a stacked Vietnamese mark over a capital
+/// rises above the ascent, "Ẫ" by a tenth of an em - with the outline and
+/// the shadow past it. Two lines whose shares would overlap meet halfway
+/// through the overlap; ones that do not leave the plate between them to
+/// no word, so an effect can tell the plate from the words on it.
+fn word_regions(lines: &[LineWords], reach: Reach) -> Vec<WordRect> {
+    let mut rows: Vec<(f32, f32)> = lines
+        .iter()
+        .map(|line| match line.ink {
+            Some((_, top, _, bottom)) => (
+                line.top.min(top - reach.up),
+                line.bottom.max(bottom + reach.down),
+            ),
+            None => (line.top, line.bottom),
+        })
+        .collect();
+    for below in 1..rows.len() {
+        let (upper, lower) = (rows[below - 1], rows[below]);
+        if upper.1 > lower.0 {
+            let meet = (upper.1 + lower.0) / 2.0;
+            rows[below - 1].1 = meet;
+            rows[below].0 = meet;
+        }
+    }
+    let mut regions = Vec::with_capacity(lines.iter().map(|line| line.spans.len()).sum());
+    for (line, &(top, bottom)) in lines.iter().zip(&rows) {
+        // Neighbours by where they sit, not by the order they are read in.
+        let mut by_x: Vec<usize> = (0..line.spans.len()).collect();
+        by_x.sort_by(|&a, &b| line.spans[a].0.total_cmp(&line.spans[b].0));
+        let mut across = vec![(0.0_f32, 0.0_f32); line.spans.len()];
+        for (rank, &index) in by_x.iter().enumerate() {
+            let (left, right) = line.spans[index];
+            // A line of glyphs in their own colours only has no outline or
+            // shadow to reach past: its ends are its advance.
+            let start = match rank.checked_sub(1).map(|before| by_x[before]) {
+                Some(before) => (line.spans[before].1 + left) / 2.0,
+                None => line
+                    .ink
+                    .map_or(left, |(ink, _, _, _)| ink.min(left) - reach.left),
+            };
+            let end = match by_x.get(rank + 1) {
+                Some(&after) => (right + line.spans[after].0) / 2.0,
+                None => line
+                    .ink
+                    .map_or(right, |(_, _, ink, _)| ink.max(right) + reach.right),
+            };
+            across[index] = (start, end.max(start));
+        }
+        for (start, end) in across {
+            let (x, y) = (start.floor(), top.floor());
+            regions.push(WordRect {
+                x: x as i32,
+                y: y as i32,
+                width: (end.ceil() - x).max(1.0) as u32,
+                height: (bottom.ceil() - y).max(1.0) as u32,
+            });
+        }
+    }
+    regions
+}
+
 /// A separable box blur over premultiplied RGBA, run twice for a soft
 /// falloff. Radius in pixels; zero leaves the picture alone.
 #[cfg(test)]
@@ -1874,15 +1980,26 @@ fn paint(
             ]
         })
         .collect();
-    let mut word_rects = Vec::new();
+    let mut line_words: Vec<LineWords> = Vec::with_capacity(lines.len());
     for (row, line) in lines.iter().enumerate() {
         let indent = indent_of(line);
         let baseline = baseline_of(row);
+        let mut ink: Option<(f32, f32, f32, f32)> = None;
         for (look, path) in &line.paths {
             let path = path
                 .clone()
                 .transform(Transform::from_translate(left + indent, baseline))
                 .expect("a translated glyph path stays finite");
+            let b = path.bounds();
+            ink = Some(match ink {
+                Some((l, t, r, bottom)) => (
+                    l.min(b.left()),
+                    t.min(b.top()),
+                    r.max(b.right()),
+                    bottom.max(b.bottom()),
+                ),
+                None => (b.left(), b.top(), b.right(), b.bottom()),
+            });
             placed[*look].push_path(&path);
         }
         // Rules share the glyphs' fill, outline and shadow.
@@ -1902,15 +2019,16 @@ fn paint(
                 }
             }
         }
-        let line_top = baseline - line.ascent;
-        for &(start_x, end_x) in &line.words {
-            word_rects.push(WordRect {
-                x: (left + indent + start_x).round() as i32,
-                y: line_top.round() as i32,
-                width: (end_x - start_x).max(0.0).round() as u32,
-                height: (line.ascent + line.descent).round() as u32,
-            });
-        }
+        line_words.push(LineWords {
+            spans: line
+                .words
+                .iter()
+                .map(|&(start_x, end_x)| (left + indent + start_x, left + indent + end_x))
+                .collect(),
+            top: baseline - line.ascent,
+            bottom: baseline + line.descent,
+            ink,
+        });
     }
     let words: Vec<(usize, Path)> = placed
         .into_iter()
@@ -1929,6 +2047,30 @@ fn paint(
     let stroke_w = style.stroke_width.max(0.0) as f32 * frame_h;
     let shadow_offset = (em * 0.05, em * 0.07);
     let shadow_blur = (em * 0.04).round().max(1.0) as usize;
+    // Each word's share of the canvas, for an effect that lights or hides
+    // one word at a time: see `word_regions`. The outline is reached past
+    // by its width, as the ink below measures it, and the shadow by its
+    // offset and its blur's spread.
+    let outline = if stroke_w > 0.0 && looks.iter().any(|look| look.edge.is_some()) {
+        stroke_w
+    } else {
+        0.0
+    };
+    let spread = if style.shadow {
+        2.0 * shadow_blur as f32 + 1.0
+    } else {
+        0.0
+    };
+    let past_shadow = |offset: f32| if style.shadow { offset + spread } else { 0.0 };
+    let mut word_rects = word_regions(
+        &line_words,
+        Reach {
+            left: (outline + 1.0).max(spread - shadow_offset.0),
+            up: (outline + 1.0).max(spread - shadow_offset.1),
+            right: (outline + 1.0).max(past_shadow(shadow_offset.0)),
+            down: (outline + 1.0).max(past_shadow(shadow_offset.1)),
+        },
+    );
     let plate_rect = plate
         .and_then(|_| Rect::from_xywh(outer_left, (frame_h - outer_h) / 2.0, outer_w, outer_h));
     // A pixel more than the edges, for the anti-aliasing either side.
@@ -1982,9 +2124,20 @@ fn paint(
     // through this, onto the canvas the frame sits in the middle of.
     let (shift_x, shift_y) = (margin_x as f32, margin_y as f32);
     let shift = Transform::from_translate(shift_x, shift_y);
+    let (canvas_w, canvas_h) = (canvas.width() as i32, canvas.height() as i32);
     for word in &mut word_rects {
-        word.x += margin_x as i32;
-        word.y += margin_y as i32;
+        // Moved with the frame, and kept on the canvas: a box reaching
+        // past what the canvas grew by would name pixels it has not got.
+        let x = (word.x + margin_x as i32).clamp(0, canvas_w);
+        let y = (word.y + margin_y as i32).clamp(0, canvas_h);
+        let right = (word.x + margin_x as i32 + word.width as i32).clamp(x, canvas_w);
+        let bottom = (word.y + margin_y as i32 + word.height as i32).clamp(y, canvas_h);
+        *word = WordRect {
+            x,
+            y,
+            width: (right - x) as u32,
+            height: (bottom - y) as u32,
+        };
     }
 
     let mut paint = Paint {
@@ -2613,6 +2766,144 @@ mod tests {
         let last_row_y = wrapped.words.last().expect("six words").y;
         let first_row_y = wrapped.words.first().expect("six words").y;
         assert!(last_row_y > first_row_y, "{last_row_y} vs {first_row_y}");
+    }
+
+    /// Whether the pixel `(x, y)` lies in one of `words`.
+    fn in_some_word(words: &[WordRect], x: i32, y: i32) -> bool {
+        words.iter().any(|word| {
+            x >= word.x
+                && x < word.x + word.width as i32
+                && y >= word.y
+                && y < word.y + word.height as i32
+        })
+    }
+
+    /// Every pixel a title paints is some word's when it has no plate - a
+    /// stacked mark over a Vietnamese capital, the outline and the shadow
+    /// included - however tightly its lines are set, so a word lit or
+    /// hidden one at a time is lit or hidden whole.
+    #[test]
+    fn every_painted_pixel_is_a_words_when_there_is_no_plate() {
+        let fonts = Fonts::new();
+        for line_height in [1.0, 1.3] {
+            let mut title = style("ẪN ỐC ỄNH, MUA NGAY\nGIÁ ỔN, ĐỪNG BỎ LỠ");
+            title.stroke_width = 0.006;
+            title.line_height = line_height;
+            let frame = render_frame(&fonts, &title, 640, 360).expect("renders");
+            let mut painted = 0;
+            for y in 0..frame.height as i32 {
+                for x in 0..frame.width as i32 {
+                    let at = (y as usize * frame.width as usize + x as usize) * 4;
+                    if frame.rgba[at + 3] == 0 {
+                        continue;
+                    }
+                    painted += 1;
+                    assert!(
+                        in_some_word(&frame.words, x, y),
+                        "line height {line_height}: ({x}, {y}) is painted but no word's: {:?}",
+                        frame.words
+                    );
+                }
+            }
+            assert!(painted > 1000, "{painted}");
+        }
+    }
+
+    /// A plate's padding is no word's: an effect keyed off the words can
+    /// tell the plate around them from them.
+    #[test]
+    fn a_plates_padding_is_no_words() {
+        let fonts = Fonts::new();
+        let mut plated = style("MUA NGAY");
+        plated.background = "#202020".to_owned();
+        let frame = render_frame(&fonts, &plated, 640, 360).expect("renders");
+        let outside = (0..frame.height as i32)
+            .flat_map(|y| (0..frame.width as i32).map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                let at = (y as usize * frame.width as usize + x as usize) * 4;
+                frame.rgba[at + 3] > 0 && !in_some_word(&frame.words, x, y)
+            })
+            .count();
+        assert!(outside > 100, "{outside} plate pixels outside the words");
+    }
+
+    /// A title's words are counted as its shares are numbered: a word per
+    /// space-separated stretch, a hyphen a place to break too, and every
+    /// line's words one after another.
+    #[test]
+    fn words_are_counted_as_the_title_numbers_them() {
+        let fonts = Fonts::new();
+        for content in [
+            "Mua ngay hôm nay",
+            "Giá chỉ 199k, rẻ-quá!\nĐặt ngay",
+            "  một   hai  ",
+            "",
+        ] {
+            let laid = render(&fonts, &style(content), 640, 360).map(|out| out.words.len());
+            assert_eq!(laid.unwrap_or(0), word_count(content), "{content:?}");
+        }
+        assert_eq!(word_count("rẻ-quá"), 2);
+    }
+
+    fn reach(by: f32) -> Reach {
+        Reach {
+            left: by,
+            up: by,
+            right: by,
+            down: by,
+        }
+    }
+
+    /// A word's share runs halfway to its neighbours across, out to the
+    /// line's ink at its ends, and as tall as the line paints.
+    #[test]
+    fn a_words_share_runs_halfway_to_its_neighbours_and_as_tall_as_the_ink() {
+        let line = LineWords {
+            spans: vec![(0.0, 10.0), (20.0, 30.0)],
+            top: -10.0,
+            bottom: 3.0,
+            ink: Some((-1.0, -12.0, 31.0, 4.0)),
+        };
+        let regions = word_regions(std::slice::from_ref(&line), reach(2.0));
+        let first = WordRect {
+            x: -3,
+            y: -14,
+            width: 18,
+            height: 20,
+        };
+        let second = WordRect {
+            x: 15,
+            y: -14,
+            width: 18,
+            height: 20,
+        };
+        assert_eq!(regions, [first, second]);
+
+        // Read right to left, the same boxes come in the other order.
+        let rtl = LineWords {
+            spans: vec![(20.0, 30.0), (0.0, 10.0)],
+            ..line
+        };
+        assert_eq!(word_regions(&[rtl], reach(2.0)), [second, first]);
+    }
+
+    /// Lines whose shares would overlap meet halfway through the overlap;
+    /// lines far apart leave the gap between them to no word.
+    #[test]
+    fn lines_that_would_overlap_meet_halfway_and_far_ones_keep_their_gap() {
+        let line = |top: f32| LineWords {
+            spans: vec![(0.0, 10.0)],
+            top,
+            bottom: top + 13.0,
+            ink: Some((0.0, top - 2.0, 10.0, top + 14.0)),
+        };
+        let close = word_regions(&[line(0.0), line(14.0)], reach(1.0));
+        // Line one's share would end at 15, line two's begin at 11.
+        assert_eq!(close[0].y + close[0].height as i32, 13);
+        assert_eq!(close[1].y, 13);
+
+        let far = word_regions(&[line(0.0), line(40.0)], reach(1.0));
+        assert!(far[0].y + (far[0].height as i32) < far[1].y, "{far:?}");
     }
 
     fn opaque_pixels(png: &[u8]) -> usize {

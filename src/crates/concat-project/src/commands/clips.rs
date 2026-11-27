@@ -216,6 +216,17 @@ pub(super) fn apply(
                 );
                 clip.offset_y = look.offset_y.clamp(-MAX_OFFSET, MAX_OFFSET);
                 clip.text = Some(look.style_for(words, Vec::new()));
+                if !cue.effects.is_empty() {
+                    clip.video_effects = cue.effects.clone();
+                    for link in &mut clip.video_effects {
+                        link.sort_keys();
+                    }
+                    // Cut short where the next cue begins, each key stays
+                    // at the moment it marked.
+                    if duration < cue.duration {
+                        clip.rewindow_keys(cue.duration, 0.0, duration);
+                    }
+                }
                 timeline.clips.push(Arc::new(clip));
                 placed += 1;
             }
@@ -235,7 +246,7 @@ pub(super) fn apply(
                 return Ok(Outcome::default());
             };
             let mut applied = track.captions != look;
-            track.captions = look.clone();
+            let was = std::mem::replace(&mut track.captions, look.clone());
             if let Some(look) = look {
                 let offset_y = look.offset_y.clamp(-MAX_OFFSET, MAX_OFFSET);
                 for clip in timeline.clips.iter_mut() {
@@ -248,10 +259,17 @@ pub(super) fn apply(
                         .map(|text| (text.content.clone(), text.runs.clone()))
                         .unwrap_or_default();
                     let style = look.style_for(&words, runs);
-                    if clip.text.as_ref() != Some(&style) || clip.offset_y != offset_y {
+                    // A word highlight in the colours the old look gave it
+                    // takes the new look's, so it does not vanish into it.
+                    let mut effects = clip.video_effects.clone();
+                    let resuited = was.as_ref().is_some_and(|was| {
+                        crate::word_look::resuit(&mut effects, &was.style, &look.style)
+                    });
+                    if clip.text.as_ref() != Some(&style) || clip.offset_y != offset_y || resuited {
                         let clip = Arc::make_mut(clip);
                         clip.text = Some(style);
                         clip.offset_y = offset_y;
+                        clip.video_effects = effects;
                         applied = true;
                     }
                 }

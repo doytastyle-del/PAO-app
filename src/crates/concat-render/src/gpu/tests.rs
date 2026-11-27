@@ -790,14 +790,16 @@ fn output_size_changes_are_handled() {
     assert_eq!(large.pixel(15, 7), Some([255, 255, 255, 255]));
 }
 
-/// A pass reads its title's reveal map through `reveal_order()`: the
-/// first word's half of the canvas reads 0, the second word's half
-/// reads 1, and a pass without one - the common case, any pass over
-/// anything that is not a title - reads the identity, 0 everywhere.
+/// A pass reads its title's word numbers through `reveal_word()`: the
+/// first word's half of the canvas reads 1, the second word's half 2, and
+/// a pass without a map - the common case, any pass over anything that
+/// is not a title - reads no word, 0, everywhere: told apart from the
+/// first word, which the plate under a title once was not.
 #[test]
-fn a_pass_reads_its_reveal_map_and_the_identity_everywhere() {
+fn a_pass_reads_its_word_numbers_and_no_word_without_a_map() {
     let Some(mut gpu) = gpu() else { return };
-    let body = "fn effect(uv: vec2<f32>) -> vec4<f32> { let r = reveal_order(uv); return vec4<f32>(r, r, r, 1.0); }";
+    // No word red, word 1 black, word 2 white.
+    let body = "fn effect(uv: vec2<f32>) -> vec4<f32> { let w = reveal_word(uv); if (w < 0.5) { return vec4<f32>(1.0, 0.0, 0.0, 1.0); } if (w < 1.5) { return vec4<f32>(0.0, 0.0, 0.0, 1.0); } return vec4<f32>(1.0, 1.0, 1.0, 1.0); }";
     let map = RevealMap::from_rects(4, 4, &[(0, 0, 2, 4), (2, 0, 2, 4)]);
     let mut revealed = layer(solid(4, 4, [0, 0, 0, 255]));
     let mut pass = package("test.reveal", body, "", &[], 1.0);
@@ -805,13 +807,278 @@ fn a_pass_reads_its_reveal_map_and_the_identity_everywhere() {
     revealed.effects = vec![pass];
     let out = gpu.render(&plan(4, 4, vec![revealed]));
     let pixels = out.pixels();
-    assert_eq!(pixels[0], 0, "{:?}", &pixels[..4]);
-    assert_eq!(pixels[2 * 4], 255, "{:?}", &pixels[8..12]);
+    assert_eq!(&pixels[..4], &[0, 0, 0, 255], "word 1");
+    assert_eq!(&pixels[2 * 4..3 * 4], &[255, 255, 255, 255], "word 2");
 
     let mut plain = layer(solid(4, 4, [0, 0, 0, 255]));
     plain.effects = vec![package("test.reveal", body, "", &[], 1.0)];
     let out = gpu.render(&plan(4, 4, vec![plain]));
-    assert_eq!(&out.pixels()[..4], &[0, 0, 0, 255]);
+    assert_eq!(&out.pixels()[..4], &[255, 0, 0, 255], "no word");
+}
+
+/// A three-word title 60 by 20, as the title renderer lays one out: each
+/// word's share of the canvas a third of its width, rows 3 to 17, with a
+/// letter in it - a black outline round a white fill - over `plate`, and
+/// the plate's padding above and below no word's. The map numbers the
+/// shares 1, 2, 3.
+fn three_word_title(plate: [u8; 4]) -> (Frame, RevealMap) {
+    let mut frame = solid(60, 20, plate);
+    for word in 0..3u32 {
+        let left = word * 20;
+        for y in 5..15 {
+            for x in left + 4..left + 16 {
+                let fill = (7..13).contains(&y) && (left + 6..left + 14).contains(&x);
+                let colour = if fill {
+                    [255, 255, 255, 255]
+                } else {
+                    [0, 0, 0, 255]
+                };
+                frame.set_pixel(x, y, colour);
+            }
+        }
+    }
+    let map = RevealMap::from_rects(60, 20, &[(0, 3, 20, 14), (20, 3, 20, 14), (40, 3, 20, 14)]);
+    (frame, map)
+}
+
+/// A built-in package's pass at `values` over the rest of its defaults,
+/// reading `map`.
+fn word_pass(id: &str, values: &[(&str, f64)], map: &RevealMap) -> ShaderPass {
+    let package = concat_effects::Catalogue::builtin()
+        .get(id)
+        .expect("a built-in");
+    let set: BTreeMap<String, f64> = values
+        .iter()
+        .map(|(key, value)| ((*key).to_owned(), *value))
+        .collect();
+    let shader = package.shader().expect("a shader");
+    let mut pass = shader.pass(
+        &package.resolve(&set),
+        &package.manifest.params,
+        1.0,
+        None,
+        None,
+    );
+    pass.reveal_map = Some(Arc::new(map.clone()));
+    pass
+}
+
+/// Whether every channel of `got` is within two levels of `want`.
+fn close_to(got: Option<[u8; 4]>, want: [u8; 4]) -> bool {
+    got.is_some_and(|got| got.iter().zip(want).all(|(g, w)| g.abs_diff(w) <= 2))
+}
+
+/// Word highlight lights the word the reading is on, and only its letters'
+/// light fill: the second word's fill takes the highlight colour, its
+/// outline stays black, the first and third words stay white, and the
+/// plate - above the words and inside the lit word's share alike - is
+/// untouched.
+#[test]
+fn word_highlight_lights_the_word_being_read_and_leaves_the_plate() {
+    let Some(mut gpu) = gpu() else { return };
+    let plate = [32, 32, 32, 255];
+    let (title, map) = three_word_title(plate);
+    let mut lit = layer(title);
+    lit.effects = vec![word_pass(
+        "concat.word-highlight",
+        &[("word", 2.0), ("pace", 0.0)],
+        &map,
+    )];
+    let out = gpu.render(&plan(60, 20, vec![lit]));
+    let highlight = [255, 214, 10, 255];
+    assert!(
+        close_to(out.pixel(30, 10), highlight),
+        "word 2's fill: {:?}",
+        out.pixel(30, 10)
+    );
+    assert!(
+        close_to(out.pixel(24, 10), [0, 0, 0, 255]),
+        "word 2's outline: {:?}",
+        out.pixel(24, 10)
+    );
+    assert!(
+        close_to(out.pixel(10, 10), [255, 255, 255, 255]),
+        "word 1: {:?}",
+        out.pixel(10, 10)
+    );
+    assert!(
+        close_to(out.pixel(50, 10), [255, 255, 255, 255]),
+        "word 3: {:?}",
+        out.pixel(50, 10)
+    );
+    assert!(
+        close_to(out.pixel(30, 1), plate),
+        "the plate above: {:?}",
+        out.pixel(30, 1)
+    );
+    assert!(
+        close_to(out.pixel(21, 4), plate),
+        "the plate in word 2's share: {:?}",
+        out.pixel(21, 4)
+    );
+
+    // Every word read so far: the first two, not the third.
+    let (title, map) = three_word_title(plate);
+    let mut so_far = layer(title);
+    so_far.effects = vec![word_pass(
+        "concat.word-highlight",
+        &[("word", 2.0), ("pace", 0.0), ("mode", 1.0)],
+        &map,
+    )];
+    let out = gpu.render(&plan(60, 20, vec![so_far]));
+    assert!(
+        close_to(out.pixel(10, 10), highlight),
+        "word 1: {:?}",
+        out.pixel(10, 10)
+    );
+    assert!(
+        close_to(out.pixel(30, 10), highlight),
+        "word 2: {:?}",
+        out.pixel(30, 10)
+    );
+    assert!(
+        close_to(out.pixel(50, 10), [255, 255, 255, 255]),
+        "word 3: {:?}",
+        out.pixel(50, 10)
+    );
+}
+
+/// Letters outlined in a colour nearly as light as their fill are still
+/// told apart at the split the Captions sheet sets between the two: white
+/// letters in a red outline light up in their fill and keep their outline.
+#[test]
+fn word_highlight_splits_a_fill_from_an_outline_nearly_as_light() {
+    let Some(mut gpu) = gpu() else { return };
+    let (mut title, map) = three_word_title([0, 0, 0, 0]);
+    // The outline #c8102e (brightest channel 0.78) round each white fill.
+    for y in 5..15 {
+        for x in 0..60 {
+            if title.pixel(x, y) == Some([0, 0, 0, 255]) {
+                title.set_pixel(x, y, [200, 16, 46, 255]);
+            }
+        }
+    }
+    let mut lit = layer(title);
+    lit.effects = vec![word_pass(
+        "concat.word-highlight",
+        &[
+            ("word", 2.0),
+            ("pace", 0.0),
+            ("ink", 0.0),
+            ("split", 0.892),
+            ("soft", 0.054),
+        ],
+        &map,
+    )];
+    let out = gpu.render(&plan(60, 20, vec![lit]));
+    assert!(
+        close_to(out.pixel(30, 10), [255, 214, 10, 255]),
+        "the fill: {:?}",
+        out.pixel(30, 10)
+    );
+    assert!(
+        close_to(out.pixel(24, 10), [200, 16, 46, 255]),
+        "the outline: {:?}",
+        out.pixel(24, 10)
+    );
+}
+
+/// A box behind the lit word takes the plate's place in its share, under
+/// its letters, and nowhere else.
+#[test]
+fn word_highlight_boxes_the_lit_word() {
+    let Some(mut gpu) = gpu() else { return };
+    let plate = [32, 32, 32, 255];
+    let (title, map) = three_word_title(plate);
+    let mut boxed = layer(title);
+    // #ff2d55, opaque.
+    boxed.effects = vec![word_pass(
+        "concat.word-highlight",
+        &[("word", 2.0), ("pace", 0.0), ("backing", 4_281_161_215.0)],
+        &map,
+    )];
+    let out = gpu.render(&plan(60, 20, vec![boxed]));
+    let red = [255, 45, 85, 255];
+    assert!(
+        close_to(out.pixel(21, 4), red),
+        "the box: {:?}",
+        out.pixel(21, 4)
+    );
+    assert!(
+        close_to(out.pixel(1, 4), plate),
+        "word 1's share: {:?}",
+        out.pixel(1, 4)
+    );
+    assert!(
+        close_to(out.pixel(30, 1), plate),
+        "the plate above: {:?}",
+        out.pixel(30, 1)
+    );
+    assert!(
+        close_to(out.pixel(30, 10), [255, 214, 10, 255]),
+        "the letter over the box: {:?}",
+        out.pixel(30, 10)
+    );
+}
+
+/// Word reveal shows the words the reading has reached and gives the rest
+/// back to what is around them: over a plate the plate, whole; over a
+/// clear canvas, nothing.
+#[test]
+fn word_reveal_shows_the_words_read_and_keeps_the_plate_whole() {
+    let Some(mut gpu) = gpu() else { return };
+    let plate = [32, 32, 32, 255];
+    let (title, map) = three_word_title(plate);
+    let mut revealed = layer(title);
+    revealed.effects = vec![word_pass(
+        "concat.word-reveal",
+        &[("word", 2.0), ("pace", 0.0), ("fade", 0.0)],
+        &map,
+    )];
+    let out = gpu.render(&plan(60, 20, vec![revealed]));
+    assert!(
+        close_to(out.pixel(10, 10), [255, 255, 255, 255]),
+        "word 1: {:?}",
+        out.pixel(10, 10)
+    );
+    assert!(
+        close_to(out.pixel(30, 10), [255, 255, 255, 255]),
+        "word 2: {:?}",
+        out.pixel(30, 10)
+    );
+    assert!(
+        close_to(out.pixel(50, 10), plate),
+        "word 3's fill: {:?}",
+        out.pixel(50, 10)
+    );
+    assert!(
+        close_to(out.pixel(44, 10), plate),
+        "word 3's outline: {:?}",
+        out.pixel(44, 10)
+    );
+    assert!(
+        close_to(out.pixel(50, 1), plate),
+        "the plate above: {:?}",
+        out.pixel(50, 1)
+    );
+
+    // No plate: the word still to come is not there at all, and the canvas
+    // under the layer shows through.
+    let (title, map) = three_word_title([0, 0, 0, 0]);
+    let mut clear = layer(title);
+    clear.effects = vec![word_pass(
+        "concat.word-reveal",
+        &[("word", 2.0), ("pace", 0.0), ("fade", 0.0)],
+        &map,
+    )];
+    let out = gpu.render(&plan(60, 20, vec![clear]));
+    let canvas = gpu.render(&plan(60, 20, vec![])).pixel(50, 10);
+    assert!(
+        close_to(out.pixel(30, 10), [255, 255, 255, 255]),
+        "word 2: {:?}",
+        out.pixel(30, 10)
+    );
+    assert_eq!(out.pixel(50, 10), canvas, "word 3 is gone");
 }
 
 /// A transition combines its two inputs through its shader: a trivial

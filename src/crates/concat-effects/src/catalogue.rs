@@ -1202,10 +1202,10 @@ impl Catalogue {
 
     /// The shader passes of a clip's chain, in applied order: one per enabled
     /// entry whose package has a shader. A filter's intensity rides along;
-    /// an effect is always whole. `reveal_map` is a title's baked per-word
-    /// order, carried to every pass exactly as a package's own look-up
+    /// an effect is always whole. `reveal_map` is a title's baked word
+    /// numbers, carried to every pass exactly as a package's own look-up
     /// table is - None for anything that is not a title, harmless for a
-    /// package that never reads `reveal_order()`.
+    /// package that never reads `reveal_word()`.
     pub fn shader_passes(
         &self,
         effects: &[AppliedFilter],

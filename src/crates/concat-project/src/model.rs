@@ -336,6 +336,13 @@ pub struct CaptionCue {
     pub duration: f64,
     /// What it says.
     pub text: String,
+    /// Effects its title carries from the moment it lands - a word
+    /// highlight keyed to when each word is said - with their keys measured
+    /// over this cue's `duration`, as a clip's are over its own. A cue cut
+    /// short where the next begins keeps each key at its moment. None when
+    /// absent, as in every document and call written before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<AppliedFilter>,
 }
 
 /// One applied audio filter or video effect: a catalogue id plus whatever

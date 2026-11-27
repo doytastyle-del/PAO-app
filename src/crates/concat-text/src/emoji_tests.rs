@@ -768,19 +768,24 @@ fn a_bigger_run_makes_a_bigger_emoji() {
     assert!(near(height_of(span), 2.0 * EM, 3.0), "{span:?}");
 }
 
-/// An emoji after a space is a word of its own, its box starting where
-/// its picture does.
+/// An emoji after a space is a word of its own: its share of the canvas
+/// holds its whole picture, from halfway across the space before it, and
+/// meets the word before it there.
 #[test]
 fn an_emoji_is_a_word() {
     let fonts = install(&[square(64, 32, 0, 0).build()]);
     let frame = paint(&fonts.fonts, &title(&format!("ab {GRIN}")));
     assert_eq!(frame.words.len(), 2, "{:?}", frame.words);
     let span = extent(&frame, is_green).expect("painted");
-    let word = frame.words[1];
+    let (before, word) = (frame.words[0], frame.words[1]);
     assert!(word.width > 0);
     assert!(
-        near(word.x as f32, span[0] as f32, 1.5),
+        i64::from(word.x) <= span[0] && i64::from(word.x) + i64::from(word.width) >= span[2],
         "{word:?} {span:?}"
+    );
+    assert!(
+        (before.x + before.width as i32 - word.x).abs() <= 1,
+        "the two shares meet: {before:?} {word:?}"
     );
 }
 

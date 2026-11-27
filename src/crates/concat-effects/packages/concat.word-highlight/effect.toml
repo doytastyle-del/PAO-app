@@ -1,0 +1,102 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+format = 2
+
+[effect]
+id = "concat.word-highlight"
+name = "Word Highlight"
+kind = "effect"
+category = "Text"
+order = 10
+description = "Karaoke captions: the word being read lit in a colour of its own, or every word read so far, with a box behind it if asked. The Captions sheet keys it to when each word is said; on its own it walks the words at a steady pace. Leaves anything but a title alone."
+
+# The colour the lit word's letters take. Its alpha is how much of it.
+[[param]]
+key = "color"
+label = "Highlight colour"
+type = "color"
+min = 0
+max = 4294967295
+default = 4292217599
+
+# A box behind the lit word, under its letters. Left clear, no box.
+[[param]]
+key = "backing"
+label = "Box colour"
+type = "color"
+min = 0
+max = 4294967295
+default = 0
+
+[[param]]
+key = "mode"
+label = "Light up"
+type = "enum"
+values = [0, 1]
+labels = ["The word being read", "Every word read so far"]
+min = 0
+max = 1
+default = 0
+
+# Which of a letter's paint takes the colour: the light fill of a title
+# outlined in a dark colour, the dark fill of one outlined in a light
+# colour, or every bit of the word but the plate.
+[[param]]
+key = "ink"
+label = "Colour the"
+type = "enum"
+values = [0, 1, 2]
+labels = ["Light letters", "Dark letters", "Whole word"]
+min = 0
+max = 2
+default = 0
+
+# Where between dark and light Light letters and Dark letters split a
+# letter's paint, by its brightest channel, and how soft the split is: the
+# Captions sheet sets it halfway between the title's fill and its outline.
+[[param]]
+key = "split"
+label = "Lightness split"
+min = 0
+max = 1
+step = 0.01
+default = 0.425
+
+[[param]]
+key = "soft"
+label = "Split softness"
+min = 0.01
+max = 0.5
+step = 0.01
+default = 0.175
+
+# The number of the word the reading is on, 1 for the first: keyed to
+# the moment each word is said, it steps from word to word with the voice.
+[[param]]
+key = "word"
+label = "Word"
+min = 0
+max = 255
+default = 1
+animate = true
+
+# Words a second the reading moves on by itself, from `word` at the
+# clip's start. Zero holds it to `word` and its keys.
+[[param]]
+key = "pace"
+label = "Pace"
+unit = "words/s"
+min = 0
+max = 10
+step = 0.1
+default = 3
+
+# The card's title is "Big Title": its second word lit, as a caption is
+# the moment that word is said.
+[card]
+params = { word = 2, pace = 0 }
+
+[wgsl]
+entry = "effect.wgsl"
+space = "display"

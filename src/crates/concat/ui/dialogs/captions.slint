@@ -69,6 +69,10 @@ export struct CaptionsSheetData {
     /// How much each caption holds: 0 a whole line, 1 a short run of
     /// words, 2 one word.
     length: int,
+    /// What each caption does with its words as they are said: 0 nothing,
+    /// 1 the word being said lit, 2 every word said so far lit, 3 a box
+    /// behind the word being said, 4 the words coming in one by one.
+    effect: int,
     running: bool,
     /// 0..1: where the transcription surely is.
     progress: float,
@@ -106,6 +110,7 @@ export component CaptionsForm inherits VerticalLayout {
     callback placement-changed(index: int);
     callback size-changed(index: int);
     callback length-changed(index: int);
+    callback effect-changed(index: int);
     callback begin();
     callback cancel();
     callback import-srt();
@@ -276,6 +281,24 @@ export component CaptionsForm inherits VerticalLayout {
                 }
             }
 
+            // What each caption does with its words as they are said: lit
+            // one at a time, karaoke, a box behind, or coming in one by
+            // one - keyed to when each word is said.
+            DialogRow {
+                label: I18n.t("captions.wordEffect");
+                Select {
+                    options: [
+                        I18n.t("captions.wordEffectNone"),
+                        I18n.t("captions.wordEffectHighlight"),
+                        I18n.t("captions.wordEffectKaraoke"),
+                        I18n.t("captions.wordEffectBox"),
+                        I18n.t("captions.wordEffectReveal"),
+                    ];
+                    current: root.data.effect;
+                    changed(index) => { root.effect-changed(index); }
+                }
+            }
+
             Text {
                 text: root.from-voice
                     ? I18n.t("captions.oneTitlePerPhrase")
@@ -426,6 +449,7 @@ export component CaptionsDialog inherits Modal {
     callback placement-changed(index: int);
     callback size-changed(index: int);
     callback length-changed(index: int);
+    callback effect-changed(index: int);
     callback begin();
     callback cancel();
     callback import-srt();
@@ -449,6 +473,7 @@ export component CaptionsDialog inherits Modal {
         placement-changed(index) => { root.placement-changed(index); }
         size-changed(index) => { root.size-changed(index); }
         length-changed(index) => { root.length-changed(index); }
+        effect-changed(index) => { root.effect-changed(index); }
         begin => { root.begin(); }
         cancel => { root.cancel(); }
         import-srt => { root.import-srt(); }

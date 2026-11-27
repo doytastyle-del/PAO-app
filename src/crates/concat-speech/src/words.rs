@@ -158,42 +158,57 @@ pub fn share_by_length(texts: &[String], start: f64, end: f64) -> Vec<Word> {
 /// where its last ends. A word longer than `max_chars` is a caption of its
 /// own. A sentence's end ends a caption too.
 pub fn chunk_words(words: &[Word], max_words: usize, max_chars: usize) -> Vec<Word> {
+    chunk_groups(words, max_words, max_chars)
+        .iter()
+        .filter_map(|group| join(group))
+        .collect()
+}
+
+/// The words of each short caption [`chunk_words`] makes, in order: what a
+/// caption keyed word by word needs, each word with its own time.
+pub fn chunk_groups(words: &[Word], max_words: usize, max_chars: usize) -> Vec<Vec<Word>> {
     let max_words = max_words.max(1);
-    let mut chunks: Vec<Word> = Vec::new();
-    let mut current: Vec<&Word> = Vec::new();
-    let length = |run: &[&Word]| -> usize {
+    let mut groups: Vec<Vec<Word>> = Vec::new();
+    let mut current: Vec<Word> = Vec::new();
+    let length = |run: &[Word]| -> usize {
         run.iter()
             .map(|word| word.text.chars().count())
             .sum::<usize>()
             + run.len().saturating_sub(1)
     };
-    let close = |run: &mut Vec<&Word>, chunks: &mut Vec<Word>| {
-        if let (Some(first), Some(last)) = (run.first(), run.last()) {
-            chunks.push(Word {
-                start: first.start,
-                end: last.end,
-                text: run
-                    .iter()
-                    .map(|word| word.text.as_str())
-                    .collect::<Vec<_>>()
-                    .join(" "),
-            });
+    let close = |run: &mut Vec<Word>, groups: &mut Vec<Vec<Word>>| {
+        if !run.is_empty() {
+            groups.push(std::mem::take(run));
         }
-        run.clear();
     };
     for word in words {
         let mut tried = current.clone();
-        tried.push(word);
+        tried.push(word.clone());
         if !current.is_empty() && (tried.len() > max_words || length(&tried) > max_chars) {
-            close(&mut current, &mut chunks);
+            close(&mut current, &mut groups);
         }
-        current.push(word);
+        current.push(word.clone());
         if word.text.ends_with(['.', '!', '?', '…']) {
-            close(&mut current, &mut chunks);
+            close(&mut current, &mut groups);
         }
     }
-    close(&mut current, &mut chunks);
-    chunks
+    close(&mut current, &mut groups);
+    groups
+}
+
+/// `group` as one caption: from its first word's start to its last's end,
+/// the words with a space between. None for no words.
+pub fn join(group: &[Word]) -> Option<Word> {
+    let (first, last) = (group.first()?, group.last()?);
+    Some(Word {
+        start: first.start,
+        end: last.end,
+        text: group
+            .iter()
+            .map(|word| word.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" "),
+    })
 }
 
 #[cfg(test)]
@@ -334,6 +349,26 @@ mod tests {
         assert_eq!(chunks.last().map(|c| c.end), Some(10.0));
         // A sentence's end ends a caption.
         assert!(chunks.iter().any(|chunk| chunk.text.ends_with("mới.")));
+    }
+
+    /// Each short caption's words are the ones it was joined from, each
+    /// with its own time.
+    #[test]
+    fn each_short_captions_words_are_kept_with_their_times() {
+        let said: Vec<String> = "Mua ngay hôm nay nhé các bạn"
+            .split(' ')
+            .map(str::to_owned)
+            .collect();
+        let words = share_by_length(&said, 0.0, 7.0);
+        let groups = chunk_groups(&words, 4, 22);
+        let chunks = chunk_words(&words, 4, 22);
+        assert_eq!(groups.len(), chunks.len());
+        for (group, chunk) in groups.iter().zip(&chunks) {
+            assert_eq!(join(group).as_ref(), Some(chunk));
+        }
+        let flat: Vec<&Word> = groups.iter().flatten().collect();
+        assert_eq!(flat.len(), words.len());
+        assert!(flat.iter().zip(&words).all(|(kept, word)| *kept == word));
     }
 
     #[test]

@@ -21,9 +21,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use concat_core::Halt;
-use concat_host::captions::{CAPTION_OFFSETS, CAPTION_SIZES, place_captions};
+use concat_host::captions::{
+    CAPTION_OFFSETS, CAPTION_SIZES, SaidWord, WordEffect, caption_look, place_captions, word_effect,
+};
 use concat_project::Command;
-use concat_project::model::CaptionCue;
+use concat_project::model::{AppliedFilter, CaptionCue};
 use concat_project::model::{ClipKind, TextStyle};
 use concat_project::srt;
 use concat_speech::JobStage;
@@ -66,6 +68,8 @@ pub enum CaptionsMsg {
     SizeChanged(i32),
     /// Row in Length: 0 a whole line, 1 a short run of words, 2 one word.
     LengthChanged(i32),
+    /// Row in Word effect, as [`WordEffect::ALL`] lists them.
+    EffectChanged(i32),
     /// Run the pass the sheet describes.
     Begin,
     Cancel,
@@ -138,6 +142,10 @@ pub struct CaptionsPane {
     /// short run of words (the first time, as short videos caption
     /// speech), 2 one word. Kept from one opening of the sheet to the next.
     pub length: Option<usize>,
+    /// What each caption does with its words as they are said, as Word
+    /// effect's row: see [`WordEffect::ALL`]. Kept from one opening of
+    /// the sheet to the next.
+    pub effect: usize,
     pub running: bool,
     /// Where the running transcription runs: raised while it is in a
     /// worker of its own, down while it is in this process, through the
@@ -231,6 +239,9 @@ impl CaptionsPane {
             CaptionsMsg::LengthChanged(index) => {
                 self.length = Some((index.max(0) as usize).min(2));
             }
+            CaptionsMsg::EffectChanged(index) => {
+                self.effect = (index.max(0) as usize).min(WordEffect::ALL.len() - 1);
+            }
             CaptionsMsg::Begin => {
                 if self.from_voice {
                     self.run_sound(studio);
@@ -267,14 +278,36 @@ impl CaptionsPane {
                         let look = subject.look;
                         let (base, font) = caption_base(studio);
                         let length = self.length.unwrap_or(SHORT_RUNS);
+                        let effect = WordEffect::from_row(self.effect);
+                        let style = caption_look(look, base.as_ref()).style;
                         let cues: Vec<CaptionCue> = segments
                             .iter()
                             .filter(|segment| !segment.text.trim().is_empty())
-                            .flat_map(|segment| caption_runs(segment, length))
-                            .map(|run| CaptionCue {
-                                start: subject.start + run.start / subject.speed,
-                                duration: ((run.end - run.start) / subject.speed).max(0.2),
-                                text: run.text,
+                            .flat_map(|segment| {
+                                caption_runs(segment, length)
+                                    .into_iter()
+                                    .zip(caption_groups(segment, length))
+                            })
+                            .map(|(run, words)| {
+                                let start = subject.start + run.start / subject.speed;
+                                let duration = ((run.end - run.start) / subject.speed).max(0.2);
+                                let said: Vec<SaidWord> = words
+                                    .into_iter()
+                                    .map(|word| SaidWord {
+                                        start: subject.start + word.start / subject.speed,
+                                        text: word.text,
+                                    })
+                                    .collect();
+                                CaptionCue {
+                                    start,
+                                    duration,
+                                    effects: word_effect(
+                                        effect, &style, &run.text, &said, start, duration,
+                                    )
+                                    .into_iter()
+                                    .collect(),
+                                    text: run.text,
+                                }
                             })
                             .collect();
                         let count = cues.len();
@@ -352,7 +385,8 @@ impl CaptionsPane {
             .iter()
             .filter(|cue| !cue.text.trim().is_empty())
             .count();
-        let commands = srt_commands(cues, look, base.as_ref());
+        let effect = WordEffect::from_row(self.effect);
+        let commands = srt_commands(cues, look, base.as_ref(), effect);
         if commands.is_empty() {
             self.message = t("captions.noSubtitlesInFile");
             return;
@@ -527,6 +561,7 @@ impl CaptionsPane {
             placement: 0,
             size: 1,
             length: self.length,
+            effect: self.effect,
             timings: std::mem::take(&mut self.timings),
             shown: self.shown,
             ..CaptionsPane::default()
@@ -566,12 +601,15 @@ impl CaptionsPane {
         let look = self.look();
         let mut at = f64::from(studio.playhead);
         let (base, font) = caption_base(studio);
+        let effect = WordEffect::from_row(self.effect);
+        let style = caption_look(look, base.as_ref()).style;
         let cues: Vec<CaptionCue> = lines
             .into_iter()
             .map(|(text, seconds)| {
                 let cue = CaptionCue {
                     start: at,
                     duration: seconds,
+                    effects: effects_shared_by_length(effect, &style, &text, at, seconds),
                     text,
                 };
                 at += seconds;
@@ -750,6 +788,7 @@ impl CaptionsPane {
             placement: self.placement as i32,
             size: self.size as i32,
             length: self.length.unwrap_or(SHORT_RUNS) as i32,
+            effect: self.effect as i32,
             running: self.running,
             progress: self.pace.floor,
             ceiling: self.pace.ceiling,
@@ -811,27 +850,18 @@ const SHORT_RUNS: usize = 1;
 /// begins at the latest, so a short word padded to a readable length does
 /// not stand over the next.
 fn caption_runs(segment: &Segment, length: usize) -> Vec<concat_speech::words::Word> {
-    use concat_speech::words::{Word, chunk_words, share_by_length};
-    let text = segment.text.trim();
+    use concat_speech::words::{Word, join};
     if length == 0 {
         return vec![Word {
             start: segment.start,
             end: segment.end,
-            text: text.to_owned(),
+            text: segment.text.trim().to_owned(),
         }];
     }
-    let words = if segment.words.is_empty() {
-        let texts: Vec<String> = text.split_whitespace().map(str::to_owned).collect();
-        share_by_length(&texts, segment.start, segment.end)
-    } else {
-        segment.words.clone()
-    };
-    let (max_words, max_chars) = if length == 1 {
-        (4, 22)
-    } else {
-        (1, usize::MAX)
-    };
-    let mut runs = chunk_words(&words, max_words, max_chars);
+    let mut runs: Vec<Word> = caption_groups(segment, length)
+        .iter()
+        .filter_map(|group| join(group))
+        .collect();
     for index in 1..runs.len() {
         let next = runs[index].start;
         if runs[index - 1].end > next {
@@ -839,6 +869,53 @@ fn caption_runs(segment: &Segment, length: usize) -> Vec<concat_speech::words::W
         }
     }
     runs
+}
+
+/// The words of each caption [`caption_runs`] makes of one line, in the
+/// same order, each with its own time: what a caption lit word by word as
+/// it is said is keyed to. The line's own word times where whisper kept
+/// them, its span shared by length where it did not.
+fn caption_groups(segment: &Segment, length: usize) -> Vec<Vec<concat_speech::words::Word>> {
+    use concat_speech::words::{chunk_groups, share_by_length};
+    let words = if segment.words.is_empty() {
+        let texts: Vec<String> = segment.text.split_whitespace().map(str::to_owned).collect();
+        share_by_length(&texts, segment.start, segment.end)
+    } else {
+        segment.words.clone()
+    };
+    match length {
+        0 => vec![words],
+        1 => chunk_groups(&words, 4, 22),
+        _ => chunk_groups(&words, 1, usize::MAX),
+    }
+}
+
+/// The effect Word effect's row puts on a caption from `start` lasting
+/// `duration` saying `text`, with no times for its words: a script typed
+/// in, a subtitle file. Its span is shared among its words by their
+/// length, as speech with no word times is.
+fn effects_shared_by_length(
+    effect: WordEffect,
+    style: &TextStyle,
+    text: &str,
+    start: f64,
+    duration: f64,
+) -> Vec<AppliedFilter> {
+    if effect == WordEffect::None {
+        return Vec::new();
+    }
+    let texts: Vec<String> = text.split_whitespace().map(str::to_owned).collect();
+    let said: Vec<SaidWord> =
+        concat_speech::words::share_by_length(&texts, start, start + duration)
+            .into_iter()
+            .map(|word| SaidWord {
+                start: word.start,
+                text: word.text,
+            })
+            .collect();
+    word_effect(effect, style, text, &said, start, duration)
+        .into_iter()
+        .collect()
 }
 
 /// The language at row `index` of the list; `None` for "Auto-detect" and
@@ -854,14 +931,25 @@ fn language_at(index: i32) -> Option<String> {
 /// Imported cues keep the file's timing, including captions shorter than
 /// generated speech segments. The title command applies the engine's minimum
 /// clip duration where needed.
-fn srt_commands(cues: Vec<srt::Cue>, look: (f64, f64), base: Option<&TextStyle>) -> Vec<Command> {
+fn srt_commands(
+    cues: Vec<srt::Cue>,
+    look: (f64, f64),
+    base: Option<&TextStyle>,
+    effect: WordEffect,
+) -> Vec<Command> {
+    let style = caption_look(look, base).style;
     let cues = cues
         .into_iter()
         .filter(|cue| !cue.text.trim().is_empty())
-        .map(|cue| CaptionCue {
-            start: cue.start,
-            duration: cue.end - cue.start,
-            text: cue.text.trim().to_owned(),
+        .map(|cue| {
+            let text = cue.text.trim().to_owned();
+            let duration = cue.end - cue.start;
+            CaptionCue {
+                start: cue.start,
+                duration,
+                effects: effects_shared_by_length(effect, &style, &text, cue.start, duration),
+                text,
+            }
         })
         .collect();
     place_captions(cues, look, base).into_iter().collect()
@@ -1133,7 +1221,8 @@ mod tests {
         let cues = concat_project::srt::parse(
             "1\n00:00:01,000 --> 00:00:01,100\nOlá\nAção\n\n2\n00:00:02,000 --> 00:00:03,000\nFim\n",
         ).unwrap();
-        let commands = super::srt_commands(cues.clone(), (0.35, 0.04), None);
+        let commands =
+            super::srt_commands(cues.clone(), (0.35, 0.04), None, super::WordEffect::None);
         let mut editor = concat_project::Editor::new();
         editor
             .apply(concat_project::Command::Batch { commands })
@@ -1262,6 +1351,54 @@ mod tests {
         assert_eq!(words.last().map(|w| w.end), Some(5.0));
     }
 
+    /// Each caption's words come in the same order as the captions, the
+    /// words of each the ones its text is made of, so a caption lit word
+    /// by word is keyed to its own words.
+    #[test]
+    fn each_captions_words_are_its_own() {
+        use super::{caption_groups, caption_runs};
+        let line = concat_speech::transcribe::Segment {
+            start: 1.0,
+            end: 5.0,
+            text: "Hôm nay mình giới thiệu sản phẩm mới".to_owned(),
+            words: Vec::new(),
+        };
+        for length in 0..3 {
+            let runs = caption_runs(&line, length);
+            let groups = caption_groups(&line, length);
+            assert_eq!(runs.len(), groups.len(), "length {length}");
+            for (run, group) in runs.iter().zip(&groups) {
+                let words: Vec<&str> = group.iter().map(|word| word.text.as_str()).collect();
+                assert_eq!(run.text, words.join(" "), "length {length}");
+                assert_eq!(group.first().map(|word| word.start), Some(run.start));
+            }
+        }
+    }
+
+    /// A subtitle file read in with a word effect chosen gives each caption
+    /// the effect, keyed over its own words; with none, no effect.
+    #[test]
+    fn imported_subtitles_carry_the_word_effect_chosen() {
+        use concat_project::Command;
+        let cues = vec![concat_project::srt::Cue {
+            start: 2.0,
+            end: 4.0,
+            text: "Mua ngay hôm nay".to_owned(),
+        }];
+        let placed = |effect| {
+            let commands = super::srt_commands(cues.clone(), (0.35, 0.04), None, effect);
+            match commands.first() {
+                Some(Command::PlaceCaptions { cues, .. }) => cues[0].effects.clone(),
+                other => panic!("captions placed: {other:?}"),
+            }
+        };
+        let lit = placed(super::WordEffect::Highlight);
+        assert_eq!(lit.len(), 1);
+        assert_eq!(lit[0].id, concat_host::captions::WORD_HIGHLIGHT);
+        assert_eq!(lit[0].keys["word"].len(), 5, "four words and the end");
+        assert!(placed(super::WordEffect::None).is_empty());
+    }
+
     #[test]
     fn imported_srt_ignores_empty_captions() {
         let cues = vec![concat_project::srt::Cue {
@@ -1269,7 +1406,7 @@ mod tests {
             end: 1.0,
             text: "  ".into(),
         }];
-        assert!(super::srt_commands(cues, (0.35, 0.04), None).is_empty());
+        assert!(super::srt_commands(cues, (0.35, 0.04), None, super::WordEffect::None).is_empty());
     }
 
     /// A clip in the voice list is its file and where it starts, in

@@ -27,16 +27,17 @@ pub mod commands;
 mod consolidate_tests;
 pub mod doc;
 pub mod editor;
+#[cfg(test)]
+mod keep_spans_tests;
 pub mod model;
 pub mod placement;
 pub mod runs;
 pub mod speed;
 #[cfg(test)]
-mod keep_spans_tests;
-#[cfg(test)]
 mod speed_curve_tests;
 pub mod srt;
 pub mod unread;
+pub mod word_look;
 
 pub use commands::{
     Command, CommandError, Outcome, PlayheadSide, consolidation_clips, delete_to_playhead,

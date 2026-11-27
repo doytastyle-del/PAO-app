@@ -1816,10 +1816,10 @@ impl WgpuCompositor {
                 },
             ],
         });
-        // Group 3: a title's reveal map. Every pass binds one - a map that
-        // reveals everything when the package has none, or the pass is not
+        // Group 3: a title's reveal map. Every pass binds one - a map with
+        // no words in it when the package has none, or the pass is not
         // over a title at all - so the same pipeline layout serves every
-        // shader pass whether or not it reads `reveal_order()`.
+        // shader pass whether or not it reads `reveal_word()`.
         let reveal_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("concat pass reveal map"),
             entries: &[
@@ -3958,7 +3958,7 @@ impl WgpuCompositor {
     }
 
     /// The bind group for a title's reveal map, uploaded the first time its
-    /// id is seen, and the identity's - reveals everything - for a pass
+    /// id is seen, and the identity's - no words in it - for a pass
     /// without one. Mirrors [`WgpuCompositor::lut_group`]. Returns the id
     /// the group is filed under.
     fn reveal_group(&mut self, reveal: Option<&RevealMap>) -> u64 {

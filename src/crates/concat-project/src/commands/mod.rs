@@ -1435,7 +1435,9 @@ impl Command {
                 cover: Some(Cover::Frame { time }),
             } => bad([*time]),
             Command::PlaceCaptions { look, cues, .. } => {
-                cues.iter().any(|cue| bad([cue.start, cue.duration])) || bad_look(look)
+                cues.iter()
+                    .any(|cue| bad([cue.start, cue.duration]) || bad_chain(&cue.effects))
+                    || bad_look(look)
             }
             Command::SetCaptionLook {
                 look: Some(look), ..

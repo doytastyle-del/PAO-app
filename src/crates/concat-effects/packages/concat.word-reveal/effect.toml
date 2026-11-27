@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+format = 2
+
+[effect]
+id = "concat.word-reveal"
+name = "Word Reveal"
+kind = "effect"
+category = "Text"
+order = 20
+description = "A title's words come in one at a time as they are read, each fading in over the plate behind it, from nothing or from dimmed: captions that keep up with the voice. The Captions sheet keys it to when each word is said; on its own it walks the words at a steady pace. Leaves anything but a title alone."
+
+# The number of the word the reading is on, 1 for the first: keyed to
+# the moment each word is said, each comes in as it is said.
+[[param]]
+key = "word"
+label = "Word"
+min = 0
+max = 255
+default = 1
+animate = true
+
+# Words a second the reading moves on by itself, from `word` at the
+# clip's start. Zero holds it to `word` and its keys.
+[[param]]
+key = "pace"
+label = "Pace"
+unit = "words/s"
+min = 0
+max = 10
+step = 0.1
+default = 3
+
+# How much of its own turn a word takes to come in: none cuts it in.
+[[param]]
+key = "fade"
+label = "Fade in"
+unit = "%"
+min = 0
+max = 100
+step = 1
+default = 25
+
+# How much of a word still to come shows: none hides it, more dims it.
+[[param]]
+key = "dim"
+label = "Words to come"
+unit = "%"
+min = 0
+max = 100
+step = 1
+default = 0
+
+# The card's title is "Big Title": its first word in, its second still to
+# come and shown dimmed, so the card shows what is in and what is not.
+[card]
+params = { word = 1.6, pace = 0, dim = 30 }
+
+[wgsl]
+entry = "effect.wgsl"
+space = "display"
