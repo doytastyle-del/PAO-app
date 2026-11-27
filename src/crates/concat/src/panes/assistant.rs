@@ -1235,7 +1235,7 @@ mod tests {
 
         let (labels, notes, current) = model_options(&prefs("haiku", ""));
         assert_eq!((labels.len(), notes.len()), (MODELS.len(), MODELS.len()));
-        assert_eq!(current, 3);
+        assert_eq!(MODELS[current as usize].alias, "haiku");
         let (labels, notes, current) = model_options(&prefs("haiku", "claude-sonnet-5"));
         assert_eq!(labels.len(), MODELS.len() + 1);
         assert_eq!(notes.len(), labels.len());

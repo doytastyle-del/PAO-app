@@ -180,8 +180,11 @@ pub fn vits_model_of(voice: i32) -> Option<&'static str> {
 
 /// The voice a sheet opens on when nobody has chosen one, as a model and
 /// one of its voices: in a Vietnamese interface (`locale` "vi", or "vi-VN"
-/// and the like), a Vietnamese voice that is downloaded - Mimic 3 first,
-/// whose licence suits a video that sells, then Piper. `None` everywhere
+/// and the like), a Vietnamese voice that is downloaded - Piper first,
+/// which reads far more clearly (about 15% of words misheard against
+/// Mimic 3's 41%), then Mimic 3, whose licence suits a video that sells:
+/// the person chose clarity, and the sheet names each voice's licence.
+/// `None` everywhere
 /// else, which keeps the default there was before: the first model on disk
 /// and its family's own voice.
 pub fn vietnamese_default<'a>(locale: &str, downloaded: &[&'a str]) -> Option<(&'a str, i32)> {
@@ -189,7 +192,7 @@ pub fn vietnamese_default<'a>(locale: &str, downloaded: &[&'a str]) -> Option<(&
     if !language.eq_ignore_ascii_case("vi") {
         return None;
     }
-    [crate::vits::MIMIC_ID, crate::vits::PIPER_ID]
+    [crate::vits::PIPER_ID, crate::vits::MIMIC_ID]
         .into_iter()
         .find_map(|wanted| downloaded.iter().find(|id| **id == wanted).copied())
         .and_then(|model| {
@@ -1281,8 +1284,8 @@ mod tests {
         assert_eq!(read_as(SYSTEM_ID, typed), typed);
     }
 
-    /// In a Vietnamese interface the sheet opens on Mimic 3 when it is
-    /// downloaded, else on Piper, else on what it opened on before; in any
+    /// In a Vietnamese interface the sheet opens on Piper when it is
+    /// downloaded, else on Mimic 3, else on what it opened on before; in any
     /// other interface, on what it opened on before.
     #[test]
     fn a_vietnamese_interface_opens_on_a_vietnamese_voice() {
@@ -1291,8 +1294,9 @@ mod tests {
         let studio = "chatterbox-turbo-q8";
         assert_eq!(
             vietnamese_default("vi", &[studio, piper, mimic]),
-            Some((mimic, 3101))
+            Some((piper, 3100))
         );
+        assert_eq!(vietnamese_default("vi", &[mimic]), Some((mimic, 3101)));
         assert_eq!(vietnamese_default("vi", &[piper]), Some((piper, 3100)));
         assert_eq!(
             vietnamese_default("vi-VN", &[studio, piper]),
