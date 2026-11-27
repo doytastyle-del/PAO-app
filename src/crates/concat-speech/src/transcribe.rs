@@ -1624,16 +1624,19 @@ mod tests {
     }
 
     #[test]
-    fn every_known_model_is_asked_of_the_mirror_before_upstream() {
+    fn every_known_model_is_asked_of_its_publisher_first_and_never_of_concats_mirror() {
         for model in KNOWN_MODELS {
             let file = model_archive(model.id);
             assert_eq!(file, format!("ggml-{}.bin", model.id));
             assert!(model_upstream(model.id).ends_with(&file));
             let sources = concat_host::models::sources(&file, &model_upstream(model.id));
-            let (mirror, upstream) = (&sources[0], &sources[1]);
-            assert!(mirror.contains(concat_host::models::RELEASE));
-            assert!(mirror.ends_with(&file));
-            assert_eq!(*upstream, model_upstream(model.id));
+            assert_eq!(sources[0], model_upstream(model.id));
+            assert!(
+                sources
+                    .iter()
+                    .all(|url| !url.contains(concat_host::models::REPO)),
+                "{sources:?}"
+            );
             assert!(model.approx_bytes > 0);
         }
     }
