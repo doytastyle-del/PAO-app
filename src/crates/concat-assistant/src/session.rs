@@ -255,6 +255,19 @@ pub fn child_env(
         .collect()
 }
 
+/// `claude` as every command of this crate starts it: with the environment
+/// [`child_env`] keeps, the `PATH` [`locate::child_path`](crate::locate::child_path)
+/// makes for it, and no console window on Windows.
+pub(crate) fn command(claude: &Path) -> Command {
+    let mut command = Command::new(claude);
+    command.env_clear().envs(child_env(std::env::vars_os()));
+    if let Some(path) = crate::locate::path_for(claude) {
+        command.env("PATH", path);
+    }
+    crate::run::no_window(&mut command);
+    command
+}
+
 /// The CLI's arguments for `config`, after the program. `mcp_config` is the
 /// file [`Session::spawn`] writes `config.mcp` to; only its path is on the
 /// command line, so the arguments never carry the token.
@@ -355,10 +368,8 @@ impl Session {
                 None => "no tools".to_owned(),
             }
         );
-        let mut child = Command::new(&config.claude)
+        let mut child = command(&config.claude)
             .args(args(config, mcp_config.as_ref().map(PrivateFile::path)))
-            .env_clear()
-            .envs(child_env(std::env::vars_os()))
             .current_dir(&config.cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -439,9 +450,14 @@ impl Session {
     /// Ends the conversation: closes the process's input, which it takes
     /// for the end, waits up to `grace` for it to exit, and kills it past
     /// that, then removes its MCP config file. Returns its exit code,
-    /// `None` when it was killed. Its [`Event::Exited`] has been handed on
-    /// by the time this returns, unless something the CLI started still
-    /// holds its output open.
+    /// `None` when it was killed; 1 after a last turn that ended in an
+    /// error is the CLI's way, not a crash. Its [`Event::Exited`] has been
+    /// handed on by the time this returns, unless something the CLI
+    /// started still holds its output open.
+    ///
+    /// Blocks the calling thread for up to `grace` and then up to two
+    /// seconds more while the reading threads finish: call it off the UI
+    /// thread.
     pub fn shutdown(mut self, grace: Duration) -> Result<Option<i32>, Error> {
         drop(lock(&self.stdin).take());
         let deadline = Instant::now() + grace;
@@ -517,6 +533,10 @@ impl Drop for Session {
                     self.pid
                 );
                 let _ = child.kill();
+                // Reaped here, not left to the output thread: that thread
+                // is gone if the caller's callback panicked, and the process
+                // would stay a zombie. A killed process is quick to reap.
+                let _ = child.wait();
             }
         }
         drop(self.mcp_config.take());
@@ -535,10 +555,16 @@ fn read_events(stdout: impl io::Read, child: &Mutex<Child>, mut on_event: impl F
     let mut reader = BufReader::new(stdout);
     let mut line = Vec::new();
     loop {
-        line.clear();
-        match reader.read_until(b'\n', &mut line) {
-            Ok(0) => break,
-            Ok(_) => {}
+        match read_line(&mut reader, &mut line, MAX_LINE) {
+            Ok(Line::End) => break,
+            Ok(Line::Read) => {}
+            Ok(Line::TooLong) => {
+                log::warn!(
+                    "assistant: a line from claude longer than {} MiB was passed over",
+                    MAX_LINE >> 20
+                );
+                continue;
+            }
             Err(error) => {
                 log::warn!("assistant: reading claude's output: {error}");
                 break;
@@ -582,15 +608,61 @@ fn read_events(stdout: impl io::Read, child: &Mutex<Child>, mut on_event: impl F
     on_event(Event::Exited { code });
 }
 
+/// The longest line of output read. A preview frame's PNG comes back in a
+/// tool result's line as base64, and is a few megabytes at most.
+const MAX_LINE: u64 = 64 * 1024 * 1024;
+
+/// What [`read_line`] read.
+#[derive(Debug, PartialEq)]
+enum Line {
+    /// A line, in the buffer.
+    Read,
+    /// A line longer than the limit, read past and dropped.
+    TooLong,
+    /// The output is over.
+    End,
+}
+
+/// The next line of `reader` into `line`, up to `max` bytes. A longer line
+/// is read through to its end without being kept, so the next line starts
+/// where it should.
+fn read_line(reader: &mut impl BufRead, line: &mut Vec<u8>, max: u64) -> io::Result<Line> {
+    line.clear();
+    let read = io::Read::take(&mut *reader, max).read_until(b'\n', line)?;
+    if read == 0 {
+        return Ok(Line::End);
+    }
+    if line.ends_with(b"\n") || (read as u64) < max {
+        return Ok(Line::Read);
+    }
+    line.clear();
+    loop {
+        let buffer = reader.fill_buf()?;
+        if buffer.is_empty() {
+            return Ok(Line::TooLong);
+        }
+        match buffer.iter().position(|&byte| byte == b'\n') {
+            Some(at) => {
+                reader.consume(at + 1);
+                return Ok(Line::TooLong);
+            }
+            None => {
+                let len = buffer.len();
+                reader.consume(len);
+            }
+        }
+    }
+}
+
 /// The error thread: standard error, a line at a time, into the log.
 fn log_stderr(stderr: impl io::Read) {
     let mut reader = BufReader::new(stderr);
     let mut line = Vec::new();
     loop {
-        line.clear();
-        match reader.read_until(b'\n', &mut line) {
-            Ok(0) | Err(_) => return,
-            Ok(_) => {
+        match read_line(&mut reader, &mut line, MAX_LINE) {
+            Ok(Line::End) | Err(_) => return,
+            Ok(Line::TooLong) => {}
+            Ok(Line::Read) => {
                 let text = String::from_utf8_lossy(&line);
                 let text = text.trim_end();
                 if !text.is_empty() {
@@ -740,6 +812,39 @@ mod tests {
             args.last().unwrap(),
             "You are the editing assistant inside Concat."
         );
+    }
+
+    #[test]
+    fn a_line_past_the_limit_is_dropped_and_the_next_one_read() {
+        let input = format!(
+            "{{\"a\":1}}\n{}\n{{\"b\":2}}\nlast without newline",
+            "x".repeat(100)
+        );
+        let mut reader = BufReader::with_capacity(8, input.as_bytes());
+        let mut line = Vec::new();
+        let mut read = Vec::new();
+        loop {
+            match read_line(&mut reader, &mut line, 16).unwrap() {
+                Line::End => break,
+                Line::TooLong => read.push("(too long)".to_owned()),
+                Line::Read => read.push(String::from_utf8(line.clone()).unwrap()),
+            }
+        }
+        assert_eq!(
+            read,
+            [
+                "{\"a\":1}\n",
+                "(too long)",
+                "{\"b\":2}\n",
+                // Twenty bytes with no newline before the end: too long too.
+                "(too long)",
+            ]
+        );
+        // Under the limit, a last line without its newline is a line.
+        let mut reader = BufReader::new("short".as_bytes());
+        assert_eq!(read_line(&mut reader, &mut line, 16).unwrap(), Line::Read);
+        assert_eq!(line, b"short");
+        assert_eq!(read_line(&mut reader, &mut line, 16).unwrap(), Line::End);
     }
 
     #[test]
@@ -1077,6 +1182,46 @@ exit 0
         assert!(started.elapsed() < Duration::from_secs(10));
         assert_eq!(next(&events), Event::Exited { code: None });
         assert_eq!(mcp_files(dir.path()), Vec::<PathBuf>::new());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_callback_that_panics_leaves_no_zombie_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config::new(fake::write(dir.path(), fake::CLI), "haiku", dir.path());
+        let (seen, saw) = mpsc::channel();
+        let mut session = None;
+        for _ in 0..20 {
+            let seen = seen.clone();
+            match Session::spawn(&config, move |event| {
+                let _ = seen.send(());
+                panic!("the caller's callback fails on {event:?}");
+            }) {
+                Ok(started) => {
+                    session = Some(started);
+                    break;
+                }
+                Err(Error::Spawn { source, .. }) if source.raw_os_error() == Some(26) => {
+                    thread::sleep(Duration::from_millis(50));
+                }
+                Err(error) => panic!("{error}"),
+            }
+        }
+        let session = session.expect("the fake CLI starts");
+        let pid = session.pid();
+        // The output thread is gone; the process waits on its input.
+        saw.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(session.is_running());
+        drop(session);
+        let ps = Command::new("ps")
+            .args(["-o", "stat=", "-p", &pid.to_string()])
+            .output()
+            .unwrap();
+        let state = String::from_utf8_lossy(&ps.stdout);
+        assert!(
+            state.trim().is_empty(),
+            "pid {pid} is still there: {state:?}"
+        );
     }
 
     #[cfg(unix)]

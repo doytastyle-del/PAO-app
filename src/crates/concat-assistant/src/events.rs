@@ -10,7 +10,8 @@
 //! the stream's other deltas) are [`Event::Other`]. Fields this crate does
 //! not know are passed over, so a newer CLI that says more still reads. A
 //! line that is not JSON, or is missing a field an event cannot do without,
-//! is a [`ParseError`].
+//! is a [`ParseError`]; one block of a message that cannot be read is
+//! logged and left out, and the message's other blocks still count.
 //!
 //! Lines are read one at a time and carry no order this crate relies on:
 //! one model message can arrive as several `assistant` lines with the same
@@ -19,7 +20,6 @@
 
 use std::fmt;
 
-use serde::Serialize;
 use serde_json::Value;
 
 use crate::MCP_SERVER;
@@ -81,17 +81,35 @@ pub enum Event {
         /// Why, as the CLI tells the model.
         message: String,
     },
-    /// A finished block of the reply, whose text already came as
-    /// [`Event::TextDelta`]s.
+    /// A finished block of the reply. The model's own text came first as
+    /// [`Event::TextDelta`]s; a message the CLI writes itself - why an API
+    /// call failed, as from the model `<synthetic>` - comes only here, with
+    /// no delta before it.
     AssistantText(String),
     /// `result`: the turn is over and the CLI waits for the next message.
+    ///
+    /// A failed API call - the plan's limit reached, a sign-in expired, an
+    /// overloaded service, a model that does not exist - ends the turn with
+    /// `subtype` `success` but `is_error`, an `api_error_status`, the reason
+    /// in `result` and nothing in `errors`. The process lives on and takes
+    /// the next message; it exits with 1 when its input closes after such a
+    /// turn.
     TurnFinished {
         /// `success`, or how it failed: `error_during_execution` (a turn
         /// stopped by [`Session::interrupt`](crate::Session::interrupt)
         /// among others), `error_max_turns`, ...
         subtype: String,
-        /// Whether the turn ended in an error.
+        /// Whether the turn ended in an error, whatever `subtype` says.
         is_error: bool,
+        /// The turn's last text: the reply, or why it failed. Not there
+        /// when the turn was stopped.
+        result: Option<String>,
+        /// The HTTP status of a failed API call: 404, 429, 529, ...
+        api_error_status: Option<u64>,
+        /// The API's type for that failure, such as `not_found_error`.
+        api_error_type: Option<String>,
+        /// The API's code for that failure, when the CLI gives one.
+        api_error_code: Option<String>,
         /// How many model turns it took.
         num_turns: u64,
         /// How long the model took, in milliseconds.
@@ -112,8 +130,9 @@ pub enum Event {
         /// Whether the request was carried out.
         ok: bool,
     },
-    /// `rate_limit_event`: where the plan's usage stands. Said once per
-    /// process, early in its first turn.
+    /// `rate_limit_event`: where the plan's usage stands. Said about once
+    /// per process, at no fixed point in a turn: it can come just before
+    /// the turn's [`Event::TurnFinished`] or after it.
     RateLimit {
         /// `allowed`, `allowed_warning`, `rejected`, ...
         status: String,
@@ -203,29 +222,15 @@ pub fn parse_line(line: &str) -> Result<Vec<Event>, ParseError> {
 }
 
 /// The line that sends `text` to the CLI as the user's message, without its
-/// newline: `{"type":"user","message":{"role":"user","content":"..."},"parent_tool_use_id":null}`.
+/// newline: `{"type":"user","message":{"role":"user","content":"..."},"parent_tool_use_id":null}`
+/// (its keys in whichever order `serde_json` keeps them).
 pub fn user_message(text: &str) -> String {
-    #[derive(Serialize)]
-    struct Line<'a> {
-        #[serde(rename = "type")]
-        kind: &'static str,
-        message: Message<'a>,
-        parent_tool_use_id: Option<&'a str>,
-    }
-    #[derive(Serialize)]
-    struct Message<'a> {
-        role: &'static str,
-        content: &'a str,
-    }
-    serde_json::to_string(&Line {
-        kind: "user",
-        message: Message {
-            role: "user",
-            content: text,
-        },
-        parent_tool_use_id: None,
+    serde_json::json!({
+        "type": "user",
+        "message": { "role": "user", "content": text },
+        "parent_tool_use_id": null,
     })
-    .expect("strings always serialise")
+    .to_string()
 }
 
 /// The line that stops the turn in progress, without its newline:
@@ -234,25 +239,12 @@ pub fn user_message(text: &str) -> String {
 /// ends the turn with an error [`Event::TurnFinished`], and waits for the
 /// next message.
 pub fn interrupt_request(request_id: &str) -> String {
-    #[derive(Serialize)]
-    struct Line<'a> {
-        #[serde(rename = "type")]
-        kind: &'static str,
-        request_id: &'a str,
-        request: Request,
-    }
-    #[derive(Serialize)]
-    struct Request {
-        subtype: &'static str,
-    }
-    serde_json::to_string(&Line {
-        kind: "control_request",
-        request_id,
-        request: Request {
-            subtype: "interrupt",
-        },
+    serde_json::json!({
+        "type": "control_request",
+        "request_id": request_id,
+        "request": { "subtype": "interrupt" },
     })
-    .expect("strings always serialise")
+    .to_string()
 }
 
 fn init(value: &Value) -> Result<Event, ParseError> {
@@ -315,21 +307,22 @@ fn stream(value: &Value) -> Result<Event, ParseError> {
     )?))
 }
 
+/// An `assistant` line: text and tool calls. A block that cannot be read
+/// is logged and passed over, and the line's other blocks still count.
 fn assistant(value: &Value) -> Result<Vec<Event>, ParseError> {
     let content = content(value, "assistant")?;
     if let Some(text) = content.as_str() {
         return Ok(vec![Event::AssistantText(text.to_owned())]);
     }
-    let mut events = Vec::new();
-    for block in content.as_array().into_iter().flatten() {
-        match block.get("type").and_then(Value::as_str) {
-            Some("text") => events.push(Event::AssistantText(required(
+    Ok(blocks(content, |block| {
+        Ok(match block.get("type").and_then(Value::as_str) {
+            Some("text") => Some(Event::AssistantText(required(
                 block,
                 "text",
                 "assistant/text",
                 "message.content[].text",
             )?)),
-            Some("tool_use") => events.push(Event::ToolUse {
+            Some("tool_use") => Some(Event::ToolUse {
                 id: required(block, "id", "assistant/tool_use", "message.content[].id")?,
                 name: required(
                     block,
@@ -339,22 +332,26 @@ fn assistant(value: &Value) -> Result<Vec<Event>, ParseError> {
                 )?,
                 input: block.get("input").cloned().unwrap_or(Value::Null),
             }),
-            _ => {}
-        }
-    }
-    Ok(events)
+            _ => None,
+        })
+    }))
 }
 
 /// A `user` line: the results of tool calls. Its other blocks - the CLI's
 /// own "[Request interrupted by user]", the user's text echoed back - are
-/// not events.
+/// not events, and a result that cannot be read is logged and passed over.
 fn user(value: &Value) -> Result<Vec<Event>, ParseError> {
     let content = content(value, "user")?;
-    let mut events = Vec::new();
-    for block in content.as_array().into_iter().flatten() {
+    Ok(blocks(content, |block| {
         if block.get("type").and_then(Value::as_str) != Some("tool_result") {
-            continue;
+            return Ok(None);
         }
+        let tool_use_id = required(
+            block,
+            "tool_use_id",
+            "user/tool_result",
+            "message.content[].tool_use_id",
+        )?;
         let is_error = block
             .get("is_error")
             .and_then(Value::as_bool)
@@ -364,20 +361,31 @@ fn user(value: &Value) -> Result<Vec<Event>, ParseError> {
             Some((message, code)) => (message.to_owned(), Some(code.to_owned())),
             None => (text, None),
         };
-        events.push(Event::ToolResult {
-            tool_use_id: required(
-                block,
-                "tool_use_id",
-                "user/tool_result",
-                "message.content[].tool_use_id",
-            )?,
+        Ok(Some(Event::ToolResult {
+            tool_use_id,
             is_error,
             text,
             has_image,
             error_code,
-        });
+        }))
+    }))
+}
+
+/// The events in a message's blocks, in order: what `read` makes of each,
+/// with a block it cannot read logged and left out.
+fn blocks(
+    content: &Value,
+    read: impl Fn(&Value) -> Result<Option<Event>, ParseError>,
+) -> Vec<Event> {
+    let mut events = Vec::new();
+    for block in content.as_array().into_iter().flatten() {
+        match read(block) {
+            Ok(Some(event)) => events.push(event),
+            Ok(None) => {}
+            Err(error) => log::warn!("assistant: a block claude wrote was passed over: {error}"),
+        }
     }
-    Ok(events)
+    events
 }
 
 /// A tool result's `content`: a string, or blocks whose text blocks are
@@ -435,13 +443,14 @@ fn result(value: &Value) -> Result<Event, ParseError> {
             .get("is_error")
             .and_then(Value::as_bool)
             .unwrap_or(false),
+        result: optional(value, "result"),
+        api_error_status: number(value.get("api_error_status")),
+        api_error_type: optional(value, "api_error_type"),
+        api_error_code: optional(value, "api_error_code"),
         num_turns: number(value.get("num_turns")).unwrap_or(0),
         duration_api_ms: number(value.get("duration_api_ms")).unwrap_or(0),
         session_id: text(value, "session_id"),
-        terminal_reason: value
-            .get("terminal_reason")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
+        terminal_reason: optional(value, "terminal_reason"),
         errors,
     })
 }
@@ -501,6 +510,11 @@ fn required(
         .and_then(Value::as_str)
         .map(str::to_owned)
         .ok_or(ParseError::Missing { event, field })
+}
+
+/// A string field, if it is there and a string.
+fn optional(value: &Value, key: &str) -> Option<String> {
+    value.get(key).and_then(Value::as_str).map(str::to_owned)
 }
 
 /// A string field, empty when it is not there.
@@ -820,10 +834,35 @@ mod tests {
             Event::TurnFinished {
                 subtype: "success".into(),
                 is_error: false,
+                result: Some("OK".into()),
+                api_error_status: None,
+                api_error_type: None,
+                api_error_code: None,
                 num_turns: 1,
                 duration_api_ms: 2947,
                 session_id: "13b71357-d694-43b4-8bd6-0ed96ff7ffa4".into(),
                 terminal_reason: Some("completed".into()),
+                errors: Vec::new(),
+            }
+        );
+    }
+
+    #[test]
+    fn a_failed_api_call_is_a_success_that_is_an_error_and_says_why_in_result() {
+        let line = r#"{"duration_api_ms":0,"stop_reason":"stop_sequence","session_id":"s","total_cost_usd":0,"permission_denials":[],"terminal_reason":"api_error","is_error":true,"num_turns":1,"subtype":"success","api_error_status":429,"api_error_type":"rate_limit_error","api_error_code":"plan_limit_reached","result":"You've hit your limit · resets 4pm","type":"result","errors":[]}"#;
+        assert_eq!(
+            one(line),
+            Event::TurnFinished {
+                subtype: "success".into(),
+                is_error: true,
+                result: Some("You've hit your limit · resets 4pm".into()),
+                api_error_status: Some(429),
+                api_error_type: Some("rate_limit_error".into()),
+                api_error_code: Some("plan_limit_reached".into()),
+                num_turns: 1,
+                duration_api_ms: 0,
+                session_id: "s".into(),
+                terminal_reason: Some("api_error".into()),
                 errors: Vec::new(),
             }
         );
@@ -837,6 +876,10 @@ mod tests {
             Event::TurnFinished {
                 subtype: "error_during_execution".into(),
                 is_error: true,
+                result: None,
+                api_error_status: None,
+                api_error_type: None,
+                api_error_code: None,
                 num_turns: 2,
                 duration_api_ms: 1209,
                 session_id: "s".into(),
@@ -942,20 +985,11 @@ mod tests {
             ),
             (r#"{"type":"stream_event"}"#, "stream_event", "event"),
             (
-                r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"x","input":{}}]}}"#,
-                "assistant/tool_use",
-                "message.content[].id",
-            ),
-            (
                 r#"{"type":"assistant","message":{"role":"assistant"}}"#,
                 "assistant",
                 "message.content",
             ),
-            (
-                r#"{"type":"user","message":{"content":[{"type":"tool_result","content":"x"}]}}"#,
-                "user/tool_result",
-                "message.content[].tool_use_id",
-            ),
+            (r#"{"type":"user","message":{}}"#, "user", "message.content"),
             (r#"{"type":"result","is_error":false}"#, "result", "subtype"),
             (
                 r#"{"type":"control_response"}"#,
@@ -990,10 +1024,43 @@ mod tests {
     }
 
     #[test]
-    fn the_users_message_is_one_line_in_the_shape_the_cli_reads() {
+    fn a_broken_block_is_left_out_and_the_rest_of_the_line_kept() {
+        // The first result has no id to match it by.
+        let results = r#"{"type":"user","message":{"content":[{"type":"tool_result","content":"lost"},{"type":"tool_result","tool_use_id":"b","content":"kept"}]}}"#;
         assert_eq!(
-            user_message("Reply with the word OK"),
-            r#"{"type":"user","message":{"role":"user","content":"Reply with the word OK"},"parent_tool_use_id":null}"#
+            parse_line(results).unwrap(),
+            vec![Event::ToolResult {
+                tool_use_id: "b".into(),
+                is_error: false,
+                text: "kept".into(),
+                has_image: false,
+                error_code: None,
+            }]
+        );
+        // A tool call without its id, between text that is fine.
+        let message = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"One."},{"type":"tool_use","name":"mcp__concat__clips_split","input":{}},{"type":"text","text":"Two."}]}}"#;
+        assert_eq!(
+            parse_line(message).unwrap(),
+            vec![
+                Event::AssistantText("One.".into()),
+                Event::AssistantText("Two.".into()),
+            ]
+        );
+        // Nothing left is a line with nothing for the assistant.
+        let only = r#"{"type":"assistant","message":{"content":[{"type":"text"}]}}"#;
+        assert_eq!(parse_line(only).unwrap(), vec![Event::Other]);
+    }
+
+    #[test]
+    fn the_users_message_is_one_line_in_the_shape_the_cli_reads() {
+        let line = user_message("Reply with the word OK");
+        assert_eq!(
+            serde_json::from_str::<Value>(&line).unwrap(),
+            json!({
+                "type": "user",
+                "message": {"role": "user", "content": "Reply with the word OK"},
+                "parent_tool_use_id": null,
+            })
         );
         let tricky = "Cắt đoạn \"intro\"\nrồi thêm tiêu đề \\ cuối";
         let line = user_message(tricky);
@@ -1005,9 +1072,15 @@ mod tests {
 
     #[test]
     fn an_interrupt_is_a_control_request() {
+        let line = interrupt_request("concat-1");
+        assert!(!line.contains('\n'));
         assert_eq!(
-            interrupt_request("concat-1"),
-            r#"{"type":"control_request","request_id":"concat-1","request":{"subtype":"interrupt"}}"#
+            serde_json::from_str::<Value>(&line).unwrap(),
+            json!({
+                "type": "control_request",
+                "request_id": "concat-1",
+                "request": {"subtype": "interrupt"},
+            })
         );
     }
 }

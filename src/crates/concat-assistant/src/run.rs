@@ -36,6 +36,7 @@ pub(crate) fn output_within(
 ) -> Result<Output, Error> {
     let program = PathBuf::from(command.get_program());
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    no_window(&mut command);
     let mut child = command
         .spawn()
         .map_err(|source| Error::Spawn { program, source })?;
@@ -62,6 +63,19 @@ pub(crate) fn output_within(
         stdout: stdout.map(|pipe| pipe.take(drained)).unwrap_or_default(),
         stderr: stderr.map(|pipe| pipe.take(drained)).unwrap_or_default(),
     })
+}
+
+/// No console window flashing up behind the app's for a command the app
+/// runs on Windows; nothing to do elsewhere.
+pub(crate) fn no_window(command: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    let _ = command;
 }
 
 /// A pipe read on a thread of its own into a buffer that can be taken

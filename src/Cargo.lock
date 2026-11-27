@@ -1241,7 +1241,6 @@ name = "concat-assistant"
 version = "0.2.12"
 dependencies = [
  "log",
- "serde",
  "serde_json",
  "tempfile",
 ]

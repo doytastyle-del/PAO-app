@@ -12,8 +12,11 @@
 //! owns, with no UI in it:
 //!
 //! - **Finding the CLI** ([`locate`]): the path the user set, the usual
-//!   install locations, the newest copy inside the VS Code extension, then
-//!   the login shell's `PATH`.
+//!   install locations, the newest copy for this platform inside the
+//!   Claude Code extension of VS Code or an editor like it, then the
+//!   user's shell, where an npm or nvm install is; and the `PATH` it runs
+//!   with, so an npm install finds `node` when the app was started from
+//!   the Dock.
 //! - **The conversation** ([`Session`]): one process for the whole
 //!   conversation, started with stream-json in and out, Concat's MCP
 //!   server as its only tools (their config, with the window's API token,
@@ -30,8 +33,12 @@
 //!   tool refused, the end of a turn, a rate-limit warning - and a line it
 //!   cannot read as a typed error rather than a panic.
 //!
-//! Everything blocking runs on threads of its own; events reach the
-//! caller through a callback or a channel, from the thread that read them.
+//! Reading the process runs on threads of its own; events reach the caller
+//! through a callback or a channel, from the thread that read them. Three
+//! calls block the thread that makes them, and belong off the UI thread:
+//! [`locate::find`] (the shell, up to ten seconds), [`auth_status`] (up to
+//! twenty) and [`Session::shutdown`] (its grace, then up to two seconds
+//! more for the reading threads).
 
 pub mod events;
 pub mod locate;
@@ -41,7 +48,7 @@ mod run;
 
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 
 pub use events::{Event, ParseError, interrupt_request, parse_line, user_message};
@@ -114,9 +121,13 @@ impl std::error::Error for Error {
 /// expected is [`Error::Auth`]. Blocks for as long as the CLI takes, up to
 /// twenty seconds, so call it off the UI thread.
 pub fn auth_status(claude: &Path) -> Result<bool, Error> {
-    let mut command = Command::new(claude);
+    auth_status_within(claude, AUTH_TIMEOUT)
+}
+
+fn auth_status_within(claude: &Path, timeout: Duration) -> Result<bool, Error> {
+    let mut command = session::command(claude);
     command.args(["auth", "status"]).stdin(Stdio::null());
-    let output = run::output_within(command, AUTH_TIMEOUT, "claude auth status")?;
+    let output = run::output_within(command, timeout, "claude auth status")?;
     logged_in(&output.stdout).ok_or_else(|| {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stderr: String = stderr.trim().chars().take(200).collect();
@@ -165,5 +176,92 @@ mod tests {
             Err(Error::Spawn { program, .. }) => assert_eq!(program, missing),
             other => panic!("expected a spawn error, got {other:?}"),
         }
+    }
+
+    /// A stand-in for `claude`, a shell script, in a folder of its own.
+    #[cfg(unix)]
+    fn fake(dir: &Path, name: &str, script: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join(name);
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    /// `auth_status`, past the "text file busy" a script just written can
+    /// be for a moment while another test forks.
+    #[cfg(unix)]
+    fn ask(claude: &Path, timeout: Duration) -> Result<bool, Error> {
+        for _ in 0..20 {
+            match auth_status_within(claude, timeout) {
+                Err(Error::Spawn { source, .. }) if source.raw_os_error() == Some(26) => {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                answer => return answer,
+            }
+        }
+        panic!("the fake CLI would not start");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn signed_out_is_a_no_whatever_the_exit_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let claude = fake(
+            dir.path(),
+            "claude",
+            "#!/bin/sh\n[ \"$1 $2\" = 'auth status' ] || exit 9\n\
+             echo '{\"loggedIn\": false, \"authMethod\": \"none\"}'\nexit 1\n",
+        );
+        assert!(!ask(&claude, AUTH_TIMEOUT).unwrap());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_answer_that_is_not_json_is_an_auth_error_with_what_it_said() {
+        let dir = tempfile::tempdir().unwrap();
+        let claude = fake(
+            dir.path(),
+            "claude",
+            "#!/bin/sh\necho 'Not logged in'\necho 'run claude to sign in' >&2\nexit 1\n",
+        );
+        match ask(&claude, AUTH_TIMEOUT) {
+            Err(Error::Auth(why)) => {
+                assert!(why.contains("run claude to sign in"), "{why}");
+                assert!(
+                    !why.contains("Not logged in"),
+                    "standard output stays out: {why}"
+                );
+            }
+            other => panic!("expected an auth error, got {other:?}"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cli_that_does_not_answer_in_time_is_killed() {
+        let dir = tempfile::tempdir().unwrap();
+        let claude = fake(dir.path(), "claude", "#!/bin/sh\nexec sleep 30\n");
+        let started = std::time::Instant::now();
+        match ask(&claude, Duration::from_millis(300)) {
+            Err(Error::TimedOut { .. }) => {}
+            other => panic!("expected a timeout, got {other:?}"),
+        }
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    /// An npm install: `claude` is a `#!/usr/bin/env node` script, and its
+    /// interpreter sits beside it, on no `PATH` this test runs with.
+    #[cfg(unix)]
+    #[test]
+    fn an_npm_style_script_finds_the_interpreter_beside_it() {
+        let dir = tempfile::tempdir().unwrap();
+        fake(
+            dir.path(),
+            "concat-test-node",
+            "#!/bin/sh\necho '{\"loggedIn\": true}'\n",
+        );
+        let claude = fake(dir.path(), "claude", "#!/usr/bin/env concat-test-node\n");
+        assert!(ask(&claude, AUTH_TIMEOUT).unwrap());
     }
 }

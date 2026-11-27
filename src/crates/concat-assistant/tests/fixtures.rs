@@ -2,10 +2,11 @@
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
 
 //! Whole transcripts of the real CLI (2.1.332, haiku, Concat's MCP server
-//! headless), read line by line as the session reads them. Recorded by
-//! hand, with the user's paths, session ids, socket and sign-in expiry
-//! masked, the lists of their own skills and plugins emptied and the
-//! frame's base64 cut short.
+//! headless; and a model that does not exist, for a failed API call), read
+//! line by line as the session reads them. Recorded by hand, with the
+//! user's paths, session ids, socket and sign-in expiry and the recording
+//! session's own id masked, the lists of their own skills and plugins
+//! emptied and the frame's base64 cut short.
 
 use std::path::{Path, PathBuf};
 
@@ -104,20 +105,70 @@ fn every_fixture_reads_through() {
             "{name}"
         );
         assert!(!turns(&events).is_empty(), "{name} never finishes a turn");
-        // Each turn's streamed text is the text of its finished blocks.
+        // Each turn's streamed text is the text of its finished blocks -
+        // but for a turn whose API call failed, where the CLI wrote the
+        // only text itself and streamed none.
         let (mut streamed, mut finished) = (String::new(), String::new());
         for event in &events {
             match event {
                 Event::TextDelta(text) => streamed.push_str(text),
                 Event::AssistantText(text) => finished.push_str(text),
-                Event::TurnFinished { .. } => {
-                    assert_eq!(streamed, finished, "{name}");
+                Event::TurnFinished {
+                    api_error_status, ..
+                } => {
+                    if api_error_status.is_some() {
+                        assert_eq!(streamed, "", "{name}");
+                    } else {
+                        assert_eq!(streamed, finished, "{name}");
+                    }
                     streamed.clear();
                     finished.clear();
                 }
                 _ => {}
             }
         }
+    }
+}
+
+#[test]
+fn a_failed_api_call_says_why_in_the_result_and_not_in_the_stream() {
+    let events = events("api-error-404.jsonl");
+    assert_eq!(inits(&events), [(false, 0)]);
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, Event::TextDelta(_)))
+    );
+    let said: Vec<&str> = events
+        .iter()
+        .filter_map(|event| match event {
+            Event::AssistantText(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    match events.last() {
+        Some(Event::TurnFinished {
+            subtype,
+            is_error,
+            result,
+            api_error_status,
+            api_error_type,
+            terminal_reason,
+            errors,
+            ..
+        }) => {
+            // `success`, and an error all the same.
+            assert_eq!(subtype, "success");
+            assert!(is_error);
+            assert_eq!(*api_error_status, Some(404));
+            assert_eq!(api_error_type.as_deref(), Some("not_found_error"));
+            assert_eq!(terminal_reason.as_deref(), Some("api_error"));
+            assert!(errors.is_empty());
+            let result = result.as_deref().expect("the reason, in result");
+            assert!(result.contains("claude-khong-ton-tai"), "{result}");
+            assert_eq!(said, [result]);
+        }
+        other => panic!("{other:?}"),
     }
 }
 
