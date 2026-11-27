@@ -1,0 +1,22 @@
+[package]
+name = "concat-assistant"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "The editing assistant's process: the Claude Code CLI found, its sign-in checked, and a conversation with it driven over stream-json, every line it writes read as a typed event."
+
+[dependencies]
+# The user's line on the CLI's standard input, in the shape it reads.
+serde = { version = "1", features = ["derive"] }
+# Every line the CLI writes, and the MCP config it is handed.
+serde_json.workspace = true
+log = "0.4"
+
+[dev-dependencies]
+# locate.rs: a home folder made up for a test.
+tempfile = "3"
+
+[lints]
+workspace = true

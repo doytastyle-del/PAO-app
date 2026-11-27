@@ -1237,6 +1237,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "concat-assistant"
+version = "0.2.12"
+dependencies = [
+ "log",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "concat-cli"
 version = "0.2.12"
 dependencies = [
