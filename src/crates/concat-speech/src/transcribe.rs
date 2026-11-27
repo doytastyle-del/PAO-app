@@ -1326,6 +1326,14 @@ impl Transcriber {
         self.gate.cancel();
     }
 
+    /// Asks the transcription running in a worker of the window's to stop,
+    /// and not one running through this gate in this process: how the
+    /// window stops its captions' run there, and leaves running an API's
+    /// that shares the transcriber.
+    pub fn cancel_worker(&self) {
+        crate::apart::cancel();
+    }
+
     /// Whether a transcription is running.
     pub fn is_busy(&self) -> bool {
         self.gate.is_busy()

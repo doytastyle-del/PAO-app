@@ -1339,8 +1339,6 @@ impl Api {
         Ok((width, height, pixels))
     }
 
-    /// The session to read `path` from: the API's own, or a copy of the
-    /// window's when it lends it.
     /// The folder of the open project at `path`, for a request that needs
     /// no more of it: the window's, lent, without a copy of its session.
     fn folder_of(&self, path: &str) -> Result<String, ApiError> {
@@ -1350,6 +1348,8 @@ impl Api {
         Ok(self.session(path)?.path().to_owned())
     }
 
+    /// The session to read `path` from: the API's own, or a copy of the
+    /// window's when it lends it.
     fn session(&self, path: &str) -> Result<Held<'_>, ApiError> {
         if let Some(window) = self.live(path) {
             return Ok(Held::Window(Box::new(window.snapshot(path)?)));

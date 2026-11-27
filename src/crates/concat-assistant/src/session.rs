@@ -223,26 +223,29 @@ impl Drop for PrivateFile {
 }
 
 /// Whether the CLI's process keeps a variable of Concat's own environment.
-/// Not the ones a Claude Code session sets for what it runs - `CLAUDECODE`
-/// and every `CLAUDE_CODE_*`, `CLAUDE_CODE_ENTRYPOINT` among them - which
-/// would make the assistant's session take itself for a child of the one
-/// Concat was started from. Everything else stays: signing in with the
-/// plan needs `HOME` (the keychain, `~/.claude`), and `PATH`, `USER`,
-/// `LANG` and `TMPDIR` are as the CLI would have them anywhere.
+/// Not `CLAUDECODE` nor any `CLAUDE_*` - what a Claude Code session or the
+/// Agent SDK sets for what it runs (`CLAUDE_CODE_ENTRYPOINT`, `CLAUDE_PID`,
+/// `CLAUDE_EFFORT`, ...), which would make the assistant's session take
+/// itself for a child of the one Concat was started from, or run it as
+/// that one was told to - and not any `ANTHROPIC_*`: an `ANTHROPIC_API_KEY`
+/// or `ANTHROPIC_AUTH_TOKEN` would have the CLI bill an API account instead
+/// of the person's plan, and `ANTHROPIC_BASE_URL` or `ANTHROPIC_MODEL`
+/// would send it elsewhere or on another model than the one chosen.
+/// `CLAUDE_CONFIG_DIR` stays: it is where the person's own sign-in is kept.
+/// Everything else stays too: signing in with the plan needs `HOME` (the
+/// keychain, `~/.claude`), and `PATH`, `USER`, `LANG` and `TMPDIR` are as
+/// the CLI would have them anywhere.
 pub fn inherits(name: &OsStr) -> bool {
     let Some(name) = name.to_str() else {
         return true;
     };
-    let prefix = "CLAUDE_CODE_";
-    let is_session = if cfg!(windows) {
-        name.eq_ignore_ascii_case("CLAUDECODE")
-            || name
-                .get(..prefix.len())
-                .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
-    } else {
-        name == "CLAUDECODE" || name.starts_with(prefix)
-    };
-    !is_session
+    // Windows' names are the same in any case.
+    let upper = name.to_ascii_uppercase();
+    let name = if cfg!(windows) { upper.as_str() } else { name };
+    if name == "CLAUDE_CONFIG_DIR" {
+        return true;
+    }
+    !(name == "CLAUDECODE" || name.starts_with("CLAUDE_") || name.starts_with("ANTHROPIC_"))
 }
 
 /// The CLI's environment, out of Concat's: what [`inherits`] keeps.
@@ -866,13 +869,20 @@ mod tests {
             ("TMPDIR", "/var/folders/xy/T/"),
             ("CLAUDE_CONFIG_DIR", "/Users/someone/.claude-work"),
             ("ANTHROPIC_MODEL", "claude-sonnet"),
+            ("ANTHROPIC_API_KEY", "sk-ant-api"),
+            ("ANTHROPIC_AUTH_TOKEN", "t"),
+            ("ANTHROPIC_BASE_URL", "https://proxy.example"),
             ("CLAUDECODE", "1"),
             ("CLAUDE_CODE_ENTRYPOINT", "claude-vscode"),
             ("CLAUDE_CODE_SESSION_ID", "abc"),
             ("CLAUDE_CODE_MESSAGING_TOKEN", "t"),
             ("CLAUDE_CODE_SSE_PORT", "12345"),
+            ("CLAUDE_EFFORT", "xhigh"),
+            ("CLAUDE_PID", "4242"),
+            ("CLAUDE_AGENT_SDK_VERSION", "0.1.0"),
             ("CLAUDECODE_NOT_QUITE", "kept"),
             ("MY_CLAUDE_CODE_THING", "kept"),
+            ("MY_ANTHROPIC_THING", "kept"),
         ]
         .into_iter()
         .map(|(name, value)| (name.into(), value.into()))
@@ -890,9 +900,9 @@ mod tests {
                 "LANG",
                 "TMPDIR",
                 "CLAUDE_CONFIG_DIR",
-                "ANTHROPIC_MODEL",
                 "CLAUDECODE_NOT_QUITE",
                 "MY_CLAUDE_CODE_THING",
+                "MY_ANTHROPIC_THING",
             ]
         );
         // Values go through as they are.

@@ -4,7 +4,7 @@
 import { I18n } from "../i18n.slint";
 import { Theme } from "../theme/theme.slint";
 import { Glyph, Icon } from "../icons.slint";
-import { Tip } from "tooltip.slint";
+import { Tip, Tips } from "tooltip.slint";
 import { Select } from "select.slint";
 
 // The dialog layer this tree did not have.
@@ -277,6 +277,19 @@ export component Sheet inherits Rectangle {
     in property <length> inset-right;
 
     callback closed();
+
+    // A sheet opened from the keyboard leaves the pointer where it was, and
+    // the tip of what it rests on drawn over the sheet: put away.
+    changed open => {
+        if (root.open) {
+            Tips.close();
+        }
+    }
+    init => {
+        if (root.open) {
+            Tips.close();
+        }
+    }
 
     /// How far down the sheet is, as a share of the window: 0 up, 1 gone.
     /// A share rather than a length, so a window resized while the sheet

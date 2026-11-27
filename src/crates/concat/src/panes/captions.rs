@@ -18,6 +18,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use concat_core::Halt;
 use concat_host::captions::{CAPTION_OFFSETS, CAPTION_SIZES, place_captions};
@@ -132,6 +133,10 @@ pub struct CaptionsPane {
     /// 0 small, 1 medium, 2 large.
     pub size: usize,
     pub running: bool,
+    /// Where the running transcription runs: raised while it is in a
+    /// worker of its own, down while it is in this process, through the
+    /// transcriber the API's servers share.
+    apart: Arc<AtomicBool>,
     /// How far the running transcription looks.
     pub pace: Pace,
     /// Why the last run failed, when it did.
@@ -225,9 +230,13 @@ impl CaptionsPane {
             }
             CaptionsMsg::Cancel => {
                 // The transcriber is shared with the API's servers: only a
-                // run of the sheet's own is stopped.
+                // run of the sheet's own is stopped, where it runs.
                 if self.running {
-                    studio.host.transcriber.cancel();
+                    if self.apart.load(Ordering::Acquire) {
+                        studio.host.transcriber.cancel_worker();
+                    } else {
+                        studio.host.transcriber.cancel_in_process();
+                    }
                 }
                 self.running = false;
                 self.open = false;
@@ -638,6 +647,8 @@ impl CaptionsPane {
         self.running = true;
         self.message.clear();
         let epoch = crate::host::project_epoch();
+        let apart = Arc::new(AtomicBool::new(false));
+        self.apart = Arc::clone(&apart);
         spawn_long_in_project(
             move || {
                 let report = move |stage: JobStage| {
@@ -652,11 +663,16 @@ impl CaptionsPane {
                 #[cfg(not(target_os = "ios"))]
                 if std::env::var_os("CONCAT_TRANSCRIBE_IN_PROCESS").is_none()
                     && let Ok(program) = std::env::current_exe()
-                    && let Some(heard) =
-                        concat_speech::apart::transcribe(&program, &dirs, &request, report)
                 {
-                    return heard;
+                    apart.store(true, Ordering::Release);
+                    if let Some(heard) =
+                        concat_speech::apart::transcribe(&program, &dirs, &request, report)
+                    {
+                        return heard;
+                    }
                 }
+                // No worker: here, through the shared transcriber.
+                apart.store(false, Ordering::Release);
                 transcriber.transcribe(&dirs, &request, report)
             },
             |studio, _, _, result| studio.handle(Msg::Captions(CaptionsMsg::Finished(result))),

@@ -49,6 +49,7 @@ On the start screen only `Ctrl` + `O`, `Ctrl` + `Q` (Windows/Linux) and `Ctrl` +
 | `Ctrl` + `E` | Export |
 | `Ctrl` + `I` | Import media |
 | `Ctrl` + `,` | Settings |
+| `Ctrl` + `J` | Claude assistant: open its pane with the keyboard in its field |
 | `Ctrl` + `=` / `Ctrl` + `+` | Zoom timeline in |
 | `Ctrl` + `-` | Zoom timeline out |
 

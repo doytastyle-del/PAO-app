@@ -26,7 +26,7 @@ use crate::i18n::{t, tf};
 const TOOL_PREFIX: &str = "mcp__concat__";
 
 /// How much of a failure's own words a row keeps.
-const DETAIL_CHARS: usize = 300;
+const DETAIL_CHARS: usize = 600;
 
 /// One entry of the conversation.
 #[derive(Clone, Debug, PartialEq)]
@@ -49,8 +49,11 @@ pub struct Activity {
     /// The tool's own name, past the server's prefix: `clips_split`.
     pub tool: String,
     pub step: Step,
-    /// Why it failed, for one that did; empty otherwise.
+    /// Why it failed, in the tool's or the CLI's own words, for one that
+    /// did; empty otherwise.
     pub error: String,
+    /// The CLI would not run it, rather than the tool failing.
+    pub refused: bool,
 }
 
 /// Where a tool call is.
@@ -70,8 +73,6 @@ pub enum Notice {
     Stopped,
     /// The turn ended in an error.
     TurnFailed(Failure),
-    /// Concat's tools did not connect, so Claude cannot edit.
-    ToolsMissing,
     /// A new conversation, about the project of this name: the one on
     /// screen changed.
     NewProject(String),
@@ -93,6 +94,23 @@ pub struct Failure {
     pub kind: Option<String>,
     /// The CLI's own words for it.
     pub reason: String,
+    /// It was the plan's usage limit: settled as the turn ended, or by the
+    /// limit's word coming just after, and never changed by one later.
+    pub limited: bool,
+    /// When that limit resets, in Unix seconds, as it was said then.
+    pub resets_at: Option<u64>,
+}
+
+impl Failure {
+    /// The API said what went wrong, and it was not the limit: an
+    /// overloaded API or an expired sign-in stays what it was whatever the
+    /// usage says.
+    fn other_cause(&self) -> bool {
+        let kind = self.kind.as_deref().unwrap_or_default();
+        matches!(self.status, Some(401 | 403 | 529))
+            || kind == "authentication_error"
+            || kind == "overloaded_error"
+    }
 }
 
 /// Where the plan's usage stands, as the CLI last said.
@@ -106,6 +124,19 @@ pub struct Usage {
     pub kind: Option<String>,
     /// When it resets, in Unix seconds.
     pub resets_at: Option<u64>,
+}
+
+impl Usage {
+    /// What it says still holds at `now`: the limit it is about has not
+    /// reset since. One with no reset time said holds until another comes.
+    fn current(&self, now: u64) -> bool {
+        self.resets_at.is_none_or(|at| at > now)
+    }
+
+    /// The limit is reached, and has not reset since.
+    fn rejected(&self, now: u64) -> bool {
+        self.status == "rejected" && self.current(now)
+    }
 }
 
 /// What the pane has to do about an event, beyond showing it.
@@ -140,8 +171,6 @@ pub struct Chat {
     /// API call failed, mostly - held until the turn says whether it
     /// failed, so a failure is said once.
     unstreamed: Option<String>,
-    /// The missing tools have been said in this conversation.
-    told_missing: bool,
 }
 
 impl Chat {
@@ -169,8 +198,14 @@ impl Chat {
         self.items.push(Item::Notice(notice));
     }
 
-    /// Folds one event in.
+    /// Folds one event in, as of now.
     pub fn apply(&mut self, event: Event) -> Effect {
+        self.apply_at(event, unix_now())
+    }
+
+    /// Folds one event in; `now` is the time in Unix seconds, for whether
+    /// a limit the CLI spoke of has reset since.
+    pub fn apply_at(&mut self, event: Event, now: u64) -> Effect {
         match event {
             Event::Init {
                 model,
@@ -181,11 +216,8 @@ impl Chat {
                     self.model = Some(model);
                 }
                 self.connected = Some(mcp_connected);
+                // The pane says it, once, as the problem in the way.
                 if !mcp_connected {
-                    if !self.told_missing {
-                        self.told_missing = true;
-                        self.notice(Notice::ToolsMissing);
-                    }
                     return Effect::ToolsMissing;
                 }
             }
@@ -217,6 +249,7 @@ impl Chat {
                         tool,
                         step: Step::Running,
                         error: String::new(),
+                        refused: false,
                     }));
                 }
             }
@@ -243,6 +276,7 @@ impl Chat {
                 if let Some(activity) = self.activity(&tool_use_id) {
                     activity.step = Step::Failed;
                     activity.error = short(&message);
+                    activity.refused = true;
                 }
             }
             Event::TurnFinished {
@@ -273,12 +307,25 @@ impl Chat {
                         .filter(|text| !text.trim().is_empty())
                         .or(unstreamed)
                         .unwrap_or_else(|| errors.join("; "));
-                    self.notice(Notice::TurnFailed(Failure {
+                    let mut failure = Failure {
                         subtype,
                         status: api_error_status,
                         kind: api_error_type,
                         reason,
-                    }));
+                        limited: false,
+                        resets_at: None,
+                    };
+                    // Settled now, from what is known now: a limit that
+                    // has reset since it was said is no reason.
+                    let rejected = self.usage.as_ref().filter(|usage| usage.rejected(now));
+                    failure.limited = failure.status == Some(429)
+                        || failure.kind.as_deref() == Some("rate_limit_error")
+                        || (!failure.other_cause()
+                            && (rejected.is_some() || mentions_limit(&failure.reason)));
+                    if failure.limited {
+                        failure.resets_at = rejected.and_then(|usage| usage.resets_at);
+                    }
+                    self.notice(Notice::TurnFailed(failure));
                 } else if let Some(text) = unstreamed {
                     self.items.push(Item::Reply(text));
                 }
@@ -289,12 +336,26 @@ impl Chat {
                 kind,
                 resets_at,
             } => {
-                self.usage = Some(Usage {
+                let usage = Usage {
                     status,
                     utilization,
                     kind,
                     resets_at,
-                });
+                };
+                // The limit's word can come just after the turn it ended:
+                // it explains the failure that is the conversation's last
+                // line, and no other - not one of an earlier turn, and not
+                // one the API already gave another cause for.
+                if usage.rejected(now)
+                    && !self.running
+                    && let Some(Item::Notice(Notice::TurnFailed(failure))) = self.items.last_mut()
+                    && !failure.limited
+                    && !failure.other_cause()
+                {
+                    failure.limited = true;
+                    failure.resets_at = usage.resets_at;
+                }
+                self.usage = Some(usage);
             }
             Event::Exited { code } => {
                 self.running = false;
@@ -379,17 +440,19 @@ impl Chat {
                 Item::Reply(text) => Row::new(RowKind::Reply, plain(text)),
                 Item::Activity(activity) => Row {
                     step: activity.step,
-                    detail: activity.error.clone(),
+                    detail: failed_label(activity),
+                    tip: activity.error.clone(),
                     ..Row::new(RowKind::Activity, tool_label(&activity.tool))
                 },
-                Item::Notice(notice) => notice_row(notice, self.usage.as_ref(), now),
+                Item::Notice(notice) => notice_row(notice, now),
             })
             .collect()
     }
 
     /// What the status line warns of the plan's usage, if anything.
     pub fn usage_warning(&self, now: u64) -> Option<String> {
-        let usage = self.usage.as_ref()?;
+        // Of a limit that has reset since: what it said is over.
+        let usage = self.usage.as_ref().filter(|usage| usage.current(now))?;
         let limit = limit_name(usage.kind.as_deref());
         let said = if usage.status == "rejected" {
             tf("assistant.limitReachedShort", &[&limit])
@@ -432,8 +495,10 @@ pub enum Tone {
 pub struct Row {
     pub kind: RowKind,
     pub text: String,
-    /// A second line: why a tool failed, what to do about a notice.
+    /// A second line: that a tool failed, what to do about a notice.
     pub detail: String,
+    /// Why a tool failed, in its own words, shown on a hover of `detail`.
+    pub tip: String,
     pub step: Step,
     pub tone: Tone,
 }
@@ -444,13 +509,14 @@ impl Row {
             kind,
             text,
             detail: String::new(),
+            tip: String::new(),
             step: Step::Done,
             tone: Tone::Info,
         }
     }
 }
 
-fn notice_row(notice: &Notice, usage: Option<&Usage>, now: u64) -> Row {
+fn notice_row(notice: &Notice, now: u64) -> Row {
     let row = |text: String, detail: String, tone: Tone| Row {
         detail,
         tone,
@@ -459,14 +525,9 @@ fn notice_row(notice: &Notice, usage: Option<&Usage>, now: u64) -> Row {
     match notice {
         Notice::Stopped => row(t("assistant.stopped"), String::new(), Tone::Info),
         Notice::TurnFailed(failure) => {
-            let (text, detail) = failure_text(failure, usage, now);
+            let (text, detail) = failure_text(failure, now);
             row(text, detail, Tone::Error)
         }
-        Notice::ToolsMissing => row(
-            t("assistant.toolsMissing"),
-            t("assistant.toolsMissingHint"),
-            Tone::Error,
-        ),
         Notice::NewProject(name) => row(
             tf("assistant.newProject", &[name]),
             String::new(),
@@ -482,15 +543,10 @@ fn notice_row(notice: &Notice, usage: Option<&Usage>, now: u64) -> Row {
 }
 
 /// A failed turn in the person's words, and a second line under it.
-fn failure_text(failure: &Failure, usage: Option<&Usage>, now: u64) -> (String, String) {
+fn failure_text(failure: &Failure, now: u64) -> (String, String) {
     let kind = failure.kind.as_deref().unwrap_or_default();
-    let limited = failure.status == Some(429)
-        || kind == "rate_limit_error"
-        || usage.is_some_and(|usage| usage.status == "rejected")
-        || mentions_limit(&failure.reason);
-    if limited {
-        let when = usage
-            .and_then(|usage| resets_in(usage.resets_at, now))
+    if failure.limited {
+        let when = resets_in(failure.resets_at, now)
             .map(|when| tf("assistant.planLimitResets", &[&when]))
             .unwrap_or_default();
         return (t("assistant.planLimitReached"), when);
@@ -567,7 +623,6 @@ pub fn tool_label(tool: &str) -> String {
         "clip_transform" => t("assistant.toolTransform"),
         "clip_speed" => t("assistant.toolSpeed"),
         "clip_stabilize" => t("assistant.toolStabilize"),
-        "clip_mask" => t("assistant.toolMask"),
         "clip_masks" => t("assistant.toolMask"),
         "clip_frame" | "preview_frame" => t("assistant.toolPreview"),
         "title_add" => t("assistant.toolTitle"),
@@ -594,6 +649,28 @@ pub fn tool_label(tool: &str) -> String {
         "concat_version" => t("assistant.toolVersion"),
         other => tf("assistant.usingTool", &[&other]),
     }
+}
+
+/// The second line of a tool that failed, in the person's words: the
+/// tool's own words for why are the row's tip, and in English.
+fn failed_label(activity: &Activity) -> String {
+    if activity.step != Step::Failed {
+        return String::new();
+    }
+    if activity.refused {
+        t("assistant.toolRefused")
+    } else if activity.tool == "edit_undo" {
+        t("assistant.toolUndoFailed")
+    } else {
+        t("assistant.toolFailed")
+    }
+}
+
+/// The time now, in Unix seconds.
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
 }
 
 /// Light markdown, read as plain text: the bold marks and code ticks
@@ -624,9 +701,44 @@ pub fn plain(text: &str) -> String {
         } else {
             line.to_owned()
         };
-        lines.push(line.replace("**", "").replace('`', ""));
+        lines.push(unbold(&line).replace('`', ""));
     }
     lines.join("\n").trim().to_owned()
+}
+
+/// `line` with the `**` taken off each pair that wraps words -
+/// `**Xong.**` - and every other left as written: `2**3`, a lone `**`.
+fn unbold(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(open) = rest.find("**") {
+        let after = &rest[open + 2..];
+        // An opening pair is followed by a word, and its closing pair,
+        // later on the line, comes straight after one.
+        let close = after
+            .chars()
+            .next()
+            .filter(|c| !c.is_whitespace())
+            .and_then(|_| {
+                after
+                    .match_indices("**")
+                    .map(|(at, _)| at)
+                    .find(|&at| at > 0 && !after[..at].ends_with(char::is_whitespace))
+            });
+        match close {
+            Some(close) => {
+                out.push_str(&rest[..open]);
+                out.push_str(&after[..close]);
+                rest = &after[close + 2..];
+            }
+            None => {
+                out.push_str(&rest[..open + 2]);
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 #[cfg(test)]
@@ -844,14 +956,14 @@ mod tests {
     }
 
     #[test]
-    fn missing_tools_are_said_once_and_asked_to_be_acted_on() {
+    fn missing_tools_are_asked_to_be_acted_on_and_said_by_the_pane_alone() {
         let mut events = fixture("no-mcp.jsonl");
         let mut chat = Chat::default();
         let effects = turn(&mut chat, "?", &mut events);
         assert_eq!(effects, vec![Effect::ToolsMissing]);
         assert_eq!(chat.connected, Some(false));
-        assert_eq!(notices(&chat), vec![Notice::ToolsMissing]);
-        // A second turn's start says it again; the row is not repeated.
+        // The pane's problem card says it; a row would say it twice.
+        assert!(notices(&chat).is_empty(), "{:?}", notices(&chat));
         let again = chat.apply(Event::Init {
             session_id: "s".to_owned(),
             model: "claude-haiku-5-5".to_owned(),
@@ -859,7 +971,7 @@ mod tests {
             tools: Vec::new(),
         });
         assert_eq!(again, Effect::ToolsMissing);
-        assert_eq!(notices(&chat), vec![Notice::ToolsMissing]);
+        assert!(notices(&chat).is_empty());
     }
 
     #[test]
@@ -868,20 +980,56 @@ mod tests {
         let mut chat = Chat::default();
         turn(&mut chat, "?", &mut events);
         assert!(chat.replies().is_empty(), "the reason is not also a reply");
-        // Recorded with no MCP server at all: the missing tools are said,
-        // then the failure, once.
+        // Recorded with no MCP server at all: the missing tools are the
+        // pane's to say; the failure is said once.
         let notices = notices(&chat);
-        assert_eq!(notices.len(), 2, "{notices:?}");
-        assert_eq!(notices[0], Notice::ToolsMissing);
-        let Notice::TurnFailed(failure) = &notices[1] else {
+        assert_eq!(notices.len(), 1, "{notices:?}");
+        let Notice::TurnFailed(failure) = &notices[0] else {
             panic!("{notices:?}");
         };
         assert_eq!(failure.status, Some(404));
+        assert!(!failure.limited);
         assert!(failure.reason.contains("claude-khong-ton-tai"));
         let rows = chat.rows(0);
         let row = rows.last().unwrap();
         assert_eq!((row.kind, row.tone), (RowKind::Notice, Tone::Error));
         assert!(row.detail.contains("claude-khong-ton-tai"), "{row:?}");
+    }
+
+    /// A turn that ended in an API error of `status` and `kind`, saying
+    /// `result`.
+    fn failed(status: Option<u64>, kind: Option<&str>, result: &str) -> Event {
+        Event::TurnFinished {
+            subtype: "success".to_owned(),
+            is_error: true,
+            result: Some(result.to_owned()),
+            api_error_status: status,
+            api_error_type: kind.map(str::to_owned),
+            api_error_code: None,
+            num_turns: 1,
+            duration_api_ms: 0,
+            session_id: "s".to_owned(),
+            terminal_reason: Some("api_error".to_owned()),
+            errors: Vec::new(),
+        }
+    }
+
+    /// The CLI's word that the five-hour limit is reached, resetting at
+    /// `resets_at`.
+    fn rejected(resets_at: u64) -> Event {
+        Event::RateLimit {
+            status: "rejected".to_owned(),
+            utilization: Some(1.0),
+            kind: Some("five_hour".to_owned()),
+            resets_at: Some(resets_at),
+        }
+    }
+
+    fn last_failure(chat: &Chat) -> Failure {
+        match chat.items.last() {
+            Some(Item::Notice(Notice::TurnFailed(failure))) => failure.clone(),
+            other => panic!("the last line is not a failure: {other:?}"),
+        }
     }
 
     #[test]
@@ -890,25 +1038,15 @@ mod tests {
         let _language = crate::i18n::language_lock();
         let mut chat = Chat::default();
         chat.send("?");
-        chat.apply(Event::RateLimit {
-            status: "rejected".to_owned(),
-            utilization: Some(1.0),
-            kind: Some("five_hour".to_owned()),
-            resets_at: Some(10_000 + 2 * 3_600),
-        });
-        chat.apply(Event::TurnFinished {
-            subtype: "success".to_owned(),
-            is_error: true,
-            result: Some("Claude AI usage limit reached".to_owned()),
-            api_error_status: Some(429),
-            api_error_type: Some("rate_limit_error".to_owned()),
-            api_error_code: None,
-            num_turns: 1,
-            duration_api_ms: 0,
-            session_id: "s".to_owned(),
-            terminal_reason: Some("api_error".to_owned()),
-            errors: Vec::new(),
-        });
+        chat.apply_at(rejected(10_000 + 2 * 3_600), 10_000);
+        chat.apply_at(
+            failed(
+                Some(429),
+                Some("rate_limit_error"),
+                "Claude AI usage limit reached",
+            ),
+            10_000,
+        );
         let rows = chat.rows(10_000);
         let row = rows.last().unwrap();
         assert_eq!(row.text, t("assistant.planLimitReached"));
@@ -920,6 +1058,82 @@ mod tests {
             )
         );
         assert!(chat.usage_warning(10_000).is_some());
+        // Once the limit has reset, the status line drops it, and the row
+        // no longer says when.
+        let later = 10_000 + 2 * 3_600;
+        assert_eq!(chat.usage_warning(later), None);
+        let rows = chat.rows(later);
+        assert_eq!(rows.last().unwrap().text, t("assistant.planLimitReached"));
+        assert_eq!(rows.last().unwrap().detail, "");
+    }
+
+    #[test]
+    fn an_overloaded_api_stays_overloaded_when_the_limit_s_word_comes_after() {
+        let _language = crate::i18n::language_lock();
+        let mut chat = Chat::default();
+        chat.send("?");
+        chat.apply_at(
+            failed(Some(529), Some("overloaded_error"), "Overloaded"),
+            10_000,
+        );
+        chat.apply_at(rejected(20_000), 10_000);
+        assert!(!last_failure(&chat).limited);
+        let rows = chat.rows(10_000);
+        assert_eq!(rows.last().unwrap().text, t("assistant.overloaded"));
+        // Nor is a 529 a limit when the limit was already said to be
+        // reached as it failed.
+        chat.send("?");
+        chat.apply_at(
+            failed(Some(529), Some("overloaded_error"), "Overloaded"),
+            10_000,
+        );
+        assert!(!last_failure(&chat).limited);
+    }
+
+    #[test]
+    fn a_late_word_of_the_limit_explains_the_last_failure_and_no_other() {
+        let mut chat = Chat::default();
+        chat.send("?");
+        chat.apply_at(failed(None, None, "Request failed"), 10_000);
+        chat.send("?");
+        chat.apply_at(failed(None, None, "Request failed"), 10_000);
+        chat.apply_at(rejected(20_000), 10_000);
+        let failures: Vec<(bool, Option<u64>)> = notices(&chat)
+            .into_iter()
+            .filter_map(|notice| match notice {
+                Notice::TurnFailed(failure) => Some((failure.limited, failure.resets_at)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(failures, vec![(false, None), (true, Some(20_000))]);
+        // Nor once the person has asked again: it is the new turn's.
+        let mut chat = Chat::default();
+        chat.send("?");
+        chat.apply_at(failed(None, None, "Request failed"), 10_000);
+        chat.send("again");
+        chat.apply_at(rejected(20_000), 10_000);
+        let Some(Notice::TurnFailed(failure)) = notices(&chat).pop() else {
+            panic!("{:?}", chat.items);
+        };
+        assert!(!failure.limited);
+    }
+
+    #[test]
+    fn a_limit_that_has_reset_is_no_reason_and_no_warning() {
+        let mut chat = Chat::default();
+        chat.send("?");
+        // Reached, and reset at 9 000: kept across conversations, it says
+        // nothing at 10 000.
+        chat.apply_at(rejected(9_000), 8_000);
+        chat.clear();
+        assert!(chat.usage.is_some(), "the usage is the account's");
+        assert_eq!(chat.usage_warning(10_000), None);
+        chat.send("?");
+        chat.apply_at(failed(None, None, "Request failed"), 10_000);
+        assert!(!last_failure(&chat).limited);
+        // A late word of a limit that has already reset changes nothing.
+        chat.apply_at(rejected(9_500), 10_000);
+        assert!(!last_failure(&chat).limited);
     }
 
     #[test]
@@ -985,6 +1199,59 @@ mod tests {
             "Kết quả\n• một\n  • hai\nlet x = 1;"
         );
         assert_eq!(plain("  \n3 * 4 = 12\n"), "3 * 4 = 12");
+        // Only a pair around words is bold.
+        assert_eq!(plain("2**3 = 8"), "2**3 = 8");
+        assert_eq!(plain("a ** b, **c**"), "a ** b, c");
+        assert_eq!(plain("**một** và **hai**"), "một và hai");
+        assert_eq!(plain("** không **"), "** không **");
+        assert_eq!(plain("**"), "**");
+    }
+
+    #[test]
+    fn a_failed_tool_says_so_in_words_and_keeps_its_own_for_the_tip() {
+        let _language = crate::i18n::language_lock();
+        let mut chat = Chat::default();
+        chat.send("?");
+        for (id, name) in [("u", "edit_undo"), ("s", "clips_split"), ("p", "clip_trim")] {
+            chat.apply(Event::ToolUse {
+                id: id.to_owned(),
+                name: format!("mcp__concat__{name}"),
+                input: serde_json::Value::Null,
+            });
+        }
+        for id in ["u", "s"] {
+            chat.apply(Event::ToolResult {
+                tool_use_id: id.to_owned(),
+                is_error: true,
+                text: "Nothing was undone: the newest step".to_owned(),
+                has_image: false,
+                error_code: None,
+            });
+        }
+        chat.apply(Event::PermissionDenied {
+            tool_name: "mcp__concat__clip_trim".to_owned(),
+            tool_use_id: "p".to_owned(),
+            message: "denied".to_owned(),
+        });
+        let rows = chat.rows(0);
+        let tools: Vec<(String, String)> = rows[1..]
+            .iter()
+            .map(|row| (row.detail.clone(), row.tip.clone()))
+            .collect();
+        assert_eq!(
+            tools,
+            vec![
+                (
+                    t("assistant.toolUndoFailed"),
+                    "Nothing was undone: the newest step".to_owned()
+                ),
+                (
+                    t("assistant.toolFailed"),
+                    "Nothing was undone: the newest step".to_owned()
+                ),
+                (t("assistant.toolRefused"), "denied".to_owned()),
+            ]
+        );
     }
 
     #[test]

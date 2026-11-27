@@ -235,7 +235,13 @@ pub fn smoke_live() -> Result<(), slint::PlatformError> {
 /// its server and its process looked at, a message sent and the
 /// conversation checked; the process exits 0 when every step held and 1
 /// with the reason in the log. See `smoke_assistant`.
+///
+/// It sets the assistant's preferences and switches the Automation page's
+/// server off, and saves them: it refuses to start unless the app's folders
+/// are under a temporary one (`HOME=$(mktemp -d)`), so it never writes over
+/// a person's own.
 pub fn smoke_assistant(claude: std::path::PathBuf) -> Result<(), slint::PlatformError> {
+    smoke_assistant::in_scratch_home().map_err(slint::PlatformError::Other)?;
     start(None, Smoke::Assistant(claude))
 }
 

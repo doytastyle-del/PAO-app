@@ -24,8 +24,10 @@
 //! Automation page switching its own server off leaves this one running;
 //! closing the pane stops the server and the process and removes the MCP
 //! config. Run it with a home of its own (`HOME=$(mktemp -d)`): it opens
-//! the assistant in the dock and sets its preferences there. Status 0 with
-//! "smoke: assistant ok" in the log, 1 with the reason.
+//! the assistant in the dock and sets and saves its preferences there, and
+//! refuses to start where the app's folders are not under a temporary one
+//! ([`in_scratch_home`]). Status 0 with "smoke: assistant ok" in the log,
+//! 1 with the reason.
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -84,6 +86,36 @@ struct Run {
     clips: usize,
     heard: Option<Receiver<Heard>>,
     config: Option<PathBuf>,
+}
+
+/// Whether the app's folders are under a temporary folder, as the run needs
+/// them to be: it saves preferences, and a person's own are not its to
+/// change. An error saying where they are when they are not.
+pub(crate) fn in_scratch_home() -> Result<(), String> {
+    let dirs = concat_host::AppDirs::locate()?;
+    let roots: Vec<PathBuf> = [
+        std::env::temp_dir(),
+        PathBuf::from("/tmp"),
+        PathBuf::from("/var/tmp"),
+        PathBuf::from("/var/folders"),
+    ]
+    .iter()
+    .filter_map(|root| root.canonicalize().ok())
+    .collect();
+    let scratch = |path: &Path| {
+        // The folder may not be made yet: the nearest one that is.
+        let made = path.ancestors().find(|at| at.exists()).unwrap_or(path);
+        let made = made.canonicalize().unwrap_or_else(|_| made.to_path_buf());
+        roots.iter().any(|root| made.starts_with(root))
+    };
+    if scratch(&dirs.config) && scratch(&dirs.data) {
+        return Ok(());
+    }
+    Err(format!(
+        "the assistant run saves preferences, and {} is not under a temporary folder; \
+         run it with a home of its own: HOME=$(mktemp -d)",
+        dirs.config.display()
+    ))
 }
 
 /// Starts the run's steps on a timer of the window's event loop; the timer
