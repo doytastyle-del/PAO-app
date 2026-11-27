@@ -67,6 +67,7 @@ mod monitor;
 mod placing;
 mod project_files;
 mod publish;
+mod read_aloud;
 mod silence;
 mod speech;
 #[cfg(test)]
@@ -1064,6 +1065,8 @@ pub struct Studio {
     pub beats_failed: HashSet<String>,
     /// Audio › Cut silences is listening to a clip; see `studio::silence`.
     pub silence_busy: bool,
+    /// Read aloud is voicing the selected titles; see `studio::read_aloud`.
+    pub read_aloud_busy: bool,
     /// Filmstrips by media id: the picture, how many frames are in it, one
     /// frame's width and the strip's height, in the picture's own pixels.
     pub strips: HashMap<String, Strip>,
@@ -3153,6 +3156,7 @@ impl Studio {
             beats_pending: HashSet::new(),
             beats_failed: HashSet::new(),
             silence_busy: false,
+            read_aloud_busy: false,
             strips: HashMap::new(),
             windows: HashMap::new(),
             art_pending: HashSet::new(),

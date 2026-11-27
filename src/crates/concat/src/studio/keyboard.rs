@@ -167,6 +167,14 @@ impl Studio {
                 self.split_at(at, true);
             }
             "freeze" => self.freeze_at_playhead(),
+            // The selection when the title right-clicked is in it, else
+            // that title alone.
+            "read-aloud" => {
+                if !self.selection.iter().any(|held| held == id) {
+                    self.selection = vec![id.to_owned()];
+                }
+                self.read_aloud_selection();
+            }
             // The clip right-clicked, or the selection when it is one of
             // it, as Delete takes it.
             "delete-left" | "delete-right" => {

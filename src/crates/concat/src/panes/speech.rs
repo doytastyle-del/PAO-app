@@ -766,6 +766,26 @@ impl SpeechPane {
         )
     }
 
+    /// The model, voice and pace a batch read takes (Read aloud): the
+    /// sheet's choice of a model on disk and one of its own voices, at the
+    /// sheet's pace. A voice taken from a recording is the sheet's own
+    /// affair, read one script at a time; the error says to pick a voice.
+    pub(crate) fn batch_voice(&self, studio: &Studio) -> Result<(String, i32, f32), String> {
+        let model = installed(&studio.settings.voices)
+            .get(self.model)
+            .map(|model| model.id.clone())
+            .ok_or_else(|| t("speech.downloadVoiceModelFirst"))?;
+        if self.use_sample || self.saved_voice.is_some() {
+            return Err(t("readAloud.pickOwnVoice"));
+        }
+        let voice = self
+            .offered()
+            .get(self.voice)
+            .map(|speaker| speaker.id)
+            .ok_or_else(|| t("speech.noVoiceRead"))?;
+        Ok((model, voice, self.rate()))
+    }
+
     /// Whether the chosen model reads at a speed of the sheet's choosing.
     /// Chatterbox does not: it reads at its own pace, and the sheet does
     /// not offer what the engine would ignore.

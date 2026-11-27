@@ -2313,6 +2313,15 @@ impl Studio {
                     && !locked
                     && (clip.kind == model::ClipKind::Video || clip.kind == model::ClipKind::Image),
             ),
+            // The selected titles voiced where their words begin, in the
+            // Speech sheet's voice; see `studio::read_aloud`.
+            action(
+                "read-aloud",
+                t("readAloud.menu"),
+                Glyph::None,
+                "",
+                clip.kind == model::ClipKind::Text && !self.read_aloud_busy,
+            ),
             // The picture restored and enlarged by the model: the row opens
             // the clip's Enhance in the inspector, whose switch runs it.
             action(
