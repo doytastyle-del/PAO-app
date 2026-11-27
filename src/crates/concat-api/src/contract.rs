@@ -76,6 +76,7 @@ fn reply_schema(method: &str, generator: &mut SchemaGenerator) -> Option<Value> 
         | "template.instantiate"
         | "captions.place"
         | "clips.freeze"
+        | "clips.cutSilences"
         | "clips.replace"
         | "clips.useReversed" => of::<EditorView>(generator),
         "project.close" | "project.save" | "export.cancel" | "captions.cancel"

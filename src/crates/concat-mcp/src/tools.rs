@@ -449,6 +449,13 @@ pub fn catalogue() -> Vec<Tool> {
             Raw,
         ),
         method(
+            "clip_cut_silences",
+            "Cut the silences out of a clip",
+            "Cuts the pauses out of a video or sound clip of someone speaking - a take spoken to camera - as one undo step: a voice detector finds the speech, each stretch is kept with `pad` seconds of air either side (0.1 by default), pauses shorter than `minSilence` seconds stay in (0.4 by default), and the lane closes up behind each cut unless `ripple` is false. A clip with no speech is left whole. Refused for a clip with no sound, one whose sound is detached, or one whose speed is a curve. Read the timeline again afterwards: the clip is now several.",
+            "clips.cutSilences",
+            Summary,
+        ),
+        method(
             "clips_bounds",
             "Where titles and shapes are drawn",
             "Each title's and shape's painted block in the active timeline, as the renderer measured it: `width` and `height` as fractions of the frame, and `offsetX`/`offsetY`, where the block's centre sits from the clip's position. Sizes are before the clip's scale.",
@@ -1146,6 +1153,10 @@ mod tests {
             (
                 "export_start",
                 json!({ "path": "/tmp/Cut", "output": "/tmp/cut.mp4", "crf": 23, "codec": "h264" }),
+            ),
+            (
+                "clip_cut_silences",
+                json!({ "path": "/tmp/Cut", "clipId": "c1", "minSilence": 0.5, "pad": 0.1, "ripple": true }),
             ),
             ("export_status", json!({ "job": "j1" })),
             ("export_wait", json!({ "job": "j1", "timeoutSeconds": 5 })),
