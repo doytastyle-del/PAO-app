@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+#
+# Builds PAO for this Mac and puts PAO.app together: the shipping binary
+# (`--profile app`), the PAO icon, and an Info.plist that names it PAO.
+#
+# For the Mac it is built on. Unlike the release workflow's bundle
+# (.github/workflows/build-app.yml, "Bundle (macOS)"), the FFmpeg dylibs
+# are not copied in: the app loads Homebrew's, so another Mac needs
+# Homebrew's FFmpeg too. The bundle is signed ad hoc, as a fork's build is.
+#
+#   scripts/bundle-pao-macos.sh            # build, then bundle into dist/PAO.app
+#   scripts/bundle-pao-macos.sh --no-build # bundle the binary already built
+#   scripts/bundle-pao-macos.sh --install  # also copy it to /Applications
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+build=1
+install=0
+for arg in "$@"; do
+    case "$arg" in
+        --no-build) build=0 ;;
+        --install) install=1 ;;
+        *) echo "unknown option: $arg" >&2; exit 2 ;;
+    esac
+done
+
+export PATH="/opt/homebrew/opt/rustup/bin:$PATH"
+if [ -z "${FFMPEG_DIR:-}" ] && command -v brew >/dev/null; then
+    FFMPEG_DIR="$(brew --prefix ffmpeg)"
+    export FFMPEG_DIR
+fi
+export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-12.0}"
+
+if [ "$build" = 1 ]; then
+    (cd "$root/src" && cargo build --profile app -p concat)
+fi
+binary="$root/src/target/app/concat"
+test -x "$binary" || { echo "no binary at $binary: build first" >&2; exit 1; }
+
+version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/src/Cargo.toml" | head -1)"
+dist="$root/dist"
+app="$dist/PAO.app"
+rm -rf "$app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp "$binary" "$app/Contents/MacOS/PAO"
+
+# The icon set Apple wants: each size and its @2x twin.
+iconset="$dist/PAO.iconset"
+rm -rf "$iconset"
+mkdir "$iconset"
+icons="$root/assets/icons"
+cp "$icons/pao_logo_16.png" "$iconset/icon_16x16.png"
+cp "$icons/pao_logo_32.png" "$iconset/icon_16x16@2x.png"
+cp "$icons/pao_logo_32.png" "$iconset/icon_32x32.png"
+cp "$icons/pao_logo_64.png" "$iconset/icon_32x32@2x.png"
+cp "$icons/pao_logo_128.png" "$iconset/icon_128x128.png"
+cp "$icons/pao_logo_256.png" "$iconset/icon_128x128@2x.png"
+cp "$icons/pao_logo_256.png" "$iconset/icon_256x256.png"
+cp "$icons/pao_logo_512.png" "$iconset/icon_256x256@2x.png"
+cp "$icons/pao_logo_512.png" "$iconset/icon_512x512.png"
+cp "$icons/pao_logo_1024.png" "$iconset/icon_512x512@2x.png"
+iconutil -c icns "$iconset" -o "$app/Contents/Resources/PAO.icns"
+rm -rf "$iconset"
+
+cat > "$app/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>PAO</string>
+  <key>CFBundleDisplayName</key><string>PAO</string>
+  <key>CFBundleIdentifier</key><string>app.pao.editor</string>
+  <key>CFBundleVersion</key><string>${version}</string>
+  <key>CFBundleShortVersionString</key><string>${version}</string>
+  <key>CFBundleExecutable</key><string>PAO</string>
+  <key>CFBundleIconFile</key><string>PAO</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>LSMinimumSystemVersion</key><string>${MACOSX_DEPLOYMENT_TARGET}</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+  <key>LSApplicationCategoryType</key><string>public.app-category.video</string>
+  <key>NSHumanReadableCopyright</key><string>AGPL-3.0-or-later. Built on Concat by Jareer Abdullah and contributors.</string>
+  <key>NSMicrophoneUsageDescription</key><string>PAO records voiceovers from your microphone.</string>
+</dict>
+</plist>
+PLIST
+
+codesign --force --deep --sign - "$app"
+echo "bundled $app (PAO $version)"
+
+if [ "$install" = 1 ]; then
+    rm -rf /Applications/PAO.app
+    ditto "$app" /Applications/PAO.app
+    echo "installed /Applications/PAO.app"
+fi

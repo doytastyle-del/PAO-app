@@ -61,3 +61,6 @@ desktop.ini
 
 # Audits are working notes for whoever runs them, not part of the source
 audit/
+
+# PAO.app, put together by scripts/bundle-pao-macos.sh
+/dist/
