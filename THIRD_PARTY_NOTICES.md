@@ -192,7 +192,51 @@ voice should be cloned without their consent.
 Releases up to 0.2.8 also used the sherpa-onnx runtime (Apache-2.0), which
 carried espeak-ng (GPL-3.0-or-later), with the Kokoro (Apache-2.0) and Pocket
 TTS (CC-BY-4.0) voices; those releases' own notices describe them. No current
-build contains any of them.
+build contains those voices. PAO carries sherpa-onnx again, for its
+Vietnamese voices below.
+
+### Vietnamese voices (PAO)
+
+On Apple-silicon Macs and Linux, PAO reads Vietnamese with two VITS voices, downloaded on
+demand from k2-fsa's sherpa-onnx release
+(https://github.com/k2-fsa/sherpa-onnx/releases/tag/tts-models) and never
+bundled:
+
+- `vits-piper-vi_VN-vais1000-medium-int8`: Piper's vais1000 medium voice,
+  from rhasspy/piper-voices (https://huggingface.co/rhasspy/piper-voices,
+  MIT), quantised to int8 by k2-fsa. Its model card says it was fine-tuned
+  from Piper's US English "lessac" voice, whose training data (the Blizzard
+  Challenge 2013 corpus) is licensed for research only; the app says beside
+  it that it is for videos that sell nothing.
+- `vits-mimic3-vi_VN-vais1000_low`: Mycroft AI's Mimic 3 voice
+  `vi_VN/vais1000_low`
+  (https://github.com/MycroftAI/mimic3-voices/tree/master/voices/vi_VN/vais1000_low),
+  trained on VAIS-1000 alone. The voice's own LICENSE file is CC BY 4.0 (the
+  repository as a whole is CC BY-SA 4.0).
+
+Both are trained on **VAIS-1000: A Vietnamese Speech Synthesis Corpus**,
+published by VAIS (https://vais.vn), submitted by Truong Do, IEEE DataPort,
+2017, doi:10.21227/H2B887,
+https://ieee-dataport.org/documents/vais-1000-vietnamese-speech-synthesis-corpus,
+licensed CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). This is
+the attribution CC BY requires; a video made with either voice should carry
+it as well.
+
+Each archive carries `espeak-ng-data` from espeak-ng
+(https://github.com/espeak-ng/espeak-ng, GPL-3.0-or-later), which turns the
+text into the phonemes the voices were trained on.
+
+The voices are read through sherpa-onnx (https://github.com/k2-fsa/sherpa-onnx,
+Apache-2.0), the `sherpa-onnx` crate 1.13.7, linked statically into the app on
+Apple-silicon Macs and Linux from k2-fsa's static build. That build carries espeak-ng
+itself and its ucd library (GPL-3.0-or-later), piper-phonemize (MIT),
+kaldi-native-fbank and kaldi-decoder (Apache-2.0), OpenFst (Apache-2.0),
+sentencepiece (Apache-2.0), kissfft (BSD-3-Clause) and PortAudio (MIT). The
+build's own ONNX Runtime is left out of the link (`src/patches/README.md`):
+sherpa-onnx runs on the ONNX Runtime the rest of the app does, described
+under "ONNX Runtime" below. GPL-3.0-or-later and AGPL-3.0-or-later combine under section 13 of each; the
+app as a whole stays AGPL-3.0-or-later, and its source is the corresponding
+source. The Windows builds, an Intel Mac's and the phones contain none of it.
 
 ## Bungee, Eigen and PFFFT
 

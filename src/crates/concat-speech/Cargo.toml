@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Speech in and out: on-device transcription with whisper.cpp, and text to speech with Chatterbox and the phone's own voice."
+description = "Speech in and out: on-device transcription with whisper.cpp, and text to speech with Chatterbox, two Vietnamese voices and the phone's own voice."
 
 [dependencies]
 concat-core.workspace = true
@@ -45,6 +45,19 @@ concat-log.workspace = true
 # kernels are loaded by hand (transcribe.rs, `cpu_backend`).
 whisper-rs = { version = "0.16", features = ["raw-api"] }
 
+# The Vietnamese voices (vits.rs): Piper and Mimic 3 VITS networks, read
+# through sherpa-onnx, the official k2-fsa bindings, linked statically with
+# the espeak-ng (GPL-3.0-or-later) it carries, which turns the text into the
+# phonemes the networks were trained on, and on ort's ONNX Runtime rather
+# than its own (src/patches/README.md). They arrive as tar.bz2 archives,
+# hence tar and bzip2 (its pure-Rust decoder). Behind `vits`, which the
+# window turns on for Apple-silicon Macs and Linux: on Windows sherpa-onnx
+# links only as a DLL beside the binary, an Intel Mac has no ONNX Runtime at
+# link time, and the phones carry no such voice.
+sherpa-onnx = { version = "1.13", optional = true }
+tar = { version = "0.4", optional = true }
+bzip2 = { version = "0.6", optional = true }
+
 # Vietnamese text brought to NFC before it is read (vi_text.rs). Already
 # compiled in for ureq's URL handling, so nothing new is built for it.
 icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
@@ -73,6 +86,10 @@ chatterbox = ["dep:ort", "dep:tokenizers", "dep:concat-vision"]
 isolate = ["dep:concat-vision", "dep:realfft"]
 # Beats: Beat This! small, carried in the app, on the CPU. See beats.rs.
 beats = ["dep:concat-vision", "dep:realfft"]
+# The Vietnamese voices, Piper and Mimic 3, through sherpa-onnx. See vits.rs.
+# With ort, whose ONNX Runtime sherpa-onnx runs on: the patched
+# sherpa-onnx-sys links none of its own (src/patches/README.md).
+vits = ["dep:sherpa-onnx", "dep:tar", "dep:bzip2", "dep:ort"]
 
 [lints]
 workspace = true

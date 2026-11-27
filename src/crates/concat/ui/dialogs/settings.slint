@@ -330,11 +330,13 @@ component ModelRow inherits Rectangle {
                     }
                 }
 
+                // Wrapped on a desk too: a Vietnamese voice's note is its
+                // licence, and is said whole.
                 Text {
                     text: root.model.note;
                     color: Theme.fg-muted;
                     font-size: Theme.fs-prose;
-                    wrap: root.compact ? TextWrap.word-wrap : TextWrap.no-wrap;
+                    wrap: word-wrap;
                     overflow: elide;
                 }
             }

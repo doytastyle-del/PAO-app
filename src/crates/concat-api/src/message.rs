@@ -641,7 +641,8 @@ pub struct ModelInfo {
     pub label: String,
     /// One line on what it trades away.
     pub blurb: String,
-    /// The family of voices it reads with: "chatterbox" or "system"; empty
+    /// The family of voices it reads with: "chatterbox", "system" or "vits"
+    /// (the Vietnamese voices, each with one voice of its own); empty
     /// for a transcriber.
     pub family: String,
     /// Whether it understands English alone (transcribers).

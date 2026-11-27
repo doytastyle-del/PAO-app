@@ -42,6 +42,9 @@ HOST_MODELS = CRATES / "concat-host" / "src" / "models.rs"
 # Where each family's table lives in the engine, for --check.
 TABLES = {
     "cutout": CRATES / "concat-vision" / "src" / "models.rs",
+    # The Vietnamese voices: sherpa-onnx archives, keyed by the name the
+    # archive is built from, as Kokoro's were.
+    "tts": CRATES / "concat-speech" / "src" / "vits.rs",
     "chatterbox": CRATES / "concat-speech" / "src" / "chatterbox.rs",
     "whisper": CRATES / "concat-speech" / "src" / "transcribe.rs",
 }

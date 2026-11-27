@@ -5,7 +5,8 @@
 //!
 //! - [`transcribe`] - whisper.cpp, in-process, turns a clip's audio into
 //!   timed caption segments.
-//! - [`tts`] - Chatterbox on the desktop, and the phone's own voice on
+//! - [`tts`] - Chatterbox on the desktop, two Vietnamese voices ([`vits`])
+//!   on Apple-silicon Macs and Linux, and the phone's own voice on
 //!   Android, turn typed narration into a WAV in the project folder.
 //! - [`vi_text`] - Vietnamese text as a voice should say it: prices,
 //!   percentages, phone numbers and dates written out in words.
@@ -29,6 +30,7 @@ pub mod isolate;
 pub mod transcribe;
 pub mod tts;
 pub mod vi_text;
+pub mod vits;
 #[cfg(feature = "isolate")]
 pub mod vocals;
 

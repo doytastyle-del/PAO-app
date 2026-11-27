@@ -135,3 +135,27 @@ Textures, buffers the GPU alone uses, readback buffers and Direct3D 12 are
 gated exactly as published. Nothing else differs from the published crate;
 `Cargo.lock` and the registry metadata files are left out. Drop the copy
 once wgpu's own gate follows the allocator's fallback.
+
+## sherpa-onnx-sys 1.13.7 (PAO)
+
+PAO's Vietnamese voices run on sherpa-onnx, linked statically on
+Apple-silicon Macs and Linux from k2-fsa's prebuilt archive. That archive carries its own
+`libonnxruntime.a`, the same name as the one ort-sys links (pyke's build,
+which has CoreML), and Cargo puts sherpa's directory, inside `target/`,
+ahead of ort's download cache on the link line: the linker took
+sherpa's ONNX Runtime for both, and the cutout, Enhance and Chatterbox
+lost CoreML on a Mac. Two changes, marked `PAO:` in `build.rs`:
+
+- `without_onnxruntime`: a static link searches a directory beside the
+  archive's `lib/` holding every archive in it but `libonnxruntime.a`
+  (links to them, or copies where links cannot be made), remade each build.
+- `emit_static_link_directives`: `onnxruntime` is not asked for. ort-sys
+  links it, and sherpa-onnx's code runs on that runtime: 1.28.0 beside the
+  1.28.1 the archive was built against, the same C API. concat-speech's
+  `vits` feature turns ort on with sherpa-onnx, so there is always one.
+
+A shared link (Windows, the phones), which no build of PAO makes, is the
+published one. Nothing else differs from the published crate; `Cargo.lock`
+and the registry metadata files are left out. Drop the copy if sherpa-onnx
+ever publishes a static build without ONNX Runtime, or PAO stops linking
+it statically.

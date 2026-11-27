@@ -478,7 +478,15 @@ impl Studio {
             .speakers
             .iter()
             .filter(|speaker| {
-                families.contains(&speaker.family) && !concat_speech::tts::is_clone(speaker.id)
+                // A voice of one model's own, only once that model is on
+                // disk.
+                let model_on_disk = speaker
+                    .model
+                    .as_deref()
+                    .is_none_or(|own| models.iter().any(|model| model.id == own));
+                families.contains(&speaker.family)
+                    && model_on_disk
+                    && !concat_speech::tts::is_clone(speaker.id)
             })
             .map(|speaker| {
                 let (name, detail) = voice_names(&speaker.name);

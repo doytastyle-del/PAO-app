@@ -3,29 +3,35 @@
 
 //! Text-to-speech: text in, a narration WAV in the project folder out.
 //!
-//! Two families of voice, one front. **Chatterbox Turbo**, on the desktop,
-//! reads in the voice of a recording - a stock one Concat carries, or the
-//! sound of whatever clip is selected, the narrator's own voice from
+//! Three families of voice, one front. **Chatterbox Turbo**, on the
+//! desktop, reads in the voice of a recording - a stock one Concat carries,
+//! or the sound of whatever clip is selected, the narrator's own voice from
 //! footage already in the project - closer to a studio voice, at a
 //! gigabyte and a wait. It runs through ONNX Runtime ([`crate::chatterbox`]).
+//! **The Vietnamese voices**, Piper's and Mimic 3's, on Apple silicon and
+//! Linux, are small VITS networks read through sherpa-onnx ([`crate::vits`]),
+//! each with one voice of its own; their text is written out in words
+//! first ([`crate::vi_text`]), since espeak-ng says "199k" as nobody would.
 //! **The phone's voice**, on Android, is the phone's own text-to-speech
 //! engine - Google's, or whichever the phone has - with nothing to
 //! download: the platform crate hands it over through [`set_system_voice`].
 //!
 //! Three pieces:
 //!
-//! 1. **Models.** Chatterbox's files are downloaded on demand into
-//!    `<app data>/tts-models/<id>/`, streamed to a `.part` and renamed, so
-//!    a torn download never looks usable. The phone's voice is the phone's.
+//! 1. **Models.** Chatterbox's files and the Vietnamese archives are
+//!    downloaded on demand into `<app data>/tts-models/<id>/`, streamed to
+//!    a `.part` and renamed, so a torn download never looks usable. The
+//!    phone's voice is the phone's.
 //! 2. **Voices.** One table per family, below. A voice id says which
 //!    family it belongs to, and the sheet shows the voices of the model it
 //!    has chosen.
-//! 3. **Synthesis.** Chatterbox loads once and is cached until the model
+//! 3. **Synthesis.** A model loads once and is cached until the model
 //!    changes or is deleted; each request writes a WAV into the project's
 //!    `audio/` folder (not `cache/` - cache is regenerable, narration the
 //!    user placed on the timeline is not) and returns its path for the
 //!    caller to import like any other media file.
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -45,6 +51,9 @@ pub enum Family {
     Chatterbox,
     /// The phone's own text-to-speech engine, in the phone's voice.
     System,
+    /// A Vietnamese VITS network, Piper's or Mimic 3's, read through
+    /// sherpa-onnx: each model has one voice of its own.
+    Vits,
 }
 
 /// The phone's voice, as a model id: there is nothing to download, and the
@@ -55,6 +64,8 @@ pub const SYSTEM_ID: &str = "system-voice";
 pub fn family_of(id: &str) -> Family {
     if id == SYSTEM_ID {
         Family::System
+    } else if crate::vits::model(id).is_some() {
+        Family::Vits
     } else {
         Family::Chatterbox
     }
@@ -108,6 +119,23 @@ const KNOWN_MODELS: &[KnownModel] = &[
         blurb: "Your phone's own voice: instant, in its language, with nothing to download.",
         approx_bytes: 0,
     },
+    // The window says each Vietnamese voice's licence in the interface's
+    // language beside it (panes/settings.rs); these lines are what the API
+    // says.
+    #[cfg(feature = "vits")]
+    KnownModel {
+        id: crate::vits::PIPER_ID,
+        label: "Vietnamese · Piper",
+        blurb: "Reads better. Its base voice's data is licensed for research only: for videos that sell nothing.",
+        approx_bytes: crate::vits::MODELS[0].bytes,
+    },
+    #[cfg(feature = "vits")]
+    KnownModel {
+        id: crate::vits::MIMIC_ID,
+        label: "Vietnamese · Mimic 3",
+        blurb: "CC BY 4.0: fine for videos that sell, crediting the VAIS-1000 corpus.",
+        approx_bytes: crate::vits::MODELS[1].bytes,
+    },
 ];
 
 /// Chatterbox's voices. The model has no speakers of its own: its stock
@@ -133,6 +161,54 @@ pub const CHATTERBOX_CLONE: i32 = 2099;
 
 /// The phone's voice: whichever its engine is set to.
 pub const SYSTEM_VOICES: &[(i32, &str)] = &[(3000, "system_default")];
+
+/// The Vietnamese voices, one per model, in a range of their own: the voice
+/// id, its name, and the one model that reads with it. A name's prefix is
+/// read as Chatterbox's are: `v` Vietnamese, `f` a woman.
+pub const VITS_VOICES: &[(i32, &str, &str)] = &[
+    (3100, "vf_piper", crate::vits::PIPER_ID),
+    (3101, "vf_mimic3", crate::vits::MIMIC_ID),
+];
+
+/// The model that reads with a Vietnamese voice; `None` for any other.
+pub fn vits_model_of(voice: i32) -> Option<&'static str> {
+    VITS_VOICES
+        .iter()
+        .find(|(id, _, _)| *id == voice)
+        .map(|(_, _, model)| *model)
+}
+
+/// The voice a sheet opens on when nobody has chosen one, as a model and
+/// one of its voices: in a Vietnamese interface (`locale` "vi", or "vi-VN"
+/// and the like), a Vietnamese voice that is downloaded - Mimic 3 first,
+/// whose licence suits a video that sells, then Piper. `None` everywhere
+/// else, which keeps the default there was before: the first model on disk
+/// and its family's own voice.
+pub fn vietnamese_default<'a>(locale: &str, downloaded: &[&'a str]) -> Option<(&'a str, i32)> {
+    let language = locale.split(['-', '_']).next().unwrap_or_default();
+    if !language.eq_ignore_ascii_case("vi") {
+        return None;
+    }
+    [crate::vits::MIMIC_ID, crate::vits::PIPER_ID]
+        .into_iter()
+        .find_map(|wanted| downloaded.iter().find(|id| **id == wanted).copied())
+        .and_then(|model| {
+            VITS_VOICES
+                .iter()
+                .find(|(_, _, owner)| *owner == model)
+                .map(|(voice, _, _)| (model, *voice))
+        })
+}
+
+/// The text a model is handed: a Vietnamese voice's written out in words
+/// by [`crate::vi_text::normalize`], since espeak-ng reads "199k" and
+/// "50%" as nobody would; every other model's as it was typed.
+pub fn read_as<'a>(model_id: &str, text: &'a str) -> Cow<'a, str> {
+    match crate::vits::model(model_id) {
+        Some(model) if model.language == "vi" => Cow::Owned(crate::vi_text::normalize(text)),
+        _ => Cow::Borrowed(text),
+    }
+}
 
 /// The stock recordings Concat carries, by file name.
 #[cfg(feature = "chatterbox")]
@@ -170,6 +246,8 @@ pub fn voice_family(voice: i32) -> Option<Family> {
         Some(Family::Chatterbox)
     } else if SYSTEM_VOICES.iter().any(|(id, _)| *id == voice) {
         Some(Family::System)
+    } else if vits_model_of(voice).is_some() {
+        Some(Family::Vits)
     } else {
         None
     }
@@ -186,6 +264,12 @@ fn voice_name(voice: i32) -> Option<&'static str> {
                 .iter()
                 .find(|(id, _)| *id == voice)
                 .map(|(_, name)| *name)
+        })
+        .or_else(|| {
+            VITS_VOICES
+                .iter()
+                .find(|(id, _, _)| *id == voice)
+                .map(|(_, name, _)| *name)
         })
 }
 
@@ -208,10 +292,12 @@ fn model_dir(dirs: &AppDirs, id: &str) -> Result<PathBuf, String> {
 }
 
 /// Whether a model is ready to read with: every one of Chatterbox's files
-/// in place, or a phone with a voice to offer.
+/// in place, a Vietnamese archive unpacked whole, or a phone with a voice
+/// to offer.
 fn model_downloaded(dirs: &AppDirs, id: &str) -> bool {
     match family_of(id) {
         Family::System => system_voice().is_some(),
+        Family::Vits => model_dir(dirs, id).is_ok_and(|dir| crate::vits::installed(&dir, id)),
         #[cfg(feature = "chatterbox")]
         Family::Chatterbox => {
             model_dir(dirs, id).is_ok_and(|dir| crate::chatterbox::installed(&dir))
@@ -254,12 +340,17 @@ pub struct ModelStatus {
 #[serde(rename_all = "camelCase")]
 pub struct VoiceInfo {
     /// The voice id, what synthesis wants back: one of
-    /// [`CHATTERBOX_VOICES`] or [`SYSTEM_VOICES`].
+    /// [`CHATTERBOX_VOICES`], [`SYSTEM_VOICES`] or [`VITS_VOICES`].
     pub id: i32,
-    /// The voice's name, `chatterbox_<name>` or `system_default`.
+    /// The voice's name, `af_elizabeth`, `system_default` or `vf_piper`.
     pub name: String,
     /// The family whose models read with this voice.
     pub family: Family,
+    /// The one model that reads with this voice, for a family whose models
+    /// each have their own (the Vietnamese voices); `None` where every
+    /// model of the family reads with it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     /// A picture of the voice, as a path to an image file, for the voice
     /// picker's avatar: none of the stock voices has one, and the picker
     /// draws a letter in a colour instead. For a voice someone adds later
@@ -322,11 +413,21 @@ pub struct SpeakResult {
     pub duration: f64,
 }
 
-/// A loaded Chatterbox.
-#[cfg(feature = "chatterbox")]
+/// A loaded engine: Chatterbox, or a Vietnamese voice. With neither in the
+/// build there is nothing to load, and no value of it.
+#[cfg_attr(not(any(feature = "chatterbox", feature = "vits")), allow(dead_code))]
+enum Loaded {
+    #[cfg(feature = "chatterbox")]
+    Chatterbox(Box<crate::chatterbox::Engine>),
+    #[cfg(feature = "vits")]
+    Vits(Box<crate::vits::Engine>),
+}
+
+/// The engine loaded for the last read, and which model it is.
+#[cfg_attr(not(any(feature = "chatterbox", feature = "vits")), allow(dead_code))]
 struct CachedEngine {
     model_id: String,
-    tts: Box<crate::chatterbox::Engine>,
+    tts: Loaded,
 }
 
 /// Why a read failed: the runtime failed running one of the networks, or
@@ -385,10 +486,7 @@ impl From<ReadError> for Halt {
 pub struct Speech {
     gate: Arc<SingleFlight>,
     downloads: Arc<SingleFlight>,
-    #[cfg(feature = "chatterbox")]
     engine: Mutex<Option<CachedEngine>>,
-    #[cfg(not(feature = "chatterbox"))]
-    engine: Mutex<Option<String>>,
 }
 
 impl Default for Speech {
@@ -435,6 +533,7 @@ impl Speech {
                     id: *id,
                     name: (*name).to_owned(),
                     family: Family::Chatterbox,
+                    model: None,
                     avatar: None,
                 })
                 .chain(
@@ -445,6 +544,19 @@ impl Speech {
                             id: *id,
                             name: (*name).to_owned(),
                             family: Family::System,
+                            model: None,
+                            avatar: None,
+                        }),
+                )
+                .chain(
+                    VITS_VOICES
+                        .iter()
+                        .filter(|(_, _, model)| known(model).is_some())
+                        .map(|(id, name, model)| VoiceInfo {
+                            id: *id,
+                            name: (*name).to_owned(),
+                            family: Family::Vits,
+                            model: Some((*model).to_owned()),
                             avatar: None,
                         }),
                 )
@@ -452,7 +564,7 @@ impl Speech {
         })
     }
 
-    /// Downloads model `id` from Concat's mirror. Blocks for the whole
+    /// Downloads model `id` from its publisher. Blocks for the whole
     /// download: run it on its own thread. The phone's voice has nothing
     /// to download.
     pub fn download_model(
@@ -473,16 +585,27 @@ impl Speech {
                 let _ = (destination, cancel, &mut progress);
                 Err("The studio voice is not part of this build".into())
             }
+            #[cfg(feature = "vits")]
+            Family::Vits => crate::vits::download(&destination, id, cancel, &mut progress),
+            #[cfg(not(feature = "vits"))]
+            Family::Vits => {
+                let _ = (destination, cancel, &mut progress);
+                Err("The Vietnamese voices are not part of this build".into())
+            }
         }
     }
 
     /// What model `id` is called as a file, and every address a download
     /// of it tries, in order; see [`crate::Transcriber::model_sources`].
-    /// `None` for every voice model: Chatterbox is several files rather
-    /// than one, and the phone's voice is no file at all.
+    /// A Vietnamese voice is one archive; `None` for the rest: Chatterbox
+    /// is several files rather than one, and the phone's voice is no file
+    /// at all.
     pub fn model_sources(id: &str) -> Option<(String, Vec<String>)> {
         let _ = known(id)?;
-        None
+        let model = crate::vits::model(id)?;
+        let file = crate::vits::archive(id);
+        let sources = concat_host::models::sources(&file, model.upstream);
+        Some((file, sources))
     }
 
     /// Asks the running download to stop. Idle is a harmless no-op.
@@ -501,12 +624,9 @@ impl Speech {
             .engine
             .try_lock()
             .map_err(|_| "speech is being generated - wait for it or cancel it first".to_owned())?;
-        #[cfg(feature = "chatterbox")]
         if engine.as_ref().is_some_and(|cached| cached.model_id == id) {
             *engine = None;
         }
-        #[cfg(not(feature = "chatterbox"))]
-        let _ = &mut engine;
         std::fs::remove_dir_all(&dir)
             .map_err(|error| format!("could not remove {}: {error}", dir.display()))
     }
@@ -515,10 +635,7 @@ impl Speech {
     /// with it does not load again. None while a read holds it.
     pub fn loaded_model(&self) -> Option<String> {
         let engine = self.engine.try_lock().ok()?;
-        #[cfg(feature = "chatterbox")]
-        return engine.as_ref().map(|cached| cached.model_id.clone());
-        #[cfg(not(feature = "chatterbox"))]
-        engine.clone()
+        engine.as_ref().map(|cached| cached.model_id.clone())
     }
 
     /// Synthesizes one narration clip into `<project>/audio/`. Blocks for
@@ -557,6 +674,17 @@ impl Speech {
                 .unwrap_or_default()
         );
         match voice_family(request.voice) {
+            // A Vietnamese voice is its own model's alone.
+            Some(Family::Vits)
+                if family == Family::Vits
+                    && vits_model_of(request.voice) != Some(request.model_id.as_str()) =>
+            {
+                return Err(format!(
+                    "voice {} does not belong to {}",
+                    request.voice, request.model_id
+                )
+                .into());
+            }
             Some(owner) if owner == family => {}
             Some(_) => {
                 return Err(format!(
@@ -602,6 +730,10 @@ impl Speech {
         let voice_name = voice_name(request.voice).unwrap_or("voice");
         let file = out_dir.join(format!("speech-{voice_name}-{stamp}.wav"));
 
+        if family == Family::Vits {
+            return self.read_vits(request, &dir, speed, &file, cancel, progress, started);
+        }
+
         if family == Family::System {
             let voice = system_voice().ok_or("this device has no voice of its own")?;
             let duration = speak_on_the_phone(voice, text, speed, &file, &cancel, &mut progress)?;
@@ -644,10 +776,16 @@ impl Speech {
                 );
                 *engine = Some(CachedEngine {
                     model_id: request.model_id.clone(),
-                    tts,
+                    tts: Loaded::Chatterbox(tts),
                 });
             }
-            let chatterbox = &engine.as_ref().expect("engine cached above").tts;
+            let Some(CachedEngine {
+                tts: Loaded::Chatterbox(chatterbox),
+                ..
+            }) = engine.as_ref()
+            else {
+                return Err("the studio voice did not stay loaded".into());
+            };
 
             // A named voice's recording is one Concat carries; a chosen
             // recording is the request's own.
@@ -688,6 +826,94 @@ impl Speech {
                 duration,
             })
         }
+    }
+
+    /// Reads `request` with a Vietnamese voice into `file`: its text
+    /// written out in words first ([`read_as`]), the model loaded unless
+    /// it still is, and the samples written as one WAV.
+    #[cfg(feature = "vits")]
+    #[allow(clippy::too_many_arguments)]
+    fn read_vits(
+        &self,
+        request: &SpeakRequest,
+        dir: &Path,
+        speed: f32,
+        file: &Path,
+        cancel: Arc<std::sync::atomic::AtomicBool>,
+        mut progress: impl FnMut(JobStage) + Send + 'static,
+        started: std::time::Instant,
+    ) -> Result<SpeakResult, Halt> {
+        let text = read_as(&request.model_id, request.text.trim());
+        if text.trim().is_empty() {
+            return Err("nothing to say: the text is empty".into());
+        }
+        let mut engine = self
+            .engine
+            .lock()
+            .map_err(|_| "speech state poisoned".to_owned())?;
+        let stale = engine
+            .as_ref()
+            .is_none_or(|cached| cached.model_id != request.model_id);
+        if stale {
+            // Load before overwriting: a failed load keeps the old engine.
+            progress(JobStage::Loading);
+            let loading = std::time::Instant::now();
+            log::info!("tts: loading {} from {}", request.model_id, dir.display());
+            let tts = Box::new(crate::vits::Engine::load(dir, &request.model_id)?);
+            log::info!(
+                "tts: {} loaded in {:.1}s",
+                request.model_id,
+                loading.elapsed().as_secs_f32()
+            );
+            *engine = Some(CachedEngine {
+                model_id: request.model_id.clone(),
+                tts: Loaded::Vits(tts),
+            });
+        }
+        let Some(CachedEngine {
+            tts: Loaded::Vits(vits),
+            ..
+        }) = engine.as_ref()
+        else {
+            return Err("the Vietnamese voice did not stay loaded".into());
+        };
+        let (samples, rate) = vits
+            .speak(&text, speed, cancel, move |done, next| {
+                progress(JobStage::Working { done, next });
+            })
+            .map_err(Halt::from)?;
+        if samples.is_empty() {
+            return Err("the engine produced no audio for this text".into());
+        }
+        std::fs::write(file, wav_bytes(&samples, rate))
+            .map_err(|error| format!("could not write {}: {error}", file.display()))?;
+        let duration = samples.len() as f64 / f64::from(rate);
+        log::info!(
+            "tts: wrote {} ({duration:.2}s at {rate} Hz) in {:.1}s",
+            file.display(),
+            started.elapsed().as_secs_f32()
+        );
+        Ok(SpeakResult {
+            path: file.to_string_lossy().into_owned(),
+            duration,
+        })
+    }
+
+    /// Without the Vietnamese voices in the build, there is none to read
+    /// with.
+    #[cfg(not(feature = "vits"))]
+    #[allow(clippy::too_many_arguments)]
+    fn read_vits(
+        &self,
+        _request: &SpeakRequest,
+        _dir: &Path,
+        _speed: f32,
+        _file: &Path,
+        _cancel: Arc<std::sync::atomic::AtomicBool>,
+        _progress: impl FnMut(JobStage) + Send + 'static,
+        _started: std::time::Instant,
+    ) -> Result<SpeakResult, Halt> {
+        Err("The Vietnamese voices are not part of this build".into())
     }
 
     /// Asks the running synthesis to stop.
@@ -977,6 +1203,105 @@ mod tests {
         for model in KNOWN_MODELS {
             assert!(known(model.id).is_some());
         }
+        // The Vietnamese voices: a family of their own, one voice per
+        // model, in the 3100s.
+        assert_eq!(
+            family_of("vits-piper-vi_VN-vais1000-medium-int8"),
+            Family::Vits
+        );
+        assert_eq!(family_of("vits-mimic3-vi_VN-vais1000_low"), Family::Vits);
+        assert_eq!(voice_family(3100), Some(Family::Vits));
+        assert_eq!(voice_family(3101), Some(Family::Vits));
+        assert_eq!(vits_model_of(3100), Some(crate::vits::PIPER_ID));
+        assert_eq!(vits_model_of(3101), Some(crate::vits::MIMIC_ID));
+        assert_eq!(vits_model_of(2000), None);
+        assert_eq!(voice_name(3101), Some("vf_mimic3"));
+    }
+
+    #[test]
+    fn voice_ids_are_unique_and_names_well_formed() {
+        let ids: Vec<i32> = CHATTERBOX_VOICES
+            .iter()
+            .map(|(id, _, _)| *id)
+            .chain(SYSTEM_VOICES.iter().map(|(id, _)| *id))
+            .chain(VITS_VOICES.iter().map(|(id, _, _)| *id))
+            .collect();
+        let mut unique = ids.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), ids.len(), "{ids:?}");
+        // Each family keeps to its hundred.
+        assert!(
+            CHATTERBOX_VOICES
+                .iter()
+                .all(|(id, _, _)| (2000..2100).contains(id))
+        );
+        assert!(
+            SYSTEM_VOICES
+                .iter()
+                .all(|(id, _)| (3000..3100).contains(id))
+        );
+        assert!(
+            VITS_VOICES
+                .iter()
+                .all(|(id, _, _)| (3100..3200).contains(id))
+        );
+        for (_, name, model) in VITS_VOICES {
+            assert!(name.starts_with("vf_"), "{name}");
+            assert!(crate::vits::model(model).is_some(), "{model}");
+        }
+        // One voice per Vietnamese model, and a voice for each.
+        for model in crate::vits::MODELS {
+            assert_eq!(
+                VITS_VOICES
+                    .iter()
+                    .filter(|(_, _, owner)| *owner == model.id)
+                    .count(),
+                1,
+                "{}",
+                model.id
+            );
+        }
+    }
+
+    /// Text handed to a Vietnamese voice is written out in words first;
+    /// Chatterbox and the phone's voice are handed it as it was typed.
+    #[test]
+    fn a_vietnamese_voice_reads_the_text_written_out_and_the_others_as_typed() {
+        let typed = "Giá chỉ 199k, giảm 50%";
+        let said = "Giá chỉ một trăm chín mươi chín nghìn, giảm năm mươi phần trăm";
+        for model in crate::vits::MODELS {
+            assert_eq!(read_as(model.id, typed), said, "{}", model.id);
+        }
+        assert_eq!(read_as("chatterbox-turbo-q8", typed), typed);
+        assert!(matches!(
+            read_as("chatterbox-turbo-q8", typed),
+            Cow::Borrowed(_)
+        ));
+        assert_eq!(read_as(SYSTEM_ID, typed), typed);
+    }
+
+    /// In a Vietnamese interface the sheet opens on Mimic 3 when it is
+    /// downloaded, else on Piper, else on what it opened on before; in any
+    /// other interface, on what it opened on before.
+    #[test]
+    fn a_vietnamese_interface_opens_on_a_vietnamese_voice() {
+        let piper = crate::vits::PIPER_ID;
+        let mimic = crate::vits::MIMIC_ID;
+        let studio = "chatterbox-turbo-q8";
+        assert_eq!(
+            vietnamese_default("vi", &[studio, piper, mimic]),
+            Some((mimic, 3101))
+        );
+        assert_eq!(vietnamese_default("vi", &[piper]), Some((piper, 3100)));
+        assert_eq!(
+            vietnamese_default("vi-VN", &[studio, piper]),
+            Some((piper, 3100))
+        );
+        assert_eq!(vietnamese_default("vi", &[studio]), None);
+        assert_eq!(vietnamese_default("vi", &[]), None);
+        assert_eq!(vietnamese_default("en", &[piper, mimic]), None);
+        assert_eq!(vietnamese_default("pt-BR", &[mimic]), None);
     }
 
     /// The phone's voice is offered only where a phone handed one over,
@@ -1073,6 +1398,110 @@ mod tests {
             );
         }
         let _ = std::fs::remove_dir_all(&dirs.data);
+    }
+
+    /// A Vietnamese voice's voice is refused by another model, and a model
+    /// not downloaded says so, before anything is loaded.
+    #[test]
+    fn a_vietnamese_voice_is_read_only_by_its_own_model() {
+        let dirs = AppDirs {
+            config: std::env::temp_dir().join(format!("concat-tts-vits-{}", std::process::id())),
+            data: std::env::temp_dir().join(format!("concat-tts-vits-{}", std::process::id())),
+        };
+        let speech = Speech::new();
+        let request = |model: &str, voice: i32| SpeakRequest {
+            model_id: model.to_owned(),
+            voice,
+            reference: None,
+            text: "Xin chào".to_owned(),
+            speed: 1.0,
+            project: String::new(),
+        };
+        let refused = speech
+            .speak(&dirs, &request(crate::vits::PIPER_ID, 3101), |_| {})
+            .expect_err("Mimic 3's voice");
+        assert!(refused.to_string().contains("does not belong"), "{refused}");
+        let refused = speech
+            .speak(&dirs, &request("chatterbox-turbo-q8", 3100), |_| {})
+            .expect_err("Piper's voice");
+        assert!(refused.to_string().contains("does not belong"), "{refused}");
+        let _ = std::fs::remove_dir_all(&dirs.data);
+    }
+
+    /// Reads with a downloaded Vietnamese voice, from the unpacked archive
+    /// at `CONCAT_TTS_VITS_DIR` (the folder holding the `.onnx`), and
+    /// writes what it read as WAVs a decoder opens again, into
+    /// `CONCAT_TTS_VITS_OUT` when set:
+    ///
+    /// `CONCAT_TTS_VITS_DIR=… cargo test -p concat-speech --features vits -- --ignored vits`
+    #[cfg(feature = "vits")]
+    #[test]
+    #[ignore = "needs a Vietnamese voice unpacked at CONCAT_TTS_VITS_DIR"]
+    fn a_downloaded_vits_voice_reads_vietnamese() {
+        let dir = PathBuf::from(
+            std::env::var_os("CONCAT_TTS_VITS_DIR").expect("CONCAT_TTS_VITS_DIR is not set"),
+        );
+        let model = crate::vits::MODELS
+            .iter()
+            .find(|model| crate::vits::installed(&dir, model.id))
+            .expect("no Vietnamese voice in CONCAT_TTS_VITS_DIR");
+        let out = std::env::var_os("CONCAT_TTS_VITS_OUT")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                std::env::temp_dir().join(format!("concat-vits-{}", std::process::id()))
+            });
+        std::fs::create_dir_all(&out).expect("mkdir");
+        let engine = crate::vits::Engine::load(&dir, model.id).expect("loads");
+        assert_eq!(engine.sample_rate(), 22_050);
+        let lines = [
+            (
+                "sample",
+                "Xin chào các bạn, hôm nay mình giới thiệu sản phẩm mới. Bấm vào giỏ hàng để mua ngay nhé.",
+            ),
+            (
+                "numbers",
+                "Giá chỉ 199k, giảm 50%, gọi 0912 345 678 trước ngày 21/11",
+            ),
+            (
+                "jacket",
+                "Chiếc áo khoác này được may từ vải mềm, mặc rất thoáng mát vào mùa hè.",
+            ),
+            (
+                "sale",
+                "Chương trình khuyến mãi chỉ kéo dài đến hết tuần này, các bạn nhanh tay đặt hàng nhé.",
+            ),
+        ];
+        for (name, line) in lines {
+            let text = read_as(model.id, line);
+            let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let (samples, rate) = engine.speak(&text, 1.0, cancel, |_, _| {}).expect("reads");
+            assert_eq!(rate, 22_050);
+            let seconds = samples.len() as f64 / f64::from(rate);
+            if name == "sample" {
+                assert!((3.0..=12.0).contains(&seconds), "{seconds}s");
+            }
+            let file = out.join(format!("{}-{name}.wav", model.id));
+            std::fs::write(&file, wav_bytes(&samples, rate)).expect("write");
+            let info = concat_media::probe(&file).expect("the WAV opens again");
+            let audio = info.audio.expect("it has sound");
+            assert_eq!(audio.sample_rate, 22_050);
+            let options = concat_media::AudioOptions {
+                rate: 22_050,
+                channels: 1,
+                format: concat_media::SampleFormat::F32,
+                ..Default::default()
+            };
+            let decoded = concat_media::AudioDecoder::open(&file, &options)
+                .and_then(|mut decoder| decoder.collect_f32())
+                .expect("decodes");
+            assert!(
+                (decoded.len() as f64 / 22_050.0 - seconds).abs() < 0.05,
+                "{name}: {} samples of {}",
+                decoded.len(),
+                samples.len()
+            );
+            println!("{name}: {seconds:.2}s -> {}  [{text}]", file.display());
+        }
     }
 
     #[test]

@@ -86,6 +86,15 @@ libc = "0.2"
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
 
+# The Vietnamese voices, Piper and Mimic 3, through sherpa-onnx linked
+# statically, on the ONNX Runtime ort links: Apple-silicon Macs and Linux
+# only. On Windows sherpa-onnx links only as a DLL that would have to ship
+# beside the binary; an Intel Mac loads ONNX Runtime at first use, so there
+# is none at link time for sherpa-onnx (concat-vision's manifest); and the
+# phones carry no such voice. See concat-speech's vits.rs.
+[target.'cfg(any(all(target_os = "macos", target_arch = "aarch64"), target_os = "linux"))'.dependencies]
+concat-speech = { workspace = true, features = ["vits"] }
+
 [target.'cfg(target_os = "ios")'.dependencies]
 slint = { version = "1.18", default-features = false, features = [
     "std",

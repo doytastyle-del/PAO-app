@@ -16,7 +16,7 @@ The video engine behind Concat. Rust, no GC, no hidden control flow.
 | `concat-server` | The API on a socket: JSON-RPC lines over TCP or a Unix socket, and gRPC behind the `grpc` feature. One dispatcher, many callers. | `concat-api`; tonic and tokio with `grpc` |
 | `concat-cli` | A binary to drive the above: `probe`, `render`, `api` (the API over stdin and stdout) and `serve` (the API on a socket). | `concat-server`, `concat-api`, the engine crates |
 | `concat-host` | What the window needs that is not the edit: sessions, project folders, previews, playback, templates, job slots. | `concat-media`, `concat-project`, `concat-export`, cpal |
-| `concat-speech` | Transcription (whisper.cpp, in-process) and text to speech (Kokoro via sherpa-onnx). | `concat-host`, `concat-media`, whisper-rs, sherpa-onnx |
+| `concat-speech` | Transcription (whisper.cpp, in-process) and text to speech (Chatterbox via ONNX Runtime; the Vietnamese voices, Piper and Mimic 3, via sherpa-onnx, with their text written out by `vi_text`). | `concat-host`, `concat-media`, whisper-rs, ort, sherpa-onnx |
 | `concat` | The editor window: every pane, dialog and primitive, in Slint. The app a user launches. | slint, `concat-host`, `concat-speech` |
 | `concat-mobile` | The engine for the Android app (`android-native/`, Kotlin and Compose): the API and the preview, through UniFFI. | `concat-api`, `concat-host`, uniffi |
 

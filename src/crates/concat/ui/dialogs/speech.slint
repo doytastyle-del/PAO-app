@@ -46,8 +46,12 @@ export struct SpeechSheetData {
     voice-count: int,
     /// Row in the installed voice model list.
     model: int,
-    /// 0 the phone's own voice, 2 Chatterbox: which controls the model has.
+    /// 0 the phone's own voice, 1 a Vietnamese voice, 2 Chatterbox: which
+    /// controls the model has.
     family: int,
+    /// What the chosen model is licensed for, in a line, where that is
+    /// worth saying (the Vietnamese voices); empty otherwise.
+    note: string,
     /// The rate, 0.5..2; 1 is the voice's own. The phone's voice.
     speed: float,
     /// The model reads in a recording, so a sample voice can be offered:
@@ -478,6 +482,15 @@ export component SpeechForm inherits VerticalLayout {
         if root.data.family == 2 && root.data.voice-count == 0 && !root.data.use-sample: Text {
             text: I18n.t("speech.chatterboxHasNoVoice");
             color: Theme.danger;
+            font-size: Theme.fs-prose;
+            wrap: word-wrap;
+        }
+
+        // What a Vietnamese voice may be used for: one is fine for a video
+        // that sells, the other only for one that does not.
+        if root.data.ready && root.data.note != "": Text {
+            text: root.data.note;
+            color: Theme.fg-muted;
             font-size: Theme.fs-prose;
             wrap: word-wrap;
         }

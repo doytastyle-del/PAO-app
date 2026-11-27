@@ -13,9 +13,12 @@
 //! and which dials. Chatterbox, on the desktop, reads in a recording at its
 //! own pace and knows the expression tags; it can read in a sample voice
 //! instead of its stock one: a recording from the bin, chosen by its
-//! waveform, from a point in it of the sheet's choosing. The phone's own
-//! voice, on Android, reads at a speed of your choosing. The sheet shows
-//! each model its own controls rather than the few every model shares.
+//! waveform, from a point in it of the sheet's choosing. The Vietnamese
+//! voices, Piper's and Mimic 3's, each read with a voice of its own at a
+//! speed of your choosing, and the sheet says each one's licence under
+//! it. The phone's own voice, on Android, reads at a speed of your
+//! choosing. The sheet shows each model its own controls rather than the
+//! few every model shares.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -28,7 +31,8 @@ use concat_project::commands::ClipPatch;
 use concat_project::model::{AppliedFilter, ClipKind, MediaItem, MediaOrigin};
 use concat_speech::JobStage;
 use concat_speech::tts::{
-    CHATTERBOX_CLONE, Family, Reference, VoiceInfo, family_of, is_clone, voice_family,
+    CHATTERBOX_CLONE, Family, Reference, VoiceInfo, family_of, is_clone, vits_model_of,
+    voice_family,
 };
 use slint::SharedString;
 
@@ -107,6 +111,28 @@ fn reading_pace(family: Family) -> f32 {
     match family {
         Family::System => 0.1,
         Family::Chatterbox => 1.6,
+        Family::Vits => 0.15,
+    }
+}
+
+/// What a Vietnamese voice model is licensed for, in the interface's
+/// language: the line under it in Settings and in the sheet. Empty for any
+/// other model.
+pub fn licence_note(model: &str) -> String {
+    match model {
+        concat_speech::vits::PIPER_ID => t("speech.piperLicence"),
+        concat_speech::vits::MIMIC_ID => t("speech.mimicLicence"),
+        _ => String::new(),
+    }
+}
+
+/// A Vietnamese voice model's name in the interface's language; `None`
+/// for any other model, which is named as its table names it.
+pub fn model_name(model: &str) -> Option<String> {
+    match model {
+        concat_speech::vits::PIPER_ID => Some(t("speech.piperName")),
+        concat_speech::vits::MIMIC_ID => Some(t("speech.mimicName")),
+        _ => None,
     }
 }
 
@@ -209,6 +235,8 @@ pub struct SpeechPane {
     /// The family of the chosen model, which is which voices are offered
     /// and which of the dials below are read.
     pub family: Family,
+    /// The chosen model's id: a Vietnamese voice is its own model's alone.
+    pub model_id: String,
     /// The rate, `0.5..=2`; the phone's voice.
     pub speed: f32,
     /// Reading in a sample from the bin rather than a named voice;
@@ -317,6 +345,10 @@ impl SpeechPane {
                     .get(model)
                     .map(|model| family_of(&model.id))
                     .unwrap_or_default();
+                let model_id = installed
+                    .get(model)
+                    .map(|model| model.id.clone())
+                    .unwrap_or_default();
                 *self = SpeechPane {
                     open: true,
                     clip: title.as_ref().map(|clip| clip.id.clone()),
@@ -326,6 +358,7 @@ impl SpeechPane {
                     voice: 0,
                     model,
                     family,
+                    model_id,
                     speed: 1.0,
                     use_sample: false,
                     sample: 0,
@@ -472,9 +505,14 @@ impl SpeechPane {
                 // Another model may read with other voices: the list is
                 // rebuilt, and the row points at a voice on it.
                 let chosen = self.offered().get(self.voice).map(|voice| voice.id);
-                self.family = installed(&studio.settings.voices)
+                let models = installed(&studio.settings.voices);
+                self.family = models
                     .get(self.model)
                     .map(|model| family_of(&model.id))
+                    .unwrap_or_default();
+                self.model_id = models
+                    .get(self.model)
+                    .map(|model| model.id.clone())
                     .unwrap_or_default();
                 self.voice = self.voice_row(chosen);
                 if self.sample_voice().is_none() {
@@ -750,7 +788,7 @@ impl SpeechPane {
     /// speakers.
     fn sample_voice(&self) -> Option<i32> {
         match self.family {
-            Family::System => None,
+            Family::System | Family::Vits => None,
             Family::Chatterbox => Some(CHATTERBOX_CLONE),
         }
     }
@@ -796,10 +834,17 @@ impl SpeechPane {
     /// The voices the chosen model reads with, in table order.
     pub fn offered(&self) -> Vec<&VoiceInfo> {
         // The family's clone id is not a voice to pick from a list: it is
-        // what a sample is sent under, and the sample switch offers it.
+        // what a sample is sent under, and the sample switch offers it. A
+        // voice of one model's own is offered with that model alone.
         self.speakers
             .iter()
             .filter(|speaker| speaker.family == self.family && !is_clone(speaker.id))
+            .filter(|speaker| {
+                speaker
+                    .model
+                    .as_deref()
+                    .is_none_or(|model| model == self.model_id)
+            })
             .collect()
     }
 
@@ -807,13 +852,15 @@ impl SpeechPane {
     /// default, or the first.
     fn voice_row(&self, wanted: Option<i32>) -> usize {
         let offered = self.offered();
+        // A Vietnamese model's one voice is the first, and only, row.
         let default = match self.family {
-            Family::System => DEFAULT_SYSTEM_VOICE,
-            Family::Chatterbox => DEFAULT_CHATTERBOX_VOICE,
+            Family::System => Some(DEFAULT_SYSTEM_VOICE),
+            Family::Chatterbox => Some(DEFAULT_CHATTERBOX_VOICE),
+            Family::Vits => None,
         };
         wanted
             .and_then(|id| offered.iter().position(|voice| voice.id == id))
-            .or_else(|| offered.iter().position(|voice| voice.id == default))
+            .or_else(|| default.and_then(|id| offered.iter().position(|voice| voice.id == id)))
             .unwrap_or(0)
     }
 
@@ -912,6 +959,8 @@ impl SpeechPane {
             .map(|model| match family_of(&model.id) {
                 Family::System => t("speech.builtInSpeakersFast"),
                 Family::Chatterbox => t("speech.studioVoiceSlow"),
+                Family::Vits if model.id == concat_speech::vits::MIMIC_ID => t("speech.mimicTag"),
+                Family::Vits => t("speech.piperTag"),
             })
             .map(SharedString::from)
             .collect()
@@ -990,8 +1039,10 @@ impl SpeechPane {
             model: self.model as i32,
             family: match self.family {
                 Family::System => 0,
+                Family::Vits => 1,
                 Family::Chatterbox => 2,
             },
+            note: licence_note(&self.model_id).into(),
             speed: self.speed,
             samples_offered: self.sample_voice().is_some(),
             use_sample: self.use_sample,
@@ -1072,17 +1123,24 @@ impl SpeechPane {
                 .get(row)
                 .map(|model| family_of(&model.id))
                 .unwrap_or_default();
+            pane.model_id = models
+                .get(row)
+                .map(|model| model.id.clone())
+                .unwrap_or_default();
         };
         match choice {
             VoiceChoice::Builtin(id) => {
                 let Some(family) = voice_family(id) else {
                     return;
                 };
-                if self.family != family {
-                    match models
-                        .iter()
-                        .position(|model| family_of(&model.id) == family)
-                    {
+                // A Vietnamese voice is read by its own model, and no other
+                // of the family.
+                let own = vits_model_of(id);
+                if self.family != family || own.is_some_and(|model| model != self.model_id) {
+                    match models.iter().position(|model| match own {
+                        Some(own) => model.id == own,
+                        None => family_of(&model.id) == family,
+                    }) {
                         Some(row) => pick_model(self, row),
                         None => {
                             self.message = t("speech.downloadModelForVoice");
@@ -1286,8 +1344,18 @@ fn voice_label(name: &str) -> (String, String) {
         Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
         None => String::new(),
     };
+    // "mimic3" is Mimic 3: a number after a word is a word of its own.
+    let mut spaced = String::with_capacity(title.len() + 1);
+    for c in title.chars() {
+        if c.is_ascii_digit() && spaced.chars().next_back().is_some_and(char::is_alphabetic) {
+            spaced.push(' ');
+        }
+        spaced.push(c);
+    }
+    let title = spaced;
     let accent = match prefix.chars().next() {
         Some('a') => t("speech.american"),
+        Some('v') => t("speech.vietnamese"),
         Some('b') => t("speech.british"),
         Some('e') => t("speech.spanish"),
         Some('f') => t("speech.french"),
@@ -1391,5 +1459,10 @@ mod tests {
         assert_eq!(title, "Bob");
         assert!(!detail.contains("·") && detail.contains("male"), "{detail}");
         assert!(voice_label("chatterbox_clone").0.contains("clip"));
+        // The Vietnamese voices: a woman reading Vietnamese.
+        let (title, detail) = voice_label("vf_piper");
+        assert_eq!(title, "Piper");
+        assert!(detail.contains("Vietnamese") && detail.contains("female"));
+        assert_eq!(voice_label("vf_mimic3").0, "Mimic 3");
     }
 }

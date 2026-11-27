@@ -183,3 +183,8 @@ whisper-rs-sys = { path = "patches/whisper-rs-sys" }
 # longer loses the device (#746; see patches/README.md). 30.0.1 exactly;
 # bump it with wgpu, re-applying the change.
 wgpu-hal = { path = "patches/wgpu-hal" }
+# PAO: sherpa-onnx's prebuilt static libraries, as published, linked without
+# the ONNX Runtime they carry, so ort's (pyke's build, with CoreML) is the
+# one in the app (see patches/README.md). 1.13.7 exactly; bump it with
+# sherpa-onnx, re-applying the change.
+sherpa-onnx-sys = { path = "patches/sherpa-onnx-sys" }

@@ -1505,6 +1505,7 @@ impl Api {
         let family = |family: concat_speech::tts::Family| match family {
             concat_speech::tts::Family::Chatterbox => "chatterbox".to_owned(),
             concat_speech::tts::Family::System => "system".to_owned(),
+            concat_speech::tts::Family::Vits => "vits".to_owned(),
         };
         Ok(ModelsInfo {
             transcribers: heard

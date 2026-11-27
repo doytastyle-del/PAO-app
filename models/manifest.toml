@@ -110,6 +110,41 @@ upstream = "https://huggingface.co/csukuangfj/sherpa-onnx-spleeter-2stems-fp16/r
 # files stay on the mirror, which nothing prunes, because 0.2.8 and older
 # still download them; they are no longer listed here because no current
 # build checks them.
+#
+# The Vietnamese voices (PAO): src/crates/concat-speech/src/vits.rs. Two
+# VITS networks trained on VAIS-1000 (CC BY 4.0, VAIS, Truong Do,
+# https://ieee-dataport.org/documents/vais-1000-vietnamese-speech-synthesis-corpus,
+# doi:10.21227/H2B887), one woman reading, as sherpa-onnx packages them
+# with tokens.txt and espeak-ng-data (GPL-3.0-or-later). PAO downloads them
+# from k2-fsa's release, the `upstream` below, and never from Concat's
+# mirror (concat_host::models::sources_for).
+#
+# Piper's vais1000 medium, int8: the weights are MIT (rhasspy/piper-voices),
+# but its MODEL_CARD says it was fine-tuned from Piper's US English lessac
+# voice, whose Blizzard 2013 data is licensed for research only. The app
+# says so beside it: for videos that sell nothing. The licence below is
+# the weights'; the restriction is the base voice's data.
+[[model]]
+id = "vits-piper-vi_VN-vais1000-medium-int8"
+family = "tts"
+file = "vits-piper-vi_VN-vais1000-medium-int8.tar.bz2"
+bytes = 21574925
+sha256 = "60e8b82a27cfb9bfa527f5789f0879d02ec73a7397659973b937c823c326d5dd"
+licence = "MIT"
+upstream = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-vi_VN-vais1000-medium-int8.tar.bz2"
+
+# Mimic 3's vais1000 low (MycroftAI/mimic3-voices, voices/vi_VN/vais1000_low,
+# whose LICENSE file is CC BY 4.0 and whose SOURCE is VAIS-1000 alone):
+# fine for videos that sell, with the corpus credited.
+[[model]]
+id = "vits-mimic3-vi_VN-vais1000_low"
+family = "tts"
+file = "vits-mimic3-vi_VN-vais1000_low.tar.bz2"
+bytes = 66821421
+sha256 = "8dcad0d5902bea5bd62994eac0275355ce2cc755232e6d1505bedaace49d2a1f"
+licence = "CC-BY-4.0"
+upstream = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-mimic3-vi_VN-vais1000_low.tar.bz2"
+
 
 # ── Chatterbox ───────────────────────────────────────────────────────────
 # src/crates/concat-speech/src/chatterbox.rs. Resemble AI's Chatterbox

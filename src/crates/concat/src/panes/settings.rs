@@ -649,6 +649,11 @@ impl SettingsPane {
                         studio.notify(&t("settings.modelReady"), false);
                         if self.is_transcriber(&id) && studio.prefs.transcriber_model.is_none() {
                             studio.prefs.transcriber_model = Some(id.clone());
+                        } else if let Some(model) = self.vietnamese_voice_after(&id) {
+                            // A Vietnamese voice downloaded in a Vietnamese
+                            // interface is read with from now on: Mimic 3
+                            // when it is on disk, else this one.
+                            studio.prefs.tts_model = Some(model);
                         } else if !self.is_transcriber(&id) && studio.prefs.tts_model.is_none() {
                             studio.prefs.tts_model = Some(id.clone());
                         }
@@ -1152,12 +1157,27 @@ impl SettingsPane {
                 .map(|model| {
                     let (fetched, unpacking) =
                         downloading.get(&model.id).copied().unwrap_or((None, false));
+                    // A Vietnamese voice is named, and its licence said, in
+                    // the interface's language.
+                    let note = crate::panes::speech::licence_note(&model.id);
                     ModelState {
                         id: model.id.clone(),
-                        name: model.label.clone(),
-                        note: model.blurb.clone(),
+                        name: crate::panes::speech::model_name(&model.id)
+                            .unwrap_or_else(|| model.label.clone()),
+                        note: if note.is_empty() {
+                            model.blurb.clone()
+                        } else {
+                            note
+                        },
                         megabytes: model.size_bytes as f32 / 1_000_000.0,
-                        accuracy: if model.id.contains("int8") { 4 } else { 5 },
+                        // The Vietnamese voices read less well than the
+                        // studio voice, and Mimic 3 less well than Piper.
+                        accuracy: match model.id.as_str() {
+                            concat_speech::vits::PIPER_ID => 3,
+                            concat_speech::vits::MIMIC_ID => 2,
+                            id if id.contains("int8") => 4,
+                            _ => 5,
+                        },
                         installed: model.downloaded,
                         active: chosen_voice.as_deref() == Some(model.id.as_str()),
                         fetched,
@@ -1166,6 +1186,28 @@ impl SettingsPane {
                     }
                 })
                 .collect();
+        }
+        // Nothing chosen in a Vietnamese interface is a Vietnamese voice,
+        // when one is on disk: Mimic 3, then Piper.
+        if !self
+            .voices
+            .iter()
+            .any(|model| model.active && model.installed)
+        {
+            let downloaded: Vec<&str> = self
+                .voices
+                .iter()
+                .filter(|model| model.installed)
+                .map(|model| model.id.as_str())
+                .collect();
+            if let Some((id, _)) =
+                concat_speech::tts::vietnamese_default(&crate::i18n::current(), &downloaded)
+            {
+                let id = id.to_owned();
+                for model in &mut self.voices {
+                    model.active = model.id == id;
+                }
+            }
         }
         // An engine with nothing chosen falls back to whatever is installed,
         // rather than silently having no model at all.
@@ -1180,6 +1222,22 @@ impl SettingsPane {
 
     fn is_transcriber(&self, id: &str) -> bool {
         self.transcribers.iter().any(|model| model.id == id)
+    }
+
+    /// The voice to read with once the Vietnamese voice `id` has finished
+    /// downloading, in a Vietnamese interface; `None` for any other model,
+    /// or in any other interface.
+    fn vietnamese_voice_after(&self, id: &str) -> Option<String> {
+        concat_speech::vits::model(id)?;
+        let downloaded: Vec<&str> = self
+            .voices
+            .iter()
+            .filter(|model| model.installed)
+            .map(|model| model.id.as_str())
+            .chain(std::iter::once(id))
+            .collect();
+        concat_speech::tts::vietnamese_default(&crate::i18n::current(), &downloaded)
+            .map(|(model, _)| model.to_owned())
     }
 
     fn model_mut(&mut self, id: &str) -> Option<&mut ModelState> {
