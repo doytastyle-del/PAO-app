@@ -122,6 +122,12 @@ export struct SettingsData {
     server-local: bool,
     /// Scripts may edit the project on screen.
     server-live: bool,
+    /// The Claude assistant's model: its row among Sonnet, Opus, Haiku.
+    assistant-model: int,
+    /// Where Claude Code is, as typed; empty looks for it.
+    assistant-path: string,
+    /// Where it was last found, for the field's placeholder.
+    assistant-found: string,
     /// "3 installed · 612 MB on disk"
     disk: string,
     version: string,
@@ -706,6 +712,9 @@ export component SettingsDialog inherits Sheet {
     callback server-apply();
     callback server-revert();
     callback server-live-changed(on: bool);
+    /// The Claude assistant's two rows: its model, and where Claude Code is.
+    callback assistant-model-changed(index: int);
+    callback assistant-path-edited(text: string);
     /// the Version page: look for the releases, pick one, put it in place
     callback check-updates();
     callback version-chosen(index: int);
@@ -1634,6 +1643,37 @@ export component SettingsDialog inherits Sheet {
                                 root.server-apply();
                             }
                         }
+                    }
+                }
+
+                // The Claude assistant: a server of its own, apart from the
+                // one above, so it has nothing to switch on here - only
+                // which model it runs and where Claude Code is.
+                DialogSection {
+                    ruled: false;
+                    title: I18n.t("settings.assistantModel");
+                    hint: I18n.t("settings.assistantHint");
+                    choices: ["Sonnet", "Opus", "Haiku"];
+                    choice-details: [
+                        I18n.t("settings.assistantSonnet"),
+                        I18n.t("settings.assistantOpus"),
+                        I18n.t("settings.assistantHaiku"),
+                    ];
+                    choice: root.data.assistant-model;
+                    chose(index) => { root.assistant-model-changed(index); }
+                }
+
+                DialogSection {
+                    ruled: false;
+                    title: I18n.t("settings.claudeCode");
+                    hint: I18n.t("settings.claudeCodeHint");
+
+                    Field {
+                        value: root.data.assistant-path;
+                        placeholder: root.data.assistant-found != "" ? root.data.assistant-found
+                            : I18n.t("settings.claudeCodeAuto");
+                        technical: true;
+                        edited(text) => { root.assistant-path-edited(text); }
                     }
                 }
             }

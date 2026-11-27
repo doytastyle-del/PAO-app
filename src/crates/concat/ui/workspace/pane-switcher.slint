@@ -41,6 +41,8 @@ export enum PaneKind {
     keyframes,
     /// text to speech: a script, a voice, and the read
     speech,
+    /// the Claude assistant: a conversation that edits the project
+    assistant,
 }
 
 export global Panes {
@@ -63,6 +65,7 @@ export global Panes {
             : kind == PaneKind.inspector ? I18n.t("paneSwitcher.inspector")
             : kind == PaneKind.keyframes ? I18n.t("common.keyframes")
             : kind == PaneKind.speech ? I18n.t("speech.textToSpeech")
+            : kind == PaneKind.assistant ? I18n.t("assistant.title")
             : I18n.t("paneSwitcher.timeline");
     }
 
@@ -75,6 +78,7 @@ export global Panes {
             : kind == PaneKind.inspector ? "inspector"
             : kind == PaneKind.keyframes ? "keyframes"
             : kind == PaneKind.speech ? "speech"
+            : kind == PaneKind.assistant ? "assistant"
             : "timeline";
     }
 
@@ -88,6 +92,7 @@ export global Panes {
             : kind == PaneKind.inspector ? Glyph.settings
             : kind == PaneKind.keyframes ? Glyph.keyframe
             : kind == PaneKind.speech ? Glyph.volume
+            : kind == PaneKind.assistant ? Glyph.sparkle
             : Glyph.rows;
     }
 }
@@ -252,14 +257,14 @@ export component PaneSwitcher inherits Rectangle {
         "pane:\{root.seat}:\{Panes.label(root.kind)}:\{Panes.id(root.kind)}";
 
     property <length> menu-w: 168px;
-    /// Six view rows, then the rule and the row that removes the panel, then
+    /// Seven view rows, then the rule and the row that removes the panel, then
     /// the surface's own padding. Summed here because a PopupWindow is sized
     /// by whoever places it — the same rule the context menu follows, and the
     /// same reason: a layout cannot report its height back up before it has
     /// somewhere to be laid out. When the Keyframes row arrived this still
     /// said four, and the row that removes the panel was the one under the
     /// clip: a new view is a new row here and in AddPaneButton.
-    property <length> list-h: 6 * 26px + 9px + 26px + 8px;
+    property <length> list-h: 7 * 26px + 9px + 26px + 8px;
     /// The whole list when the window has room for it under the button, and
     /// the room otherwise, with the rest reached by scrolling. Never under
     /// three rows: shorter than that is not a list worth scrolling, and
@@ -405,6 +410,11 @@ export component PaneSwitcher inherits Rectangle {
                         chosen => { menu.close(); root.picked(PaneKind.speech); }
                     }
                     SwitchRow {
+                        kind: PaneKind.assistant;
+                        current: root.kind == PaneKind.assistant;
+                        chosen => { menu.close(); root.picked(PaneKind.assistant); }
+                    }
+                    SwitchRow {
                         kind: PaneKind.timeline;
                         current: root.kind == PaneKind.timeline;
                         chosen => { menu.close(); root.picked(PaneKind.timeline); }
@@ -433,9 +443,9 @@ export component AddPaneButton inherits Rectangle {
     callback added(kind: PaneKind);
 
     property <length> menu-w: 168px;
-    /// Six view rows and the surface's padding; held to the room under the
-    /// button the way the seat's own menu is.
-    property <length> list-h: 6 * 26px + 8px;
+    /// Seven view rows and the surface's padding; held to the room under
+    /// the button the way the seat's own menu is.
+    property <length> list-h: 7 * 26px + 8px;
     property <length> menu-h: Math.min(root.list-h, Math.max(3 * 26px + 8px,
         Panes.room-below(root.absolute-position.y + root.height + 4px)));
 
@@ -510,6 +520,10 @@ export component AddPaneButton inherits Rectangle {
                     SwitchRow {
                         kind: PaneKind.speech;
                         chosen => { menu.close(); root.added(PaneKind.speech); }
+                    }
+                    SwitchRow {
+                        kind: PaneKind.assistant;
+                        chosen => { menu.close(); root.added(PaneKind.assistant); }
                     }
                     SwitchRow {
                         kind: PaneKind.timeline;

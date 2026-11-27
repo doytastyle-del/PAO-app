@@ -72,6 +72,16 @@ pub struct Host {
     /// goes, so a request of its still on its way never runs and its
     /// caller is not kept waiting.
     pub server_lease: concat_api::live::Lease,
+    /// The Claude assistant's own server, while its pane is open on a
+    /// project (`crate::panes::assistant`): loopback, a token it mints,
+    /// listed nowhere, lending the project on screen and nothing else, and
+    /// writing only into that project's `exports` folder. Apart from
+    /// `server`, so the Automation page switching its server off or
+    /// restarting it never touches the assistant's.
+    pub assistant_server: Option<concat_server::Server>,
+    /// `assistant_server`'s hold on the window, as `server_lease` is
+    /// `server`'s.
+    pub assistant_lease: concat_api::live::Lease,
 }
 
 impl Drop for Host {
@@ -80,6 +90,7 @@ impl Drop for Host {
         // caller of it waiting on the window, whose loop has ended, is
         // let go at once rather than at its patience.
         self.server_lease.end();
+        self.assistant_lease.end();
     }
 }
 
@@ -113,6 +124,8 @@ impl Host {
             open_projects: concat_api::OpenProjects::default(),
             live: Arc::new(AtomicBool::new(false)),
             server_lease: concat_api::live::Lease::new(),
+            assistant_server: None,
+            assistant_lease: concat_api::live::Lease::new(),
         };
         // Every effect's pipeline, compiled while the window opens rather
         // than at the first frame each effect draws.

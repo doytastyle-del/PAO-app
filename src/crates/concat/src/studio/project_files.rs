@@ -48,6 +48,11 @@ impl Studio {
                 crate::panes::speech::SpeechMsg::Open,
             ));
         }
+        // The assistant's conversation is about one project: a new one
+        // starts on this one, and a pane the layout brought back opens.
+        if opened.is_ok() {
+            self.assistant_project_changed();
+        }
         opened
     }
 
@@ -451,6 +456,8 @@ impl Studio {
         // Whatever a worker still brings back for this project is dropped
         // at delivery; the sheets that were waiting on one stop waiting.
         crate::host::next_project_epoch();
+        // The assistant's conversation and its server end with the project.
+        self.assistant_project_changed();
         self.forget_art();
         self.art_failed.clear();
         self.art_stamp = None;
@@ -597,6 +604,12 @@ impl Studio {
                 let mut pane = std::mem::take(&mut self.lanes);
                 pane.update(msg, self);
                 self.lanes = pane;
+            }
+            crate::panes::Msg::Assistant(msg) => {
+                let mut pane = std::mem::take(&mut self.assistant);
+                pane.update(msg, self);
+                self.assistant = pane;
+                self.assistant_to_dock();
             }
         }
     }

@@ -63,6 +63,13 @@ pub const ACTIONS: &[Action] = &[
         id: "settings",
         defaults: &["ctrl+,"],
     },
+    // The Claude assistant's pane, opened with the keyboard in its field.
+    // J: free in every editor's table this one follows, and beside the
+    // home row.
+    Action {
+        id: "assistant",
+        defaults: &["ctrl+j"],
+    },
     // Editing.
     Action {
         id: "undo",
@@ -201,6 +208,7 @@ pub fn name(id: &str) -> String {
         "import" => i18n::t("studio.importMedia"),
         "export" => i18n::t("studio.export"),
         "settings" => i18n::t("common.settings"),
+        "assistant" => i18n::t("assistant.title"),
         "undo" => i18n::t("studio.undo"),
         "redo" => i18n::t("studio.redo"),
         "select-all" => i18n::t("shortcuts.selectAll"),
@@ -631,6 +639,7 @@ mod tests {
         assert_eq!(resolve(&prefs, "left"), Some("step-back"));
         assert_eq!(resolve(&prefs, "ctrl+plus"), Some("zoom-in"));
         assert_eq!(resolve(&prefs, "ctrl+="), Some("zoom-in"));
+        assert_eq!(resolve(&prefs, "ctrl+j"), Some("assistant"));
         assert_eq!(resolve(&prefs, "ctrl+,"), Some("settings"));
         // Unmapped, so nothing takes it.
         assert_eq!(resolve(&prefs, "ctrl+h"), None);

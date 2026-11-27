@@ -1,0 +1,1011 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+//! The Claude assistant: a pane of the dock where the person asks, in
+//! their own words, for a change to the project on screen, and Claude
+//! Code, the CLI installed on this machine and signed in with their own
+//! Claude plan, makes it, step by step, in front of them and in their
+//! undo history.
+//!
+//! While the pane is open on a project, two things run for it:
+//!
+//! - **A server of the assistant's own** ([`Host::assistant_server`](crate::host::Host)):
+//!   on loopback, behind a token it mints, listed nowhere, its API
+//!   live-only - the project on screen and nothing else, always lent,
+//!   never another project opened or made, no speech model fetched or
+//!   removed - and writing only into the project's `exports` folder,
+//!   never over the project's own files. It shares the window's export
+//!   slot, models and reverse slot, as the Automation page's server does,
+//!   and is apart from that one: switching Automation off or restarting
+//!   it never touches this.
+//! - **Claude Code**, one process for the conversation
+//!   ([`concat_assistant::Session`]), whose only tools are this app's own
+//!   MCP server (`concat --mcp window`), pointed at that server by an
+//!   address and token written to a file only the user can read. It is
+//!   started from a folder of its own under the app's data
+//!   (`<data>/assistant`), with a system prompt naming the project.
+//!
+//! Finding the CLI and asking whether it is signed in can take seconds,
+//! and run on a thread of their own. The process's events come back
+//! through an [`Inbox`] drained on the event loop, a batch at a time, and
+//! are folded into the [`chat::Chat`] the pane draws. Each start and end
+//! moves [`AssistantPane::generation`] on, so whatever a conversation that
+//! has ended still sends is dropped. A new project, or none, ends the
+//! conversation and starts another (`Studio::assistant_project_changed`).
+
+pub mod chat;
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use concat_assistant::{Config, Event, GRACE, McpServer, Session};
+use slint::ComponentHandle;
+
+use crate::host::{Shell, on_ui};
+use crate::i18n::{self, t, tf};
+use crate::panes::Msg;
+use crate::studio::{Models, Studio, sync};
+use crate::ui::{App, AssistantData, AssistantItemData, PaneKind};
+use chat::{Chat, Effect, Notice, RowKind, Step, Tone};
+
+/// The folder under the project the assistant may write into: its
+/// exports, and nowhere else.
+pub const EXPORTS: &str = "exports";
+
+/// The models Settings offers, in its order: the CLI's name, and the
+/// name the pane shows. Sonnet first and the default: an assistant turn
+/// reads some fifty thousand tokens of tool descriptions, and Sonnet
+/// spends the plan's limit slower than Opus.
+pub const MODELS: [(&str, &str); 3] = [("sonnet", "Sonnet"), ("opus", "Opus"), ("haiku", "Haiku")];
+
+/// How long a batch of events waits before it is tried again while the
+/// window's state is borrowed (a native dialog's own loop).
+const RETRY: Duration = Duration::from_millis(50);
+
+/// Everything that can happen to the assistant.
+#[derive(Debug)]
+pub enum AssistantMsg {
+    /// The menu, the shortcut or the title bar's button: the pane, opened
+    /// in the dock, with the keyboard in its field.
+    Open,
+    /// The pane was put in the dock by hand.
+    Shown,
+    /// The pane left the dock: the conversation ends.
+    Hidden,
+    /// The project on screen changed, or closed.
+    ProjectChanged,
+    /// Settings changed what the next conversation runs.
+    SettingsChanged,
+    /// The person's message.
+    Send(String),
+    /// Stop the turn under way.
+    Stop,
+    /// A new conversation, the old one let go; also the problem card's
+    /// Try again.
+    NewChat,
+    /// Settings, on the page with the assistant's rows.
+    OpenSettings,
+    /// The CLI looked for and asked whether it is signed in.
+    Checked {
+        generation: u64,
+        found: Option<PathBuf>,
+        problem: Option<Problem>,
+    },
+    /// What the process said since the last batch.
+    Events { generation: u64, events: Vec<Event> },
+}
+
+/// Why the assistant cannot take a message, and what the pane tells the
+/// person to do about it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Problem {
+    /// No `claude` where it installs, nor in the user's shell.
+    NotFound,
+    /// `claude auth status` says it is not signed in.
+    SignedOut,
+    /// `claude auth status` did not answer as expected.
+    AuthFailed(String),
+    /// The server, the MCP config or the process would not start.
+    StartFailed(String),
+    /// The process started, but Concat's tools did not connect.
+    ToolsMissing,
+    /// The process ended without being asked to.
+    Exited(Option<i32>),
+}
+
+/// Where the assistant is.
+#[derive(Clone, Debug, Default, PartialEq)]
+enum Phase {
+    /// Closed: nothing runs.
+    #[default]
+    Idle,
+    /// Open, with no project on screen.
+    NoProject,
+    /// Looking for the CLI and asking it about its sign-in.
+    Starting,
+    /// The process is running and takes messages.
+    Ready,
+    Problem(Problem),
+}
+
+/// The assistant's pane: the conversation, and what runs for it.
+#[derive(Default)]
+pub struct AssistantPane {
+    /// The person has the assistant open: its pane is in the dock, or was
+    /// put away only by the window narrowing to the compact dock.
+    pub open: bool,
+    /// The pane is in the dock showing now.
+    pub docked: bool,
+    pub chat: Chat,
+    phase: Phase,
+    session: Option<Session>,
+    /// Moved on at every start and every end.
+    generation: u64,
+    /// The folder of the project the conversation is about.
+    project: Option<String>,
+    /// The model the conversation runs, by the CLI's name.
+    model: String,
+    /// The `claude` last found, for Settings to show.
+    pub found: Option<PathBuf>,
+    /// Moved on to hand the field the keyboard.
+    focus: i32,
+}
+
+impl AssistantPane {
+    /// Applies one message. While this runs the studio's own copy of the
+    /// pane is a blank it must not read.
+    pub fn update(&mut self, msg: AssistantMsg, studio: &mut Studio) {
+        match msg {
+            AssistantMsg::Open => {
+                let starting = !self.open;
+                self.open = true;
+                if starting || self.phase == Phase::Idle {
+                    self.begin(studio);
+                }
+                focus_soon();
+            }
+            AssistantMsg::Shown => {
+                if !self.open {
+                    self.open = true;
+                    self.begin(studio);
+                }
+            }
+            AssistantMsg::Hidden => {
+                // Closed, the conversation is over: opened again, it is a
+                // new one, with nothing on screen Claude would not know.
+                if self.open {
+                    self.open = false;
+                    self.end(studio);
+                    self.chat.clear();
+                }
+            }
+            AssistantMsg::ProjectChanged => {
+                if !self.open {
+                    return;
+                }
+                let project = open_project(studio);
+                if project.is_some() && project == self.project && self.phase != Phase::Idle {
+                    return;
+                }
+                self.chat.clear();
+                if project.is_some() {
+                    if self.project.is_some() || self.phase == Phase::NoProject {
+                        self.chat
+                            .notice(Notice::NewProject(studio.project_name.clone()));
+                    }
+                    self.begin(studio);
+                } else {
+                    self.end(studio);
+                    self.project = None;
+                    self.phase = Phase::NoProject;
+                }
+            }
+            AssistantMsg::SettingsChanged => {
+                // Nothing said yet is nothing lost: the conversation starts
+                // again on what Settings now says. Otherwise it waits for
+                // the next conversation.
+                if self.open && self.chat.items.is_empty() && !self.chat.running {
+                    self.begin(studio);
+                }
+            }
+            AssistantMsg::Send(text) => self.send(&text),
+            AssistantMsg::Stop => {
+                if self.chat.running
+                    && let Some(session) = &self.session
+                    && let Err(error) = session.interrupt()
+                {
+                    log::warn!("assistant: could not stop the turn: {error}");
+                }
+            }
+            AssistantMsg::NewChat => {
+                self.open = true;
+                self.chat.clear();
+                self.begin(studio);
+                focus_soon();
+            }
+            AssistantMsg::OpenSettings => {
+                use crate::panes::settings::SettingsMsg;
+                studio.handle(Msg::Settings(SettingsMsg::Open));
+                studio.handle(Msg::Settings(SettingsMsg::PageChanged(
+                    crate::panes::settings::SERVER_PAGE,
+                )));
+            }
+            AssistantMsg::Checked {
+                generation,
+                found,
+                problem,
+            } => {
+                if generation != self.generation || self.phase != Phase::Starting {
+                    return;
+                }
+                if found.is_some() {
+                    self.found = found.clone();
+                }
+                match (found, problem) {
+                    (_, Some(problem)) => {
+                        log::info!("assistant: cannot start: {problem:?}");
+                        self.phase = Phase::Problem(problem);
+                    }
+                    (Some(claude), None) => self.spawn(studio, claude),
+                    (None, None) => self.phase = Phase::Problem(Problem::NotFound),
+                }
+            }
+            AssistantMsg::Events { generation, events } => {
+                if generation != self.generation {
+                    return;
+                }
+                for event in events {
+                    match self.chat.apply(event) {
+                        Effect::None => {}
+                        Effect::ToolsMissing => {
+                            // The turn would run on without a single tool
+                            // and answer as if it could edit; it is stopped,
+                            // and nothing more is taken.
+                            log::warn!("assistant: Concat's tools did not connect");
+                            self.phase = Phase::Problem(Problem::ToolsMissing);
+                            if let Some(session) = &self.session {
+                                let _ = session.interrupt();
+                            }
+                        }
+                        Effect::Exited(code) => {
+                            // Asked for, the generation would have moved on:
+                            // this one ended by itself.
+                            log::warn!("assistant: claude ended by itself (code {code:?})");
+                            self.generation += 1;
+                            stop_server(studio);
+                            self.session = None;
+                            self.phase = Phase::Problem(Problem::Exited(code));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// A conversation, from the start: the CLI looked for and its sign-in
+    /// asked about on a thread of its own, the rest once that answers. One
+    /// already running is ended first.
+    fn begin(&mut self, studio: &mut Studio) {
+        self.end(studio);
+        let Some(project) = open_project(studio) else {
+            self.project = None;
+            self.phase = Phase::NoProject;
+            return;
+        };
+        self.project = Some(project);
+        self.phase = Phase::Starting;
+        let generation = self.generation;
+        let configured = Some(studio.prefs.assistant.claude_path.trim())
+            .filter(|path| !path.is_empty())
+            .map(PathBuf::from);
+        let folder = folder(&studio.host.dirs);
+        let started = std::thread::Builder::new()
+            .name("assistant start".to_owned())
+            .spawn(move || {
+                sweep(&folder, std::process::id(), SystemTime::now());
+                let (found, problem) = check(configured.as_deref());
+                on_ui(move |studio, _, _| {
+                    studio.handle(Msg::Assistant(AssistantMsg::Checked {
+                        generation,
+                        found,
+                        problem,
+                    }));
+                });
+            });
+        if let Err(error) = started {
+            self.phase = Phase::Problem(Problem::StartFailed(error.to_string()));
+        }
+    }
+
+    /// The server, then the process, for the project and `claude`.
+    fn spawn(&mut self, studio: &mut Studio, claude: PathBuf) {
+        let Some(project) = self.project.clone() else {
+            self.phase = Phase::NoProject;
+            return;
+        };
+        let started = start_server(studio, &project).and_then(|(address, token, exports)| {
+            let exe = std::env::current_exe()
+                .map_err(|error| format!("could not find this program's own file: {error}"))?;
+            let model = model_of(&studio.prefs.assistant.model).to_owned();
+            let mut config = Config::new(claude, model.clone(), folder(&studio.host.dirs));
+            config.mcp = Some(McpServer::window(exe, address.to_string(), token));
+            config.system_prompt = Some(system_prompt(
+                &project,
+                &exports,
+                &reply_language(&studio.host.dirs),
+            ));
+            let inbox = Arc::new(Inbox {
+                generation: self.generation,
+                events: Mutex::new(Vec::new()),
+                queued: AtomicBool::new(false),
+            });
+            let session = Session::spawn(&config, move |event| inbox.post(event))
+                .map_err(|error| error.to_string())?;
+            Ok((session, model))
+        });
+        match started {
+            Ok((session, model)) => {
+                log::info!(
+                    "assistant: a conversation with {model} on {} (pid {})",
+                    crate::studio::file_name_of(&project),
+                    session.pid()
+                );
+                self.session = Some(session);
+                self.model = model;
+                self.phase = Phase::Ready;
+            }
+            Err(error) => {
+                log::error!("assistant: could not start: {error}");
+                stop_server(studio);
+                self.phase = Phase::Problem(Problem::StartFailed(error));
+            }
+        }
+    }
+
+    /// Ends the conversation's process and its server, if they run. The
+    /// conversation itself stays on screen.
+    fn end(&mut self, studio: &mut Studio) {
+        self.generation += 1;
+        // First: a request of the old conversation's still on its way to
+        // the window is never run.
+        stop_server(studio);
+        if let Some(session) = self.session.take() {
+            shut_down(session);
+        }
+        self.chat.running = false;
+        self.phase = Phase::Idle;
+    }
+
+    fn send(&mut self, text: &str) {
+        let text = text.trim();
+        if text.is_empty() || !self.can_send() {
+            return;
+        }
+        let Some(session) = &self.session else {
+            return;
+        };
+        match session.send(text) {
+            Ok(()) => self.chat.send(text),
+            Err(error) => {
+                log::warn!("assistant: could not send a message: {error}");
+                self.chat.notice(Notice::NotSent(error.to_string()));
+            }
+        }
+    }
+
+    /// Whether a message would be taken now.
+    pub fn can_send(&self) -> bool {
+        self.phase == Phase::Ready && !self.chat.running && self.chat.connected != Some(false)
+    }
+
+    /// Whether the process is up and taking messages: for the smoke run.
+    pub fn ready(&self) -> bool {
+        self.phase == Phase::Ready
+    }
+
+    /// The problem in the way, if there is one: for the smoke run.
+    pub fn problem(&self) -> Option<&Problem> {
+        match &self.phase {
+            Phase::Problem(problem) => Some(problem),
+            _ => None,
+        }
+    }
+
+    /// The assistant as the pane shows it.
+    pub fn data(&self, studio: &Studio) -> AssistantData {
+        let model = if self.model.is_empty() {
+            model_of(&studio.prefs.assistant.model)
+        } else {
+            self.model.as_str()
+        };
+        let (status, state) = match &self.phase {
+            Phase::Idle | Phase::NoProject => (String::new(), 0),
+            Phase::Starting => (t("assistant.starting"), 2),
+            Phase::Ready if self.chat.connected == Some(true) => (t("assistant.connected"), 1),
+            Phase::Ready => (t("assistant.ready"), 1),
+            Phase::Problem(_) => (t("assistant.notConnected"), 3),
+        };
+        let (title, body, retry, settings) = match &self.phase {
+            Phase::NoProject => (t("assistant.noProject"), String::new(), false, false),
+            Phase::Problem(problem) => problem_text(problem),
+            _ => (String::new(), String::new(), false, false),
+        };
+        AssistantData {
+            model: model_label(model).into(),
+            status: status.into(),
+            state,
+            warning: self.chat.usage_warning(now()).unwrap_or_default().into(),
+            running: self.chat.running,
+            can_send: self.can_send(),
+            problem: !title.is_empty(),
+            problem_title: title.into(),
+            problem_body: body.into(),
+            can_retry: retry,
+            can_open_settings: settings,
+            empty: self.chat.items.is_empty(),
+            focus: self.focus,
+        }
+    }
+
+    /// The conversation's rows, as the pane draws them.
+    pub fn rows(&self) -> Vec<AssistantItemData> {
+        self.chat
+            .rows(now())
+            .into_iter()
+            .map(|row| AssistantItemData {
+                kind: match row.kind {
+                    RowKind::User => 0,
+                    RowKind::Reply => 1,
+                    RowKind::Activity => 2,
+                    RowKind::Notice => 3,
+                },
+                text: row.text.into(),
+                detail: row.detail.into(),
+                step: match row.step {
+                    Step::Running => 0,
+                    Step::Done => 1,
+                    Step::Failed => 2,
+                    Step::Stopped => 3,
+                },
+                tone: match row.tone {
+                    Tone::Info => 0,
+                    Tone::Error => 2,
+                },
+            })
+            .collect()
+    }
+}
+
+impl Studio {
+    /// The assistant's pane and its rows, and nothing else: what a batch of
+    /// the process's events changes.
+    pub fn publish_assistant(&self, app: &App, models: &Models) {
+        app.global::<crate::ui::Assistant>()
+            .set_data(self.assistant.data(self));
+        sync(&models.assistant_items, self.assistant.rows());
+    }
+
+    /// After the assistant was opened or closed, or the window widened out
+    /// of the compact dock: an open assistant gets its pane where there is
+    /// room for one, and a closed one gives its pane back. A dock of one
+    /// seat keeps it, as a window with no seats has nowhere to put
+    /// anything back.
+    pub(crate) fn assistant_to_dock(&mut self) {
+        let docked = self.dock.contains(PaneKind::Assistant);
+        if self.assistant.open && !docked && !self.compact && !self.meters.phone {
+            crate::add_pane(self, PaneKind::Assistant);
+            // Before the workspace has been laid out there is no seat to
+            // halve: the pane takes the right of the whole dock.
+            if !self.dock.contains(PaneKind::Assistant) {
+                self.dock
+                    .split_leaf(&[], PaneKind::Assistant, crate::ui::DockSide::Right);
+            }
+        } else if !self.assistant.open
+            && docked
+            && matches!(self.dock, crate::dock::Dock::Split { .. })
+            && let Some(path) = self.dock.path_of(PaneKind::Assistant)
+        {
+            self.dock.remove_leaf(&path);
+        }
+        self.assistant.docked = self.dock.contains(PaneKind::Assistant);
+        if self.assistant.docked != docked {
+            self.remember_layout_soon();
+        }
+    }
+
+    /// After the dock changed by hand: the pane put in opens the assistant,
+    /// and the pane taken out ends its conversation.
+    pub(crate) fn assistant_from_dock(&mut self) {
+        let docked = self.dock.contains(PaneKind::Assistant);
+        if docked && !self.assistant.open {
+            self.handle(Msg::Assistant(AssistantMsg::Shown));
+        } else if !docked && self.assistant.docked && self.assistant.open {
+            self.handle(Msg::Assistant(AssistantMsg::Hidden));
+        }
+        self.assistant.docked = self.dock.contains(PaneKind::Assistant);
+    }
+
+    /// After a project opened or closed: a conversation is about one
+    /// project, so it ends, and an open assistant starts another on the
+    /// project now on screen. A pane the layout brought back opens here,
+    /// with the first project.
+    pub(crate) fn assistant_project_changed(&mut self) {
+        let docked = self.dock.contains(PaneKind::Assistant);
+        self.assistant.docked = docked;
+        if docked {
+            self.assistant.open = true;
+        }
+        if self.assistant.open {
+            self.handle(Msg::Assistant(AssistantMsg::ProjectChanged));
+        }
+    }
+
+    /// Ends the assistant's conversation and server as the app quits: the
+    /// process is ended there and then rather than given its grace, and
+    /// the server is stopped off this thread.
+    pub(crate) fn assistant_quit(&mut self) {
+        self.assistant.generation += 1;
+        drop(self.assistant.session.take());
+        stop_server(self);
+    }
+}
+
+/// Each conversation's events, from the thread reading the process to the
+/// event loop: put in a box, and the loop asked to empty it once however
+/// many come before it does.
+struct Inbox {
+    generation: u64,
+    events: Mutex<Vec<Event>>,
+    /// The loop has been asked and has not emptied the box yet.
+    queued: AtomicBool,
+}
+
+impl Inbox {
+    /// On the reading thread.
+    fn post(self: &Arc<Self>, event: Event) {
+        lock(&self.events).push(event);
+        if !self.queued.swap(true, Ordering::AcqRel) {
+            let inbox = Arc::clone(self);
+            // An event loop that has ended has no one to tell.
+            let _ = slint::invoke_from_event_loop(move || inbox.deliver());
+        }
+    }
+
+    /// On the event loop: the box emptied into the pane, and the pane
+    /// drawn again. Put off while a native dialog holds the window's state.
+    fn deliver(self: Arc<Self>) {
+        let mut later = false;
+        Shell::with(|shell, app| {
+            let Ok(mut studio) = shell.studio.try_borrow_mut() else {
+                later = true;
+                return;
+            };
+            self.queued.store(false, Ordering::Release);
+            let events = std::mem::take(&mut *lock(&self.events));
+            if events.is_empty() {
+                return;
+            }
+            studio.handle(Msg::Assistant(AssistantMsg::Events {
+                generation: self.generation,
+                events,
+            }));
+            drop(studio);
+            shell.studio.borrow().publish_assistant(&app, &shell.models);
+        });
+        if later {
+            slint::Timer::single_shot(RETRY, move || self.deliver());
+        }
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The keyboard to the pane's field, once the pane has been drawn: a pane
+/// that has only just been put in the dock is not there to take it on the
+/// turn that put it there.
+fn focus_soon() {
+    slint::Timer::single_shot(Duration::from_millis(30), || {
+        Shell::with(|shell, app| {
+            let Ok(mut studio) = shell.studio.try_borrow_mut() else {
+                return;
+            };
+            studio.assistant.focus += 1;
+            drop(studio);
+            shell.studio.borrow().publish_assistant(&app, &shell.models);
+        });
+    });
+}
+
+/// The project on screen, by its folder.
+fn open_project(studio: &Studio) -> Option<String> {
+    studio
+        .session
+        .as_ref()
+        .map(|session| session.path().to_owned())
+}
+
+/// The assistant's own folder: where the process runs, and where its MCP
+/// config lives while it does.
+pub fn folder(dirs: &concat_host::AppDirs) -> PathBuf {
+    dirs.data.join("assistant")
+}
+
+/// Starts the assistant's server for `project`, replacing one that runs:
+/// its address, its token and the folder it writes into.
+fn start_server(
+    studio: &mut Studio,
+    project: &str,
+) -> Result<(std::net::SocketAddr, String, PathBuf), String> {
+    stop_server(studio);
+    let exports = Path::new(project).join(EXPORTS);
+    std::fs::create_dir_all(&exports)
+        .map_err(|error| format!("could not make {}: {error}", exports.display()))?;
+    let exports = exports.canonicalize().unwrap_or(exports);
+    studio.host.assistant_lease = concat_api::live::Lease::new();
+    let lease = studio.host.assistant_lease.clone();
+    let exporter = studio.host.exporter.clone();
+    let open_projects = studio.host.open_projects.clone();
+    let transcriber = Arc::clone(&studio.host.transcriber);
+    let speech = Arc::clone(&studio.host.speech);
+    let reversers = Arc::clone(&studio.host.reversers);
+    let config = concat_server::Config {
+        json: Some(std::net::SocketAddr::from(([127, 0, 0, 1], 0))),
+        // Minted by the server, for this conversation only.
+        token: None,
+        roots: vec![exports.clone()],
+        discovery: None,
+        ..concat_server::Config::default()
+    };
+    let server = concat_server::Server::start(config, move |events| {
+        let mut api = concat_api::Api::new(events)?;
+        api.share_exporter(exporter);
+        api.share_open_projects(open_projects);
+        api.share_transcriber(transcriber);
+        api.share_speech(speech);
+        api.share_reversers(reversers);
+        // Always lent: this server exists to edit the project on screen.
+        api.share_window(Arc::new(crate::live::Live::new(
+            Arc::new(AtomicBool::new(true)),
+            lease,
+        )));
+        api.live_only();
+        Ok(api)
+    })?;
+    let Some(address) = server.json_addr() else {
+        server.stop_detached();
+        return Err("the assistant's server is not listening".to_owned());
+    };
+    let token = server.token();
+    studio.host.assistant_server = Some(server);
+    log::info!(
+        "assistant: server on {address}, writing into {}",
+        exports.display()
+    );
+    Ok((address, token, exports))
+}
+
+/// Stops the assistant's server, if it runs: its lease ended first, so a
+/// request of its still queued for the window never runs, and the stop
+/// itself never waits on this thread.
+fn stop_server(studio: &mut Studio) {
+    studio.host.assistant_lease.end();
+    if let Some(server) = studio.host.assistant_server.take() {
+        server.stop_detached();
+    }
+}
+
+/// Ends a conversation's process off this thread: its input closed, its
+/// grace given, and killed past it.
+fn shut_down(session: Session) {
+    let pid = session.pid();
+    let spawned = std::thread::Builder::new()
+        .name("assistant stop".to_owned())
+        .spawn(move || match session.shutdown(GRACE) {
+            Ok(code) => log::info!("assistant: claude (pid {pid}) ended, code {code:?}"),
+            Err(error) => log::warn!("assistant: ending claude (pid {pid}): {error}"),
+        });
+    // No thread to wait on: dropped, it is killed.
+    if let Err(error) = spawned {
+        log::warn!("assistant: no thread to end claude on ({error}); killing it");
+    }
+}
+
+/// Looks for `claude` and asks whether it is signed in. Blocks for as long
+/// as the two take, up to half a minute: off the event loop.
+fn check(configured: Option<&Path>) -> (Option<PathBuf>, Option<Problem>) {
+    let Some(claude) = concat_assistant::locate::find(configured) else {
+        return (None, Some(Problem::NotFound));
+    };
+    // Started from the assistant's own folder, a relative path would be
+    // looked for there; made absolute, links and all left as they are -
+    // an npm install finds its interpreter beside the link.
+    let claude = std::path::absolute(&claude).unwrap_or(claude);
+    let problem = match concat_assistant::auth_status(&claude) {
+        Ok(true) => None,
+        Ok(false) => Some(Problem::SignedOut),
+        Err(error) => Some(Problem::AuthFailed(error.to_string())),
+    };
+    (Some(claude), problem)
+}
+
+/// How long an MCP config of another process is left alone: long enough
+/// for that process's CLI to have read it, which it does as it starts.
+const STALE: Duration = Duration::from_secs(60);
+
+/// Removes the MCP configs a run that crashed left in `folder`: every
+/// `mcp-<pid>-<n>.json` of a process other than `pid` older than a minute.
+/// Each holds a server's token; a session's own goes with it, and only a
+/// process that died leaves one behind. Returns how many went.
+pub fn sweep(folder: &Path, pid: u32, now: SystemTime) -> usize {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return 0;
+    };
+    let mine = format!("mcp-{pid}-");
+    let mut removed = 0;
+    for entry in entries.filter_map(Result::ok) {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if !name.starts_with("mcp-") || !name.ends_with(".json") || name.starts_with(&mine) {
+            continue;
+        }
+        let old = entry
+            .metadata()
+            .and_then(|meta| meta.modified())
+            .ok()
+            .and_then(|modified| now.duration_since(modified).ok())
+            .is_some_and(|age| age >= STALE);
+        if old && std::fs::remove_file(entry.path()).is_ok() {
+            removed += 1;
+        }
+    }
+    if removed > 0 {
+        log::info!("assistant: removed {removed} MCP config(s) a run before this one left behind");
+    }
+    removed
+}
+
+/// The CLI's name for the model Settings chose.
+pub fn model_of(chosen: &str) -> &'static str {
+    MODELS
+        .iter()
+        .find(|(name, _)| *name == chosen)
+        .map_or(MODELS[0].0, |(name, _)| name)
+}
+
+/// The name the pane shows for a model: the family's, for one Settings
+/// offers.
+fn model_label(model: &str) -> String {
+    MODELS
+        .iter()
+        .find(|(name, _)| *name == model)
+        .map_or_else(|| model.to_owned(), |(_, label)| (*label).to_owned())
+}
+
+/// The language the interface is in, as the model is told to reply in it.
+fn reply_language(dirs: &concat_host::AppDirs) -> String {
+    let code = i18n::current();
+    match code.as_str() {
+        "vi" => "Vietnamese".to_owned(),
+        i18n::ENGLISH => "English".to_owned(),
+        _ => i18n::languages(dirs)
+            .into_iter()
+            .find(|language| language.code == code)
+            .map_or(code.clone(), |language| {
+                format!("{} ({code})", language.name)
+            }),
+    }
+}
+
+/// What the assistant is told on top of the CLI's own prompt: who it is,
+/// which project it works on and how. In English, for the model; it
+/// answers in `language`.
+///
+/// Concat's MCP server tells an agent that edits wait in memory until a
+/// save. Here they do not: the project is the window's, each edit lands in
+/// it and the window saves it, and the person can take any of them back.
+pub fn system_prompt(project: &str, exports: &Path, language: &str) -> String {
+    let undo = if crate::platform::MACOS {
+        "Cmd+Z"
+    } else {
+        "Ctrl+Z"
+    };
+    format!(
+        "You are the editing assistant inside Concat, a video editor. The user's project is open \
+         in the window at {project}. Work on that project only: pass exactly that path wherever a \
+         tool asks for a project, and never create or open another project unless the user asks.\n\
+         \n\
+         Reply in {language}, briefly, in plain sentences. No headings, no tables, no heavy \
+         markdown.\n\
+         \n\
+         How to work:\n\
+         - Read the timeline with timeline_read before you change anything, and again whenever \
+         you are not sure what is on it.\n\
+         - Make one small change at a time. After a change that shows, look at it with \
+         preview_frame.\n\
+         - Do not export unless the user asks you to. An export goes in {exports}.\n\
+         - When you are done, say in a sentence or two what you changed.\n\
+         \n\
+         The project is live in the window: each edit appears on the user's screen at once and \
+         the window saves it by itself. Edits do not wait in memory for project_save, so there \
+         is no need to call it. The user can take any of your changes back with {undo}.\n\
+         If a tool answers busy, nothing was changed: wait a moment and send the same call \
+         again.\n\
+         edit_undo takes back only your own latest changes. If it is refused, the user has \
+         edited since: read the timeline again and fix forward instead.",
+        exports = exports.display(),
+    )
+}
+
+/// The problem card's title and body, and whether it offers Try again and
+/// Settings.
+fn problem_text(problem: &Problem) -> (String, String, bool, bool) {
+    match problem {
+        Problem::NotFound => (
+            t("assistant.notFound"),
+            t("assistant.notFoundHint"),
+            true,
+            true,
+        ),
+        Problem::SignedOut => (
+            t("assistant.signedOut"),
+            t("assistant.signedOutHint"),
+            true,
+            false,
+        ),
+        Problem::AuthFailed(why) => (t("assistant.authFailed"), why.clone(), true, true),
+        Problem::StartFailed(why) => (t("assistant.startFailed"), why.clone(), true, true),
+        Problem::ToolsMissing => (
+            t("assistant.toolsMissing"),
+            t("assistant.toolsMissingHint"),
+            true,
+            false,
+        ),
+        Problem::Exited(code) => (
+            tf(
+                "assistant.exited",
+                &[&code.map_or_else(|| "?".to_owned(), |code| code.to_string())],
+            ),
+            t("assistant.exitedHint"),
+            true,
+            false,
+        ),
+    }
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
+}
+
+/// What an assistant message says in the log: never what the person
+/// typed, and nothing for the stream of the process's events.
+pub fn activity(msg: &AssistantMsg) -> Option<(log::Level, String)> {
+    use log::Level::{Debug, Info};
+    Some(match msg {
+        AssistantMsg::Events { .. } => return None,
+        AssistantMsg::Send(text) => (
+            Info,
+            format!("assistant: asked, {} characters", text.chars().count()),
+        ),
+        AssistantMsg::Checked { problem, .. } => (
+            Debug,
+            format!("assistant: Claude Code checked · {problem:?}"),
+        ),
+        AssistantMsg::Open => (Info, "assistant: opened".to_owned()),
+        AssistantMsg::Shown => (Info, "assistant: put in the dock".to_owned()),
+        AssistantMsg::Hidden => (Info, "assistant: closed".to_owned()),
+        AssistantMsg::ProjectChanged => (Debug, "assistant: the project changed".to_owned()),
+        AssistantMsg::SettingsChanged => (Debug, "assistant: settings changed".to_owned()),
+        AssistantMsg::Stop => (Info, "assistant: stopped the turn".to_owned()),
+        AssistantMsg::NewChat => (Info, "assistant: new conversation".to_owned()),
+        AssistantMsg::OpenSettings => (Info, "assistant: settings asked for".to_owned()),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sonnet_is_the_model_unless_another_is_chosen() {
+        assert_eq!(model_of(""), "sonnet");
+        assert_eq!(model_of("nonsense"), "sonnet");
+        assert_eq!(model_of("opus"), "opus");
+        assert_eq!(model_of("haiku"), "haiku");
+        assert_eq!(model_label("sonnet"), "Sonnet");
+        assert_eq!(model_label("claude-x"), "claude-x");
+    }
+
+    #[test]
+    fn the_prompt_names_the_project_and_says_how_live_edits_behave() {
+        let prompt = system_prompt(
+            "/films/Reel",
+            Path::new("/films/Reel/exports"),
+            "Vietnamese",
+        );
+        assert!(prompt.contains("open in the window at /films/Reel."));
+        assert!(prompt.contains("Reply in Vietnamese"));
+        assert!(prompt.contains("timeline_read before you change anything"));
+        assert!(prompt.contains("preview_frame"));
+        assert!(prompt.contains("Do not export unless the user asks"));
+        assert!(prompt.contains("/films/Reel/exports"));
+        assert!(prompt.contains("saves it by itself"));
+        assert!(prompt.contains("busy, nothing was changed"));
+        assert!(prompt.contains("edit_undo takes back only your own"));
+        assert!(!prompt.contains("in memory until"));
+    }
+
+    /// A folder of the test's own, removed when it is done.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Scratch {
+            let path = std::env::temp_dir().join(format!(
+                "concat-assistant-{name}-{}-{:?}",
+                std::process::id(),
+                std::thread::current().id()
+            ));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).unwrap();
+            Scratch(path)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn only_a_crashed_run_s_old_configs_are_swept() {
+        let dir = Scratch::new("sweep");
+        let write = |name: &str| std::fs::write(dir.path().join(name), "{}").unwrap();
+        write("mcp-111-1.json");
+        write("mcp-222-3.json");
+        write("mcp-999-1.json");
+        write("notes.json");
+        write("mcp-111-1.txt");
+        // Just written: another Concat's CLI may not have read it yet.
+        assert_eq!(sweep(dir.path(), 999, SystemTime::now()), 0);
+        // A minute on, the others' go; this process's own and anything
+        // else stays.
+        let later = SystemTime::now() + STALE + Duration::from_secs(1);
+        assert_eq!(sweep(dir.path(), 999, later), 2);
+        let mut left: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["mcp-111-1.txt", "mcp-999-1.json", "notes.json"]);
+        assert_eq!(sweep(&dir.path().join("nowhere"), 999, later), 0);
+    }
+
+    #[test]
+    fn every_problem_says_what_to_do() {
+        for problem in [
+            Problem::NotFound,
+            Problem::SignedOut,
+            Problem::AuthFailed("no".to_owned()),
+            Problem::StartFailed("no".to_owned()),
+            Problem::ToolsMissing,
+            Problem::Exited(Some(1)),
+            Problem::Exited(None),
+        ] {
+            let (title, body, retry, _) = problem_text(&problem);
+            assert!(!title.is_empty() && !body.is_empty(), "{problem:?}");
+            assert!(retry, "{problem:?} can be tried again");
+        }
+    }
+}

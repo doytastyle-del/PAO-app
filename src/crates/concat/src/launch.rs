@@ -6,7 +6,7 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-const USAGE: &str = "usage: concat [--project <PROJECT_DIRECTORY> | --software | --mcp [auto|window|headless] | --schema | --version | --smoke | --smoke-export <CLIP> | --smoke-live | --whisper-cpu]";
+const USAGE: &str = "usage: concat [--project <PROJECT_DIRECTORY> | --software | --mcp [auto|window|headless] | --schema | --version | --smoke | --smoke-export <CLIP> | --smoke-live | --smoke-assistant <CLI> | --whisper-cpu]";
 
 /// The flag the window starts its encoder helper with.
 pub const PROBE_ENCODERS: &str = concat_media::encode::apart::FLAG;
@@ -54,6 +54,12 @@ pub enum Launch {
     /// own, its edits checked in the window - and exit: 0, or 1 with the
     /// reason in the log.
     SmokeLive,
+    /// Start as [`Launch::Smoke`] does, then open the Claude assistant on a
+    /// project of the run's own with this program as its CLI - a stand-in
+    /// that answers with a recorded transcript, or Claude Code itself - send
+    /// it a message and check the conversation, and exit: 0, or 1 with the
+    /// reason in the log.
+    SmokeAssistant(PathBuf),
     /// Load whisper's CPU kernels the way the first transcription does,
     /// print the CPU they run on and exit, before logging, the GPU or a
     /// window. For CI on an emulated older CPU: where the kernels are one
@@ -113,6 +119,11 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Launch, String>
                     .ok_or_else(|| format!("--mcp takes auto, window or headless\n{USAGE}"))?,
             )),
         }
+    } else if option == "--smoke-assistant" {
+        let cli = args.next().filter(|cli| !cli.is_empty()).ok_or_else(|| {
+            "--smoke-assistant requires the Claude Code program to run".to_string()
+        })?;
+        Launch::SmokeAssistant(PathBuf::from(cli))
     } else if option == "--smoke-export" {
         let clip = args
             .next()
@@ -178,6 +189,11 @@ mod tests {
         assert!(parse_strs(&["--smoke-export", "clip.mp4", "extra"]).is_err());
         assert_eq!(parse_strs(&["--smoke-live"]).unwrap(), Launch::SmokeLive);
         assert!(parse_strs(&["--smoke-live", "extra"]).is_err());
+        assert_eq!(
+            parse_strs(&["--smoke-assistant", "fake-claude.sh"]).unwrap(),
+            Launch::SmokeAssistant(PathBuf::from("fake-claude.sh"))
+        );
+        assert!(parse_strs(&["--smoke-assistant"]).is_err());
         assert_eq!(parse_strs(&["--software"]).unwrap(), Launch::Software);
         assert_eq!(parse_strs(&["--whisper-cpu"]).unwrap(), Launch::WhisperCpu);
         for args in [

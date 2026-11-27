@@ -67,6 +67,7 @@ mod close_gate_tests;
 mod panes;
 mod prefs;
 mod presets;
+mod smoke_assistant;
 mod smoke_export;
 mod smoke_live;
 mod source;
@@ -228,6 +229,16 @@ pub fn smoke_live() -> Result<(), slint::PlatformError> {
     start(None, Smoke::Live)
 }
 
+/// Starts the way [`run`] does and then drives the Claude assistant end to
+/// end with `claude` as its CLI - a stand-in that answers with a recorded
+/// transcript, or the real one: a project opened, the pane opened on it,
+/// its server and its process looked at, a message sent and the
+/// conversation checked; the process exits 0 when every step held and 1
+/// with the reason in the log. See `smoke_assistant`.
+pub fn smoke_assistant(claude: std::path::PathBuf) -> Result<(), slint::PlatformError> {
+    start(None, Smoke::Assistant(claude))
+}
+
 /// Which of CI's runs a launch is, if any.
 #[derive(Clone, PartialEq, Eq, Debug)]
 enum Smoke {
@@ -239,6 +250,8 @@ enum Smoke {
     Export(std::path::PathBuf),
     /// [`smoke_live`]: a project edited through live mode.
     Live,
+    /// [`smoke_assistant`]: the assistant, with this program as its CLI.
+    Assistant(std::path::PathBuf),
 }
 
 /// Runs one way out of the open project, in the order that keeps the work
@@ -671,6 +684,8 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         app.set_caption_languages(ModelRc::from(models.caption_languages.clone()));
         editor.set_caption_models(ModelRc::from(models.caption_models.clone()));
         editor.set_caption_languages(ModelRc::from(models.caption_languages.clone()));
+        app.global::<Assistant>()
+            .set_items(ModelRc::from(models.assistant_items.clone()));
         app.global::<Speech>()
             .set_models(ModelRc::from(models.speech_models.clone()));
         app.global::<Speech>()
@@ -1044,6 +1059,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
             *held = kind;
         }
         state.speech_from_dock();
+        state.assistant_from_dock();
         state.remember_layout_soon();
     }));
     editor.on_dock_dropped(on_dock!(|state, from: i32, onto: i32, side: DockSide| {
@@ -1077,6 +1093,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     editor.on_dock_add(on_window!(|state, kind: PaneKind| {
         add_pane(&mut state, kind);
         state.speech_from_dock();
+        state.assistant_from_dock();
         state.remember_layout_soon();
     }));
     // Not on a phone or in the compact dock: there the two seats are the
@@ -1092,6 +1109,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         };
         state.dock.remove_leaf(&path);
         state.speech_from_dock();
+        state.assistant_from_dock();
         state.remember_layout_soon();
     }));
     editor.on_divider_pressed(on_dock!(|state, index: i32| {
@@ -2035,8 +2053,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     app.global::<Focus>()
         .on_release(|| Shell::with(|_, app| app.invoke_blur()));
     editor.on_shortcut(move |action: SharedString| match action.as_str() {
-        "import" | "export" | "settings" | "zoom-in" | "zoom-out" | "start" | "end"
-        | "prev-edit" | "next-edit" | "snap" | "magnetic" | "linkage" | "pan" | "preview-axis" => {
+        "import" | "export" | "settings" | "assistant" | "zoom-in" | "zoom-out" | "start"
+        | "end" | "prev-edit" | "next-edit" | "snap" | "magnetic" | "linkage" | "pan"
+        | "preview-axis" => {
             Shell::with(|_, app| app.invoke_app_menu_selected(action.clone()));
         }
         _ => Shell::with(|shell, app| {
@@ -2178,9 +2197,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                 // The chords that are also menu rows go through the
                 // menu's own handler, so the key and the row cannot come
                 // apart — the same door on_shortcut keeps open.
-                "save" | "undo" | "redo" | "import" | "export" | "settings" | "zoom-in"
-                | "zoom-out" | "start" | "end" | "prev-edit" | "next-edit" | "snap" | "pan"
-                | "preview-axis" | "delete" => {
+                "save" | "undo" | "redo" | "import" | "export" | "settings" | "assistant"
+                | "zoom-in" | "zoom-out" | "start" | "end" | "prev-edit" | "next-edit" | "snap"
+                | "pan" | "preview-axis" | "delete" => {
                     let _asked = studio::Asked::by("shortcut");
                     app.invoke_app_menu_selected(SharedString::from(action));
                 }
@@ -2472,6 +2491,14 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     app.on_settings_download_source_changed(on_window!(|state, index: i32| {
         state.handle(Msg::Settings(SettingsMsg::DownloadSourceChanged(index)));
     }));
+    app.on_settings_assistant_model_changed(on_window!(|state, index: i32| {
+        state.handle(Msg::Settings(SettingsMsg::AssistantModelChanged(index)));
+    }));
+    app.on_settings_assistant_path_edited(on_window!(|state, text: SharedString| {
+        state.handle(Msg::Settings(SettingsMsg::AssistantPathEdited(
+            text.to_string(),
+        )));
+    }));
     app.on_settings_download_base_edited(on_window!(|state, text: SharedString| {
         state.handle(Msg::Settings(SettingsMsg::DownloadBaseEdited(
             text.to_string(),
@@ -2712,6 +2739,24 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         state.handle(Msg::Speech(SpeechMsg::Cancel));
     }));
 
+    // ── the Claude assistant ──
+    {
+        use panes::assistant::AssistantMsg;
+        let assistant = app.global::<Assistant>();
+        assistant.on_send(on_window!(|state, text: SharedString| {
+            state.handle(Msg::Assistant(AssistantMsg::Send(text.to_string())));
+        }));
+        assistant.on_stop(on_window!(|state| {
+            state.handle(Msg::Assistant(AssistantMsg::Stop));
+        }));
+        assistant.on_new_chat(on_window!(|state| {
+            state.handle(Msg::Assistant(AssistantMsg::NewChat));
+        }));
+        assistant.on_open_settings(on_window!(|state| {
+            state.handle(Msg::Assistant(AssistantMsg::OpenSettings));
+        }));
+    }
+
     // ── the title-bar menus ──
     app.on_menu_opened(on_window!(|state, index: i32| {
         state.open_menu = index;
@@ -2748,6 +2793,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                         "export" => state.handle(Msg::Export(ExportMsg::Open)),
                         "template" => state.save_template(),
                         "speech" => state.handle(Msg::Speech(SpeechMsg::Open)),
+                        "assistant" => {
+                            state.handle(Msg::Assistant(panes::assistant::AssistantMsg::Open))
+                        }
                         "clear-cache" => state.clear_project_cache(),
                         "settings" => state.handle(Msg::Settings(SettingsMsg::Open)),
                         "close-project" => {
@@ -3045,6 +3093,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     let _smoke_export = match smoke {
         Smoke::Export(clip) => Some(smoke_export::drive(clip)),
         Smoke::Live => Some(smoke_live::drive()),
+        Smoke::Assistant(claude) => Some(smoke_assistant::drive(claude)),
         Smoke::No | Smoke::Start => None,
     };
 
@@ -3241,6 +3290,9 @@ fn stop_exports() {
         // A caller of the server waiting on the window - which is no
         // longer turning its loop - is let go before the stop waits on it.
         studio.host.server_lease.end();
+        // The assistant's process is ended now, its server stopped off
+        // this thread: nothing of it outlives the window.
+        studio.assistant_quit();
         held = Some((studio.host.exporter.clone(), studio.host.server.take()));
     });
     let Some((exporter, server)) = held else {

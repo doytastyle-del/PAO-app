@@ -196,6 +196,9 @@ pub struct Preferences {
     /// The Concat API on a socket while the window is open.
     #[serde(default)]
     pub server: ServerPrefs,
+    /// The Claude assistant: which model, and where Claude Code is.
+    #[serde(default)]
+    pub assistant: AssistantPrefs,
     /// The look new titles start from and generated captions are set in,
     /// kept from a title by the Text panel's "Use for new titles"; its
     /// words are empty. None starts titles in the bundled face.
@@ -402,6 +405,19 @@ impl Default for ServerPrefs {
 /// Where the window's server listens unless told otherwise: loopback, on
 /// the port `concat-cli serve` uses too.
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:7420";
+
+/// The Settings sheet's assistant rows. Nothing of the sign-in: Claude
+/// Code keeps that, and the assistant's server mints its token afresh for
+/// each conversation.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AssistantPrefs {
+    /// `sonnet`, `opus` or `haiku`; empty is Sonnet, which spends the
+    /// plan's limit slowest of the two that edit well.
+    pub model: String,
+    /// The `claude` program to run. Empty looks for it where it installs.
+    pub claude_path: String,
+}
 
 impl Preferences {
     /// The remembered parent folder, if it is still a directory.

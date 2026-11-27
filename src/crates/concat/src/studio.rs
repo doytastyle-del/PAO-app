@@ -849,6 +849,8 @@ pub struct Models {
     pub font_matches: Rc<VecModel<SharedString>>,
     /// The text presets the captions' style search lets through.
     pub caption_styles: Rc<VecModel<TextPresetData>>,
+    /// The Claude assistant's conversation, a row each.
+    pub assistant_items: Rc<VecModel<AssistantItemData>>,
 }
 
 impl Models {
@@ -926,6 +928,7 @@ impl Models {
             font_families: Rc::new(VecModel::default()),
             font_matches: Rc::new(VecModel::default()),
             caption_styles: Rc::new(VecModel::default()),
+            assistant_items: Rc::new(VecModel::default()),
         }
     }
 }
@@ -1263,6 +1266,8 @@ pub struct Studio {
     pub project_sheet: crate::panes::project::ProjectPane,
     pub captions: crate::panes::captions::CaptionsPane,
     pub speech: crate::panes::speech::SpeechPane,
+    /// The Claude assistant: its conversation, and what runs for it.
+    pub assistant: crate::panes::assistant::AssistantPane,
     /// The library's Audio page: the user's own sounds.
     pub sounds: crate::panes::sounds::SoundsPane,
     /// A file from the library lent the monitor and the speakers; see
@@ -3214,6 +3219,7 @@ impl Studio {
             project_sheet: crate::panes::project::ProjectPane::default(),
             captions: crate::panes::captions::CaptionsPane::default(),
             speech: crate::panes::speech::SpeechPane::with_saved(&host.dirs),
+            assistant: Default::default(),
             sounds: crate::panes::sounds::SoundsPane::open(&host.dirs),
             source: None,
             meters: crate::meters::MeterFeed::default(),

@@ -325,6 +325,7 @@ fn pane_name(kind: PaneKind) -> &'static str {
         PaneKind::Timeline => "timeline",
         PaneKind::Keyframes => "keyframes",
         PaneKind::Speech => "speech",
+        PaneKind::Assistant => "assistant",
     }
 }
 
@@ -336,6 +337,7 @@ fn pane_of(name: &str) -> Option<PaneKind> {
         "timeline" => PaneKind::Timeline,
         "keyframes" => PaneKind::Keyframes,
         "speech" => PaneKind::Speech,
+        "assistant" => PaneKind::Assistant,
         _ => return None,
     })
 }

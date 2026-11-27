@@ -74,6 +74,11 @@ pub enum SettingsMsg {
     DownloadBaseEdited(String),
     ServerEnabledChanged(bool),
     ServerLiveChanged(bool),
+    /// The Claude assistant's model, by its row in
+    /// [`crate::panes::assistant::MODELS`].
+    AssistantModelChanged(i32),
+    /// Where Claude Code is, typed; empty looks for it.
+    AssistantPathEdited(String),
     /// The address half of where the server listens; the port is its own
     /// field, so a person types "127.0.0.1" and "7420" and never a colon.
     /// These four change the page's draft and nothing else.
@@ -143,7 +148,7 @@ pub enum SettingsMsg {
 const VERSION_PAGE: i32 = 6;
 /// The Scripts and apps page's index: leaving it drops what was typed
 /// there and not applied.
-const SERVER_PAGE: i32 = 4;
+pub(crate) const SERVER_PAGE: i32 = 4;
 /// The Shortcuts page's index, which the launch screen's Keyboard
 /// shortcuts card opens the sheet on.
 pub const SHORTCUTS_PAGE: i32 = 7;
@@ -472,6 +477,21 @@ impl SettingsPane {
                 studio.prefs.download_source = Some(SourcePreference::ALL[index].name().to_owned());
                 studio.prefs.save(&studio.host.dirs);
                 Self::apply_download_source(studio);
+            }
+            SettingsMsg::AssistantModelChanged(index) => {
+                let models = crate::panes::assistant::MODELS;
+                let (name, label) = models[(index.max(0) as usize).min(models.len() - 1)];
+                log::info!("settings: Claude assistant's model {label}");
+                studio.prefs.assistant.model = name.to_owned();
+                studio.prefs.save(&studio.host.dirs);
+                studio.handle(Msg::Assistant(
+                    crate::panes::assistant::AssistantMsg::SettingsChanged,
+                ));
+            }
+            SettingsMsg::AssistantPathEdited(text) => {
+                log::debug!("settings: Claude Code's path edited");
+                studio.prefs.assistant.claude_path = text.trim().to_owned();
+                studio.prefs.save(&studio.host.dirs);
             }
             SettingsMsg::DownloadBaseEdited(text) => {
                 let base = text.trim().to_owned();
@@ -1266,6 +1286,21 @@ impl SettingsPane {
             },
             server_local: is_loopback(&server_host),
             server_live: studio.prefs.server.live,
+            assistant_model: {
+                let chosen = crate::panes::assistant::model_of(&studio.prefs.assistant.model);
+                crate::panes::assistant::MODELS
+                    .iter()
+                    .position(|(name, _)| *name == chosen)
+                    .unwrap_or(0) as i32
+            },
+            assistant_path: studio.prefs.assistant.claude_path.as_str().into(),
+            assistant_found: studio
+                .assistant
+                .found
+                .as_ref()
+                .map(|path| path.display().to_string())
+                .unwrap_or_default()
+                .into(),
             disk: {
                 let on_disk: Vec<&ModelState> = installed(&self.transcribers)
                     .into_iter()

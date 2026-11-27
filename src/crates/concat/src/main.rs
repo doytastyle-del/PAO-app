@@ -125,6 +125,9 @@ fn main() -> Result<(), slint::PlatformError> {
         Launch::SmokeLive => concat::smoke_live().inspect_err(|error| {
             log::error!("smoke: could not start: {error}");
         }),
+        Launch::SmokeAssistant(cli) => concat::smoke_assistant(cli).inspect_err(|error| {
+            log::error!("smoke: could not start: {error}");
+        }),
         // Answered above, before the log was opened.
         Launch::Version
         | Launch::Schema

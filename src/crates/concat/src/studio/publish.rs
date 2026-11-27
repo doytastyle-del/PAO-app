@@ -55,6 +55,7 @@ impl Studio {
         self.publish_lanes(app, models);
         self.publish_chrome(app, models);
         self.publish_dock(app, models);
+        self.publish_assistant(app, models);
     }
 
     /// The bin's cards and nothing else: what the scrub copies' progress
@@ -176,6 +177,13 @@ impl Studio {
                 self.speech_docked = self.dock.contains(crate::ui::PaneKind::Speech);
             } else {
                 self.speech_to_dock();
+            }
+            // The assistant goes on running while the compact dock has no
+            // room for its pane, and gets its pane back as the window widens.
+            if compact {
+                self.assistant.docked = self.dock.contains(crate::ui::PaneKind::Assistant);
+            } else {
+                self.assistant_to_dock();
             }
         }
     }

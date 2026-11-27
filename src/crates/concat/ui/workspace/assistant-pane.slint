@@ -1,0 +1,466 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+
+// The Claude assistant as a pane of the dock: the conversation, a line
+// saying which model runs and whether it is connected, and the field a
+// request is typed into. Claude Code makes the edits on the project on
+// screen, each one landing on the timeline and in the undo history as
+// it is made; the pane only talks. Everything it shows is read off the
+// Assistant global, which panes/assistant.rs publishes, and everything
+// it is asked goes back through that global's callbacks.
+
+import { I18n } from "../i18n.slint";
+import { Theme } from "../theme/theme.slint";
+import { Glyph, Icon } from "../icons.slint";
+import { Focus } from "../util.slint";
+import { Button } from "../primitives/modal.slint";
+import { ThinScrollbar } from "../primitives/scrollbar.slint";
+import { ResizeBox } from "../primitives/resize-box.slint";
+import { Pane, PaneHeader } from "pane.slint";
+import { PaneKind, PaneSwitcher } from "pane-switcher.slint";
+
+export struct AssistantData {
+    /// The model running, by its family's name: "Sonnet".
+    model: string,
+    /// "Connected", "Starting…", ... beside the model; empty says nothing.
+    status: string,
+    /// The dot before it: 0 off, 1 connected, 2 starting, 3 a problem.
+    state: int,
+    /// How much of the plan's limit is used, when it is worth saying.
+    warning: string,
+    /// A turn is under way: Send is Stop.
+    running: bool,
+    /// A message would be taken now.
+    can-send: bool,
+    /// Why nothing can be asked, and what to do about it.
+    problem: bool,
+    problem-title: string,
+    problem-body: string,
+    can-retry: bool,
+    can-open-settings: bool,
+    /// Nothing said yet: the field's invitation shows in the list.
+    empty: bool,
+    /// Moved on to hand the field the keyboard.
+    focus: int,
+}
+
+export struct AssistantItemData {
+    /// 0 the person's message, 1 Claude's reply, 2 a tool used, 3 the
+    /// window's own notice.
+    kind: int,
+    text: string,
+    /// A tool's failure, or what to do about a notice.
+    detail: string,
+    /// A tool's: 0 running, 1 done, 2 failed, 3 stopped.
+    step: int,
+    /// A notice's: 0 news, 2 something went wrong.
+    tone: int,
+}
+
+export global Assistant {
+    in property <AssistantData> data;
+    in property <[AssistantItemData]> items;
+
+    callback send(text: string);
+    callback stop();
+    callback new-chat();
+    callback open-settings();
+}
+
+// The conversation's column: wheel-scrolled like every pane body, and held
+// to its end while it is there, so new words stay in sight as they come;
+// scrolled up, it stays where it was put until it is brought back down.
+component ChatScroll inherits Rectangle {
+    in-out property <bool> stuck: true;
+
+    property <length> overflow: Math.max(0px, content.preferred-height - root.height);
+    property <length> offset;
+    property <length> at: root.stuck ? -root.overflow
+        : Math.max(-root.overflow, Math.min(0px, root.offset));
+
+    /// Back to the end, and held there.
+    public function follow() {
+        root.stuck = true;
+    }
+
+    clip: true;
+
+    TouchArea {
+        scroll-event(event) => {
+            root.offset = root.at + event.delta-y;
+            root.stuck = root.offset <= -root.overflow + 1px;
+            return EventResult.accept;
+        }
+
+        content := VerticalLayout {
+            y: root.at;
+            height: self.preferred-height;
+
+            @children
+        }
+    }
+
+    ThinScrollbar {
+        x: parent.width - self.width - 1px;
+        y: 0;
+        height: root.height;
+        viewport: root.height;
+        content: root.height + root.overflow;
+        offset: -root.at;
+        scrolled(to) => {
+            root.offset = -to;
+            root.stuck = to >= root.overflow - 1px;
+        }
+    }
+}
+
+// One row of the conversation, drawn as what it is.
+component ChatRow inherits VerticalLayout {
+    in property <AssistantItemData> item;
+    /// The column's width, for how wide a bubble may grow.
+    in property <length> room;
+
+    // What the person asked: to the right, on the accent's wash.
+    if root.item.kind == 0: HorizontalLayout {
+        Rectangle { horizontal-stretch: 1; }
+        Rectangle {
+            horizontal-stretch: 0;
+            max-width: root.room * 0.85;
+            border-radius: Theme.r;
+            background: Theme.accent-soft;
+
+            VerticalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                padding-top: 7px;
+                padding-bottom: 7px;
+                Text {
+                    text: root.item.text;
+                    color: Theme.fg;
+                    font-size: Theme.fs-prose;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+
+    // Claude's answer: the column's own ground, full width.
+    if root.item.kind == 1: Text {
+        text: root.item.text;
+        color: Theme.fg;
+        font-size: Theme.fs-prose;
+        wrap: word-wrap;
+    }
+
+    // A tool: its mark for how it went, and what it is doing in words.
+    if root.item.kind == 2: VerticalLayout {
+        spacing: 2px;
+
+        HorizontalLayout {
+            spacing: 6px;
+
+            VerticalLayout {
+                alignment: center;
+                Icon {
+                    glyph: root.item.step == 1 ? Glyph.check
+                        : root.item.step == 2 ? Glyph.alert
+                        : root.item.step == 3 ? Glyph.stop
+                        : Glyph.clock;
+                    size: 12px;
+                    tint: root.item.step == 1 ? Theme.green
+                        : root.item.step == 2 ? Theme.danger
+                        : Theme.fg-dim;
+                }
+            }
+
+            Text {
+                horizontal-stretch: 1;
+                text: root.item.text;
+                color: root.item.step == 0 ? Theme.fg : Theme.fg-muted;
+                font-size: Theme.fs;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
+        if root.item.detail != "": Text {
+            x: 18px;
+            width: parent.width - 18px;
+            text: root.item.detail;
+            color: Theme.danger;
+            font-size: Theme.fs-sm;
+            wrap: word-wrap;
+        }
+    }
+
+    // The window's own word: news on the field's ground, trouble on the
+    // danger's wash.
+    if root.item.kind == 3: Rectangle {
+        border-radius: Theme.r;
+        background: root.item.tone == 2 ? Theme.danger-soft : Theme.field;
+
+        VerticalLayout {
+            padding: 8px;
+            spacing: 3px;
+
+            Text {
+                text: root.item.text;
+                color: root.item.tone == 2 ? Theme.danger : Theme.fg-muted;
+                font-size: Theme.fs;
+                wrap: word-wrap;
+            }
+            if root.item.detail != "": Text {
+                text: root.item.detail;
+                color: Theme.fg-muted;
+                font-size: Theme.fs-sm;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
+
+export component AssistantPane inherits Pane {
+    in property <int> pane-seat;
+    in property <bool> pane-removable;
+    callback pane-picked(kind: PaneKind);
+    callback pane-removed();
+
+    /// The field's words handed over, and the field emptied, when a
+    /// message would be taken; otherwise the words stay to be sent later.
+    function send() {
+        if (Assistant.data.can-send && input.text != "") {
+            Assistant.send(input.text);
+            input.text = "";
+            list.follow();
+        }
+    }
+
+    PaneHeader {
+        title: I18n.t("assistant.title");
+
+        VerticalLayout {
+            alignment: center;
+            Button {
+                square: true;
+                ghost: true;
+                glyph: Glyph.plus;
+                label: I18n.t("assistant.newChat");
+                clicked => { Assistant.new-chat(); }
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            PaneSwitcher {
+                kind: PaneKind.assistant;
+                seat: root.pane-seat;
+                removable: root.pane-removable;
+                picked(kind) => { root.pane-picked(kind); }
+                removed => { root.pane-removed(); }
+            }
+        }
+    }
+
+    // Which model, and whether it is connected; under it, the plan's
+    // usage once it is worth a word.
+    VerticalLayout {
+        padding-left: Theme.pad;
+        padding-right: Theme.pad;
+        padding-top: 8px;
+        padding-bottom: 6px;
+        spacing: 3px;
+
+        HorizontalLayout {
+            spacing: 8px;
+
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 8px;
+                    height: 8px;
+                    border-radius: self.width / 2;
+                    background: Assistant.data.state == 1 ? Theme.green
+                        : Assistant.data.state == 2 ? Theme.accent
+                        : Assistant.data.state == 3 ? Theme.danger
+                        : Theme.fg-dim;
+                }
+            }
+
+            Text {
+                horizontal-stretch: 1;
+                text: Assistant.data.status == "" ? Assistant.data.model
+                    : Assistant.data.model + " · " + Assistant.data.status;
+                color: Theme.fg-muted;
+                font-size: Theme.fs;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
+        if Assistant.data.warning != "": Text {
+            text: Assistant.data.warning;
+            color: Theme.warn;
+            font-size: Theme.fs-sm;
+            wrap: word-wrap;
+        }
+    }
+
+    Rectangle {
+        height: 1px;
+        background: Theme.line;
+    }
+
+    list := ChatScroll {
+        vertical-stretch: 1;
+
+        VerticalLayout {
+            padding-left: Theme.pad;
+            padding-right: Theme.pad;
+            padding-top: 10px;
+            padding-bottom: 10px;
+            spacing: 10px;
+
+            // Why nothing can be asked, and the way out.
+            if Assistant.data.problem: Rectangle {
+                border-radius: Theme.r;
+                background: Theme.field;
+                border-width: 1px;
+                border-color: Theme.line-strong;
+
+                VerticalLayout {
+                    padding: 10px;
+                    spacing: 6px;
+
+                    Text {
+                        text: Assistant.data.problem-title;
+                        color: Theme.fg;
+                        font-size: Theme.fs-lg;
+                        font-weight: Theme.weight-title;
+                        wrap: word-wrap;
+                    }
+                    if Assistant.data.problem-body != "": Text {
+                        text: Assistant.data.problem-body;
+                        color: Theme.fg-muted;
+                        font-size: Theme.fs-prose;
+                        wrap: word-wrap;
+                    }
+                    if Assistant.data.can-retry || Assistant.data.can-open-settings: HorizontalLayout {
+                        spacing: 6px;
+                        alignment: start;
+                        if Assistant.data.can-retry: Button {
+                            primary: true;
+                            label: I18n.t("assistant.tryAgain");
+                            clicked => { Assistant.new-chat(); }
+                        }
+                        if Assistant.data.can-open-settings: Button {
+                            label: I18n.t("assistant.openSettings");
+                            clicked => { Assistant.open-settings(); }
+                        }
+                    }
+                }
+            }
+
+            if Assistant.data.empty && !Assistant.data.problem: VerticalLayout {
+                spacing: 6px;
+                Text {
+                    text: I18n.t("assistant.emptyHint");
+                    color: Theme.fg-muted;
+                    font-size: Theme.fs-prose;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: I18n.t("assistant.emptyExample");
+                    color: Theme.fg-dim;
+                    font-size: Theme.fs;
+                    wrap: word-wrap;
+                }
+            }
+
+            for item in Assistant.items: ChatRow {
+                item: item;
+                room: list.width - 2 * Theme.pad;
+            }
+
+            if Assistant.data.running: Text {
+                text: I18n.t("assistant.working");
+                color: Theme.fg-dim;
+                font-size: Theme.fs;
+            }
+        }
+    }
+
+    // The request: Enter sends, Shift+Enter starts a new line, Escape gives
+    // the keyboard back to the window. Send is Stop while a turn runs.
+    HorizontalLayout {
+        padding: 10px;
+        spacing: 8px;
+
+        box := ResizeBox {
+            horizontal-stretch: 1;
+            box-height: 56px;
+            min-box: 40px;
+            max-box: 240px;
+            ground: Theme.field;
+            pad-x: 8px;
+            pad-y: 6px;
+            content-height: input.preferred-height;
+            focused: input.has-focus;
+
+            if input.text == "": Text {
+                x: 0;
+                y: box.pad-y;
+                width: parent.width;
+                text: I18n.t("assistant.placeholder");
+                color: Theme.fg-dim;
+                font-size: Theme.fs-prose;
+                wrap: word-wrap;
+            }
+
+            input := TextInput {
+                x: 0;
+                y: box.pad-y;
+                width: parent.width;
+                height: Math.max(self.preferred-height, box.view-height);
+                cursor-position-changed(at) => { box.reveal(at.y, self.font-size * 1.4); }
+                color: Theme.fg;
+                font-size: Theme.fs-prose;
+                single-line: false;
+                wrap: word-wrap;
+                selection-background-color: Theme.accent;
+                selection-foreground-color: Theme.on-accent;
+
+                property <int> asked: Assistant.data.focus;
+                changed asked => { self.focus(); }
+
+                key-pressed(event) => {
+                    if (event.text == Key.Return && !event.modifiers.shift) {
+                        root.send();
+                        return accept;
+                    }
+                    if (event.text == Key.Escape) {
+                        Focus.release();
+                        return accept;
+                    }
+                    return reject;
+                }
+            }
+        }
+
+        VerticalLayout {
+            alignment: end;
+            Button {
+                primary: !Assistant.data.running;
+                glyph: Assistant.data.running ? Glyph.stop : Glyph.chevron-right;
+                label: Assistant.data.running ? I18n.t("assistant.stop") : I18n.t("assistant.send");
+                enabled: Assistant.data.running || Assistant.data.can-send;
+                clicked => {
+                    if (Assistant.data.running) {
+                        Assistant.stop();
+                    } else {
+                        root.send();
+                    }
+                }
+            }
+        }
+    }
+}

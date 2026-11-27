@@ -2639,6 +2639,13 @@ impl Studio {
                 ),
                 row("speech", t("studio.textToSpeech"), Glyph::Volume, "", true),
                 row(
+                    "assistant",
+                    t("assistant.title"),
+                    Glyph::Sparkle,
+                    &keymap::label(&self.prefs, "assistant"),
+                    true,
+                ),
+                row(
                     "clear-cache",
                     t("studio.clearProjectCache"),
                     Glyph::None,

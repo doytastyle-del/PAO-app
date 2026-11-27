@@ -14,6 +14,7 @@
 //! The panes move here one at a time from the window's controller; the
 //! export sheet is the first, and the shape the rest follow.
 
+pub mod assistant;
 pub mod captions;
 pub mod export;
 pub mod glide;
@@ -57,6 +58,8 @@ pub enum Msg {
     Voiceover(voiceover::VoiceoverMsg),
     /// To the library's Audio page.
     Sounds(sounds::SoundsMsg),
+    /// To the Claude assistant.
+    Assistant(assistant::AssistantMsg),
 }
 
 /// What a message says in the log: the activity trail of what the person
@@ -78,6 +81,11 @@ pub fn activity(msg: &Msg) -> Option<Activity> {
     use timeline::TimelineMsg;
 
     match msg {
+        // Never what the person typed, and nothing for the process's
+        // stream of events.
+        Msg::Assistant(msg) => {
+            return assistant::activity(msg).map(|(level, line)| Activity::once(level, line));
+        }
         Msg::Monitor(MonitorMsg::Frame(..) | MonitorMsg::Request | MonitorMsg::Refine)
         | Msg::Timeline(
             TimelineMsg::Hovered(_)

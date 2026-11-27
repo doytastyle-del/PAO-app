@@ -52,6 +52,7 @@ import {
 import { ConfirmData, ConfirmDialog } from "dialogs/confirm.slint";
 import { CaptionsDialog, CaptionsSheetData } from "dialogs/captions.slint";
 import { Speech, SpeechDialog, SpeechSheetData } from "dialogs/speech.slint";
+import { Assistant, AssistantData, AssistantItemData } from "workspace/assistant-pane.slint";
 import { NewVoiceData, NewVoiceDialog } from "dialogs/new-voice.slint";
 import { AvatarData } from "primitives/avatar.slint";
 import { VoiceoverData, VoiceoverPanel } from "dialogs/voiceover.slint";
@@ -183,6 +184,9 @@ export {
     CaptionsSheetData,
     SpeechSheetData,
     Speech,
+    Assistant,
+    AssistantData,
+    AssistantItemData,
     VoiceoverData,
     SoundCardData,
     Sounds,
@@ -418,6 +422,8 @@ export component App inherits Window {
     callback settings-server-apply();
     callback settings-server-revert();
     callback settings-server-live-changed(on: bool);
+    callback settings-assistant-model-changed(index: int);
+    callback settings-assistant-path-edited(text: string);
     callback settings-check-updates();
     callback settings-version-chosen(index: int);
     callback settings-install-version();
@@ -749,6 +755,7 @@ export component App inherits Window {
                 minimize => { root.titlebar-minimize(); }
                 close => { root.titlebar-close(); }
                 open-settings => { root.open-settings(); }
+                open-assistant => { root.app-menu-selected("assistant"); }
                 add-pane(kind) => { Editor.dock-add(kind); }
                 export-clicked => { root.export-clicked(); }
             }
@@ -1019,6 +1026,8 @@ export component App inherits Window {
         server-apply => { root.settings-server-apply(); }
         server-revert => { root.settings-server-revert(); }
         server-live-changed(on) => { root.settings-server-live-changed(on); }
+        assistant-model-changed(index) => { root.settings-assistant-model-changed(index); }
+        assistant-path-edited(text) => { root.settings-assistant-path-edited(text); }
         check-updates => { root.settings-check-updates(); }
         version-chosen(index) => { root.settings-version-chosen(index); }
         install-version => { root.settings-install-version(); }

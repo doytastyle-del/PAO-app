@@ -5,6 +5,7 @@ import { I18n } from "i18n.slint";
 import { Theme } from "theme/theme.slint";
 import { Glyph, Icon } from "icons.slint";
 import { AddPaneButton, PaneKind } from "workspace/pane-switcher.slint";
+import { Tip } from "primitives/tooltip.slint";
 
 // The custom title bar.
 //
@@ -83,6 +84,8 @@ component MenuLabel inherits Rectangle {
 
 component HeaderIconButton inherits Rectangle {
     in property <Glyph> glyph;
+    /// Its name, under the pointer; none when empty.
+    in property <string> tip;
 
     callback clicked();
 
@@ -104,6 +107,11 @@ component HeaderIconButton inherits Rectangle {
     touch := TouchArea {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
+    }
+
+    if root.tip != "": Tip {
+        text: root.tip;
+        active: touch.has-hover;
     }
 }
 
@@ -156,6 +164,8 @@ export component TitleBar inherits Rectangle {
     in property <int> keyboard-menu: -1;
     in property <int> keyboard-token;
     callback open-settings();
+    /// The Claude assistant's button.
+    callback open-assistant();
     /// A view was picked from the add-panel list.
     callback add-pane(kind: PaneKind);
     callback export-clicked();
@@ -268,6 +278,17 @@ export component TitleBar inherits Rectangle {
             alignment: center;
             AddPaneButton {
                 added(kind) => { root.add-pane(kind); }
+            }
+        }
+
+        // The Claude assistant, a press away: a pane of the dock like any
+        // other, and the one most often asked for by name.
+        if !root.minimal && !root.covered: VerticalLayout {
+            alignment: center;
+            HeaderIconButton {
+                glyph: Glyph.sparkle;
+                tip: I18n.t("assistant.title");
+                clicked => { root.open-assistant(); }
             }
         }
 
