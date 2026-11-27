@@ -413,7 +413,7 @@ pub const DEFAULT_LISTEN: &str = "127.0.0.1:7420";
 #[serde(default, rename_all = "camelCase")]
 pub struct AssistantPrefs {
     /// One of Claude Code's model aliases the assistant offers
-    /// (`crate::panes::assistant::MODELS`): `sonnet`, `opus`, `opusplan`,
+    /// (`crate::panes::assistant::MODELS`): `sonnet`, `opus`,
     /// `haiku`, `fable` or `default`. Empty, or one no longer offered, is
     /// Sonnet, which spends the plan's limit slowest of those that edit
     /// well.

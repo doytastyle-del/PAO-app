@@ -67,8 +67,12 @@ pub struct ModelChoice {
 /// one list of them. Sonnet first and the default: an assistant turn
 /// reads some fifty thousand tokens of tool descriptions, and Sonnet
 /// spends the plan's limit slower than Opus. Any other model is a full ID
-/// typed in Settings (`AssistantPrefs::model_id`).
-pub const MODELS: [ModelChoice; 6] = [
+/// typed in Settings (`AssistantPrefs::model_id`). No `opusplan`: in the
+/// CLI's print mode with `dontAsk` it never enters plan mode, so it ran
+/// Sonnet throughout, and a stored one now reads as Sonnet. "default" is
+/// the plan's default model: the assistant runs with `--setting-sources
+/// project`, so the person's own Claude Code settings are not read.
+pub const MODELS: [ModelChoice; 5] = [
     ModelChoice {
         alias: "sonnet",
         label: || t("assistant.modelSonnet"),
@@ -78,11 +82,6 @@ pub const MODELS: [ModelChoice; 6] = [
         alias: "opus",
         label: || t("assistant.modelOpus"),
         note: || t("assistant.modelOpusNote"),
-    },
-    ModelChoice {
-        alias: "opusplan",
-        label: || t("assistant.modelOpusPlan"),
-        note: String::new,
     },
     ModelChoice {
         alias: "haiku",
@@ -1145,9 +1144,9 @@ fn problem_text(problem: &Problem) -> Card {
             false,
         ),
         Problem::Exited(code) => card(
-            tf(
-                "assistant.exited",
-                &[&code.map_or_else(|| "?".to_owned(), |code| code.to_string())],
+            code.map_or_else(
+                || t("assistant.exitedBySignal"),
+                |code| tf("assistant.exited", &[&code]),
             ),
             t("assistant.exitedHint"),
             false,
@@ -1204,7 +1203,7 @@ mod tests {
     fn sonnet_is_the_model_unless_another_is_chosen() {
         assert_eq!(model_of(""), "sonnet");
         assert_eq!(model_of("nonsense"), "sonnet");
-        for alias in ["sonnet", "opus", "opusplan", "haiku", "fable", "default"] {
+        for alias in ["sonnet", "opus", "haiku", "fable", "default"] {
             assert_eq!(model_of(alias), alias);
         }
         assert_eq!(model_name("claude-x"), "claude-x");
