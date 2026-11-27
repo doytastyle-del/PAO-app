@@ -626,6 +626,100 @@ pub(super) fn apply(
             })
         }
 
+        Command::KeepSpans {
+            clip_id,
+            spans,
+            ripple,
+        } => {
+            let timeline = project.active_mut();
+            let Some(index) = timeline.clips.iter().position(|clip| clip.id == clip_id) else {
+                return Ok(Outcome::default());
+            };
+            let clip = Clip::clone(&timeline.clips[index]);
+            let detached = clip.detached_from.is_some()
+                || timeline
+                    .clips
+                    .iter()
+                    .any(|other| other.detached_from.as_deref() == Some(clip.id.as_str()));
+            if detached {
+                return Err(CommandError::CannotKeepSpans {
+                    reason: "Reattach detached audio before cutting the clip down.".to_owned(),
+                });
+            }
+            let pieces = kept_offsets(&clip, &spans)
+                .map_err(|reason| CommandError::CannotKeepSpans { reason })?;
+            let whole = clip.duration;
+            let keeps_all = pieces.len() == 1
+                && pieces[0].0 <= JOIN_EPSILON
+                && pieces[0].1 >= whole - JOIN_EPSILON;
+            if pieces.is_empty() || keeps_all {
+                return Ok(Outcome::default());
+            }
+            // The stretches that go, as the timeline stands: the ripple
+            // closes exactly these, as a rippled delete closes its clips.
+            let mut removed: Vec<(String, f64, f64)> = Vec::new();
+            let mut kept_to = 0.0;
+            for &(from, to) in &pieces {
+                if from > kept_to {
+                    removed.push((
+                        clip.track_id.clone(),
+                        clip.start + kept_to,
+                        clip.start + from,
+                    ));
+                }
+                kept_to = to;
+            }
+            if kept_to < whole {
+                removed.push((
+                    clip.track_id.clone(),
+                    clip.start + kept_to,
+                    clip.start + whole,
+                ));
+            }
+            let main = timeline.background_lane().map(str::to_owned);
+            // Each piece is the clip cut to its stretch, where that stretch
+            // played: the ripple, if any, pulls it up with the rest.
+            let last = pieces.len() - 1;
+            let mut created = None;
+            let made: Vec<Arc<Clip>> = pieces
+                .iter()
+                .enumerate()
+                .map(|(n, &(from, to))| {
+                    let mut piece = clip.clone();
+                    if n > 0 {
+                        piece.id = mint.next("c");
+                        piece.transition_in = None;
+                        piece.fade_in = 0.0;
+                        created.get_or_insert_with(|| piece.id.clone());
+                    }
+                    if n < last {
+                        piece.fade_out = 0.0;
+                    }
+                    piece.start = clip.start + from;
+                    piece.duration = to - from;
+                    piece.source_start = clip.source_start + speed::source_consumed(&clip, from);
+                    piece.rewindow_keys(whole, from, to);
+                    speed::refit_curve(&mut piece, whole, from, to);
+                    Arc::new(piece)
+                })
+                .collect();
+            timeline.clips.splice(index..=index, made);
+            if ripple {
+                close_gaps(timeline, &removed);
+                if let Some(main) = main.as_deref() {
+                    let gone = removed
+                        .iter()
+                        .map(|(_, start, end)| (*start, *end))
+                        .collect();
+                    follow_main(timeline, Some(main), &clip.track_id, Ripple::Removed(gone));
+                }
+            }
+            Ok(Outcome {
+                created_id: created,
+                applied: true,
+            })
+        }
+
         Command::ReplaceClipMedia {
             clip_id,
             item,
@@ -1273,6 +1367,50 @@ pub fn delete_to_playhead(
         1 => trims.pop(),
         _ => Some(Command::Batch { commands: trims }),
     }
+}
+
+/// The stretches of `clip` that `spans` keep, as offsets into the clip in
+/// timeline seconds: in order, merged where they touch or overlap, cut to
+/// what the clip shows, and without any shorter than the minimum duration.
+/// Spans are source seconds. A span outside what the clip shows, one that
+/// ends before it starts, or a clip whose speed is a curve, is the reason
+/// in the error.
+fn kept_offsets(clip: &Clip, spans: &[(f64, f64)]) -> Result<Vec<(f64, f64)>, String> {
+    if spans.is_empty() {
+        return Ok(Vec::new());
+    }
+    if clip.speed_curve.is_some() {
+        return Err("A clip whose speed is a curve cannot be cut down by stretches.".to_owned());
+    }
+    if clip.speed <= 0.0 {
+        return Err("The clip has no speed to cut it down by.".to_owned());
+    }
+    // How far into the source the clip reaches, with a little give for
+    // spans a detector rounded to its own frames.
+    let shown = speed::source_consumed(clip, clip.duration);
+    let slack = 0.05;
+    let mut offsets: Vec<(f64, f64)> = Vec::with_capacity(spans.len());
+    for &(start, end) in spans {
+        if end < start {
+            return Err("A stretch ends before it starts.".to_owned());
+        }
+        let (from, to) = (start - clip.source_start, end - clip.source_start);
+        if from < -slack || to > shown + slack {
+            return Err("A stretch lies outside what the clip shows.".to_owned());
+        }
+        let to_offset = |source: f64| (source / clip.speed).clamp(0.0, clip.duration);
+        offsets.push((to_offset(from), to_offset(to)));
+    }
+    offsets.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut merged: Vec<(f64, f64)> = Vec::with_capacity(offsets.len());
+    for (from, to) in offsets {
+        match merged.last_mut() {
+            Some(last) if from <= last.1 + JOIN_EPSILON => last.1 = last.1.max(to),
+            _ => merged.push((from, to)),
+        }
+    }
+    merged.retain(|(from, to)| to - from >= MIN_CLIP_DURATION);
+    Ok(merged)
 }
 
 /// Where each piece of a clip cut at `offset` begins in the source: the
