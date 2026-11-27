@@ -16,9 +16,12 @@
 //!   the login shell's `PATH`.
 //! - **The conversation** ([`Session`]): one process for the whole
 //!   conversation, started with stream-json in and out, Concat's MCP
-//!   server as its only tools, its permissions closed to everything else,
-//!   none of the user's own Claude Code settings, hooks or plugins, and
-//!   nothing written to their transcripts. A message goes in with
+//!   server as its only tools (their config, with the window's API token,
+//!   in a file only the user can read rather than on the command line),
+//!   its permissions closed to everything else, none of the user's own
+//!   Claude Code settings, hooks or plugins, none of the environment of a
+//!   Claude Code session Concat was started from, and nothing written to
+//!   their transcripts. A message goes in with
 //!   [`Session::send`]; [`Session::interrupt`] ends a turn with a control
 //!   request on the same input and leaves the conversation open (a signal
 //!   would end the process, and the conversation with it).

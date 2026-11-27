@@ -12,9 +12,19 @@
 //! its output and hands each [`Event`] to the caller; another copies its
 //! standard error into the log. A new conversation is a new process: end
 //! this one with [`Session::shutdown`] and start another.
+//!
+//! The MCP config carries the window's API token, so it never goes on the
+//! command line, where any process on the machine can read it: it is
+//! written to a file only the user can read, which lives as long as the
+//! session. And the process does not inherit the variables a Claude Code
+//! session sets for what it runs, so Concat started from inside one - a
+//! developer's terminal - starts a session of its own, not a child of
+//! that one.
 
+use std::ffi::{OsStr, OsString};
+use std::fs::OpenOptions;
 use std::io::{BufRead, BufReader, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver};
@@ -38,6 +48,10 @@ const POLL: Duration = Duration::from_millis(20);
 /// threads then finish on their own when it closes.
 const JOIN: Duration = Duration::from_secs(2);
 
+/// The next MCP config file's number, so sessions in one process never
+/// reach for the same name.
+static NEXT_FILE: AtomicU64 = AtomicU64::new(1);
+
 /// How a conversation's process is started.
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -52,6 +66,9 @@ pub struct Config {
     /// own, so the CLI finds no project settings or files there. Made if
     /// it is not there.
     pub cwd: PathBuf,
+    /// Where the MCP config file is written while the session runs: a
+    /// folder of the assistant's own. `cwd` when `None`.
+    pub mcp_config_dir: Option<PathBuf>,
     /// Added to the CLI's own system prompt: who the assistant is and
     /// which project it works on.
     pub system_prompt: Option<String>,
@@ -70,6 +87,7 @@ impl Config {
             model: model.into(),
             mcp: None,
             cwd: cwd.into(),
+            mcp_config_dir: None,
             system_prompt: None,
         }
     }
@@ -84,7 +102,8 @@ pub struct McpServer {
     /// Its arguments, `--mcp window` or `--mcp headless`.
     pub args: Vec<String>,
     /// Its environment on top of what the CLI passes down. Written into the
-    /// MCP config and never logged: the window's API token is here.
+    /// MCP config's private file, never onto a command line or into the
+    /// log: the window's API token is here.
     pub env: Vec<(String, String)>,
 }
 
@@ -115,8 +134,8 @@ impl McpServer {
         }
     }
 
-    /// The CLI's `--mcp-config`, with this as its only server.
-    fn config(&self) -> String {
+    /// The MCP config the CLI reads, with this as its only server.
+    fn config_json(&self) -> String {
         let env: serde_json::Map<String, serde_json::Value> = self
             .env
             .iter()
@@ -148,8 +167,98 @@ impl fmt::Debug for McpServer {
     }
 }
 
-/// The CLI's arguments for `config`, after the program.
-pub fn args(config: &Config) -> Vec<String> {
+/// The MCP config, in a file only this user can read and write, for as
+/// long as the session it was written for. Removed when dropped.
+struct PrivateFile(PathBuf);
+
+impl PrivateFile {
+    /// Writes `contents` to a new file in `dir`, `mcp-<pid>-<n>.json`.
+    /// Never opens a file that is already there: a name that is taken is
+    /// passed over.
+    fn create(dir: &Path, contents: &str) -> io::Result<PrivateFile> {
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        for _ in 0..64 {
+            let n = NEXT_FILE.fetch_add(1, Ordering::Relaxed);
+            let path = dir.join(format!("mcp-{}-{n}.json", std::process::id()));
+            match options.open(&path) {
+                Ok(mut file) => {
+                    // From here on a failure removes the file.
+                    let written = PrivateFile(path);
+                    file.write_all(contents.as_bytes())?;
+                    file.flush()?;
+                    return Ok(written);
+                }
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!("no free name for the MCP config in {}", dir.display()),
+        ))
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for PrivateFile {
+    fn drop(&mut self) {
+        if let Err(error) = std::fs::remove_file(&self.0)
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            log::warn!(
+                "assistant: could not remove the MCP config {}: {error}",
+                self.0.display()
+            );
+        }
+    }
+}
+
+/// Whether the CLI's process keeps a variable of Concat's own environment.
+/// Not the ones a Claude Code session sets for what it runs - `CLAUDECODE`
+/// and every `CLAUDE_CODE_*`, `CLAUDE_CODE_ENTRYPOINT` among them - which
+/// would make the assistant's session take itself for a child of the one
+/// Concat was started from. Everything else stays: signing in with the
+/// plan needs `HOME` (the keychain, `~/.claude`), and `PATH`, `USER`,
+/// `LANG` and `TMPDIR` are as the CLI would have them anywhere.
+pub fn inherits(name: &OsStr) -> bool {
+    let Some(name) = name.to_str() else {
+        return true;
+    };
+    let prefix = "CLAUDE_CODE_";
+    let is_session = if cfg!(windows) {
+        name.eq_ignore_ascii_case("CLAUDECODE")
+            || name
+                .get(..prefix.len())
+                .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+    } else {
+        name == "CLAUDECODE" || name.starts_with(prefix)
+    };
+    !is_session
+}
+
+/// The CLI's environment, out of Concat's: what [`inherits`] keeps.
+pub fn child_env(
+    parent: impl IntoIterator<Item = (OsString, OsString)>,
+) -> Vec<(OsString, OsString)> {
+    parent
+        .into_iter()
+        .filter(|(name, _)| inherits(name))
+        .collect()
+}
+
+/// The CLI's arguments for `config`, after the program. `mcp_config` is the
+/// file [`Session::spawn`] writes `config.mcp` to; only its path is on the
+/// command line, so the arguments never carry the token.
+pub fn args(config: &Config, mcp_config: Option<&Path>) -> Vec<String> {
     let mut args: Vec<String> = [
         "-p",
         "--input-format",
@@ -177,8 +286,11 @@ pub fn args(config: &Config) -> Vec<String> {
     .into_iter()
     .map(str::to_owned)
     .collect();
-    if let Some(mcp) = &config.mcp {
-        args.extend(["--mcp-config".to_owned(), mcp.config()]);
+    if let Some(path) = mcp_config {
+        args.extend([
+            "--mcp-config".to_owned(),
+            path.to_string_lossy().into_owned(),
+        ]);
     }
     args.extend([
         "--allowedTools".to_owned(),
@@ -197,25 +309,38 @@ pub fn args(config: &Config) -> Vec<String> {
 /// A conversation with Claude Code: its process, and the threads reading it.
 ///
 /// Dropping a session that is still running kills its process; end one
-/// with [`Session::shutdown`] to let it exit by itself.
+/// with [`Session::shutdown`] to let it exit by itself. Either way its MCP
+/// config file goes with it.
 pub struct Session {
     child: Arc<Mutex<Child>>,
     stdin: Mutex<Option<ChildStdin>>,
     threads: Vec<JoinHandle<()>>,
     requests: AtomicU64,
     pid: u32,
+    /// Dropped after the process is ended, in `shutdown` or in `drop`.
+    mcp_config: Option<PrivateFile>,
 }
 
 impl Session {
     /// Starts the CLI as `config` says, and hands each [`Event`] it writes
     /// to `on_event`, on a thread of its own, in order, ending with
     /// [`Event::Exited`]. [`Event::Other`] is not handed on; a line that
-    /// is not an event goes to the log.
+    /// is not an event goes to the log. With an MCP server, its config is
+    /// written to a private file first, and removed again if the process
+    /// does not start.
     pub fn spawn<F>(config: &Config, on_event: F) -> Result<Session, Error>
     where
         F: FnMut(Event) + Send + 'static,
     {
         std::fs::create_dir_all(&config.cwd).map_err(Error::Io)?;
+        let mcp_config = match &config.mcp {
+            Some(mcp) => {
+                let dir = config.mcp_config_dir.as_deref().unwrap_or(&config.cwd);
+                std::fs::create_dir_all(dir).map_err(Error::Io)?;
+                Some(PrivateFile::create(dir, &mcp.config_json()).map_err(Error::Io)?)
+            }
+            None => None,
+        };
         log::info!(
             "assistant: starting {} with {} in {}, {}",
             config.claude.display(),
@@ -231,7 +356,9 @@ impl Session {
             }
         );
         let mut child = Command::new(&config.claude)
-            .args(args(config))
+            .args(args(config, mcp_config.as_ref().map(PrivateFile::path)))
+            .env_clear()
+            .envs(child_env(std::env::vars_os()))
             .current_dir(&config.cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -275,6 +402,7 @@ impl Session {
             threads,
             requests: AtomicU64::new(0),
             pid,
+            mcp_config,
         })
     }
 
@@ -310,9 +438,10 @@ impl Session {
 
     /// Ends the conversation: closes the process's input, which it takes
     /// for the end, waits up to `grace` for it to exit, and kills it past
-    /// that. Returns its exit code, `None` when it was killed. Its
-    /// [`Event::Exited`] has been handed on by the time this returns,
-    /// unless something the CLI started still holds its output open.
+    /// that, then removes its MCP config file. Returns its exit code,
+    /// `None` when it was killed. Its [`Event::Exited`] has been handed on
+    /// by the time this returns, unless something the CLI started still
+    /// holds its output open.
     pub fn shutdown(mut self, grace: Duration) -> Result<Option<i32>, Error> {
         drop(lock(&self.stdin).take());
         let deadline = Instant::now() + grace;
@@ -334,6 +463,7 @@ impl Session {
             }
             thread::sleep(POLL);
         };
+        drop(self.mcp_config.take());
         let deadline = Instant::now() + JOIN;
         for thread in std::mem::take(&mut self.threads) {
             while !thread.is_finished() && Instant::now() < deadline {
@@ -379,14 +509,17 @@ impl Session {
 impl Drop for Session {
     fn drop(&mut self) {
         drop(lock(&self.stdin).take());
-        let mut child = lock(&self.child);
-        if let Ok(None) = child.try_wait() {
-            log::info!(
-                "assistant: ending claude (pid {}) with its session",
-                self.pid
-            );
-            let _ = child.kill();
+        {
+            let mut child = lock(&self.child);
+            if let Ok(None) = child.try_wait() {
+                log::info!(
+                    "assistant: ending claude (pid {}) with its session",
+                    self.pid
+                );
+                let _ = child.kill();
+            }
         }
+        drop(self.mcp_config.take());
     }
 }
 
@@ -483,9 +616,27 @@ mod tests {
         args.get(at + 1).map(String::as_str)
     }
 
+    /// The MCP config files in `dir`.
+    fn mcp_files(dir: &Path) -> Vec<PathBuf> {
+        let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
+            .map(|entries| {
+                entries
+                    .filter_map(Result::ok)
+                    .map(|entry| entry.path())
+                    .filter(|path| {
+                        let name = path.file_name().unwrap().to_string_lossy();
+                        name.starts_with("mcp-") && name.ends_with(".json")
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        files.sort();
+        files
+    }
+
     #[test]
     fn a_session_without_tools_is_started_with_the_flags_it_needs() {
-        let args = args(&config());
+        let args = args(&config(), None);
         assert_eq!(
             args,
             [
@@ -514,15 +665,38 @@ mod tests {
     }
 
     #[test]
-    fn the_window_server_is_the_only_mcp_server_and_its_token_is_in_its_env() {
+    fn the_mcp_config_is_a_file_on_the_command_line_and_the_token_is_not() {
         let mut config = config();
         config.mcp = Some(McpServer::window(
             "/Applications/Concat.app/Contents/MacOS/concat",
             "127.0.0.1:7420",
-            "s3cret \"token\"",
+            "s3cret-token",
         ));
-        let args = args(&config);
-        let mcp: Value = serde_json::from_str(after(&args, "--mcp-config").unwrap()).unwrap();
+        config.system_prompt = Some("Be brief.".into());
+        let file = Path::new("/data/assistant/mcp-41-1.json");
+        let args = args(&config, Some(file));
+        assert_eq!(
+            after(&args, "--mcp-config"),
+            Some("/data/assistant/mcp-41-1.json")
+        );
+        assert!(
+            args.iter()
+                .all(|arg| !arg.contains("s3cret") && !arg.contains("CONCAT_API")),
+            "{args:?}"
+        );
+        assert!(args.iter().any(|arg| arg == "--strict-mcp-config"));
+        assert_eq!(after(&args, "--allowedTools"), Some("mcp__concat__*"));
+        assert_eq!(after(&args, "--permission-mode"), Some("dontAsk"));
+    }
+
+    #[test]
+    fn the_window_servers_config_names_it_alone_with_its_env() {
+        let server = McpServer::window(
+            "/Applications/Concat.app/Contents/MacOS/concat",
+            "127.0.0.1:7420",
+            "s3cret \"token\"",
+        );
+        let mcp: Value = serde_json::from_str(&server.config_json()).unwrap();
         assert_eq!(
             mcp,
             json!({"mcpServers": {"concat": {
@@ -535,17 +709,12 @@ mod tests {
                 },
             }}})
         );
-        assert!(args.iter().any(|arg| arg == "--strict-mcp-config"));
-        assert_eq!(after(&args, "--allowedTools"), Some("mcp__concat__*"));
-        assert_eq!(after(&args, "--permission-mode"), Some("dontAsk"));
     }
 
     #[test]
     fn a_headless_server_has_no_env() {
-        let mut config = config();
-        config.mcp = Some(McpServer::headless("/opt/concat/concat"));
-        let args = args(&config);
-        let mcp: Value = serde_json::from_str(after(&args, "--mcp-config").unwrap()).unwrap();
+        let server = McpServer::headless("/opt/concat/concat");
+        let mcp: Value = serde_json::from_str(&server.config_json()).unwrap();
         assert_eq!(
             mcp,
             json!({"mcpServers": {"concat": {
@@ -560,9 +729,9 @@ mod tests {
     fn the_system_prompt_is_appended_when_there_is_one() {
         let mut config = config();
         config.system_prompt = Some(String::new());
-        assert_eq!(after(&args(&config), "--append-system-prompt"), None);
+        assert_eq!(after(&args(&config, None), "--append-system-prompt"), None);
         config.system_prompt = Some("You are the editing assistant inside Concat.".into());
-        let args = args(&config);
+        let args = args(&config, None);
         assert_eq!(
             after(&args, "--append-system-prompt"),
             Some("You are the editing assistant inside Concat.")
@@ -583,33 +752,129 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_program_is_a_spawn_error() {
+    fn the_parent_claude_sessions_variables_are_left_behind() {
+        let parent: Vec<(OsString, OsString)> = [
+            ("HOME", "/Users/someone"),
+            ("PATH", "/usr/bin:/bin"),
+            ("USER", "someone"),
+            ("LANG", "vi_VN.UTF-8"),
+            ("TMPDIR", "/var/folders/xy/T/"),
+            ("CLAUDE_CONFIG_DIR", "/Users/someone/.claude-work"),
+            ("ANTHROPIC_MODEL", "claude-sonnet"),
+            ("CLAUDECODE", "1"),
+            ("CLAUDE_CODE_ENTRYPOINT", "claude-vscode"),
+            ("CLAUDE_CODE_SESSION_ID", "abc"),
+            ("CLAUDE_CODE_MESSAGING_TOKEN", "t"),
+            ("CLAUDE_CODE_SSE_PORT", "12345"),
+            ("CLAUDECODE_NOT_QUITE", "kept"),
+            ("MY_CLAUDE_CODE_THING", "kept"),
+        ]
+        .into_iter()
+        .map(|(name, value)| (name.into(), value.into()))
+        .collect();
+        let kept: Vec<String> = child_env(parent.clone())
+            .into_iter()
+            .map(|(name, _)| name.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            kept,
+            [
+                "HOME",
+                "PATH",
+                "USER",
+                "LANG",
+                "TMPDIR",
+                "CLAUDE_CONFIG_DIR",
+                "ANTHROPIC_MODEL",
+                "CLAUDECODE_NOT_QUITE",
+                "MY_CLAUDE_CODE_THING",
+            ]
+        );
+        // Values go through as they are.
+        let child = child_env(parent);
+        assert_eq!(child[0], ("HOME".into(), "/Users/someone".into()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_name_that_is_not_text_is_kept() {
+        use std::os::unix::ffi::OsStrExt;
+        assert!(inherits(OsStr::from_bytes(b"CLAUDE_CODE_\xff")));
+    }
+
+    #[test]
+    fn the_private_file_is_new_its_users_alone_and_gone_when_dropped() {
         let dir = tempfile::tempdir().unwrap();
-        let config = Config::new(
+        // Names it might reach for, already taken: passed over, not opened.
+        let next = NEXT_FILE.load(Ordering::Relaxed);
+        let taken: Vec<PathBuf> = (next..next + 3)
+            .map(|n| {
+                let path = dir
+                    .path()
+                    .join(format!("mcp-{}-{n}.json", std::process::id()));
+                std::fs::write(&path, "taken").unwrap();
+                path
+            })
+            .collect();
+        let file = PrivateFile::create(dir.path(), r#"{"mcpServers":{}}"#).unwrap();
+        let path = file.path().to_path_buf();
+        assert!(!taken.contains(&path));
+        assert_eq!(path.parent(), Some(dir.path()));
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            r#"{"mcpServers":{}}"#
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600, "{mode:o}");
+        }
+        for taken in &taken {
+            assert_eq!(std::fs::read_to_string(taken).unwrap(), "taken");
+        }
+        let other = PrivateFile::create(dir.path(), "{}").unwrap();
+        assert_ne!(other.path(), path);
+        drop(file);
+        assert!(!path.exists());
+        assert!(other.path().exists());
+    }
+
+    #[test]
+    fn a_missing_program_is_a_spawn_error_and_leaves_no_config_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = Config::new(
             "/nonexistent/concat-assistant-test/claude",
             "haiku",
             dir.path().join("assistant"),
         );
+        config.mcp = Some(McpServer::window("/c", "127.0.0.1:1", "s3cret"));
         match Session::start(&config) {
             Err(Error::Spawn { program, .. }) => assert_eq!(program, config.claude),
             Err(other) => panic!("expected a spawn error, got {other}"),
             Ok(_) => panic!("expected a spawn error"),
         }
-        // The folder is made before the program is tried.
+        // The folder is made before the program is tried, and the config
+        // written for it is gone again.
         assert!(dir.path().join("assistant").is_dir());
+        assert_eq!(
+            mcp_files(&dir.path().join("assistant")),
+            Vec::<PathBuf>::new()
+        );
     }
 
-    /// A stand-in for the CLI, as a shell script: it says it is up, answers
-    /// each message with "OK" and each interrupt with its control response
-    /// and an interrupted turn, and exits when its input closes.
+    /// A stand-in for the CLI, as a shell script: it notes its arguments
+    /// and environment, says it is up, answers each message with "OK" and
+    /// each interrupt with its control response and an interrupted turn,
+    /// and exits when its input closes.
     #[cfg(unix)]
     mod fake {
         use super::*;
-        use std::path::Path;
         use std::sync::mpsc::RecvTimeoutError;
 
         pub const CLI: &str = r#"#!/bin/sh
 printf '%s\n' "$@" > args.txt
+env > env.txt
 echo '{"type":"system","subtype":"init","session_id":"fake","tools":[],"mcp_servers":[],"model":"fake-model"}'
 echo 'this line is not JSON'
 while IFS= read -r line; do
@@ -726,8 +991,59 @@ exit 0
         // It was started with exactly the arguments `args` gives, the
         // empty one for `--tools` among them.
         let given = std::fs::read_to_string(dir.path().join("args.txt")).unwrap();
-        let expected: String = args(&config).iter().map(|arg| format!("{arg}\n")).collect();
+        let expected: String = args(&config, None)
+            .iter()
+            .map(|arg| format!("{arg}\n"))
+            .collect();
         assert_eq!(given, expected);
+
+        // Without the variables of a Claude Code session Concat may have
+        // been started from, and with what signing in needs.
+        let env = std::fs::read_to_string(dir.path().join("env.txt")).unwrap();
+        for line in env.lines() {
+            assert!(
+                !line.starts_with("CLAUDE_CODE_") && !line.starts_with("CLAUDECODE="),
+                "{line}"
+            );
+        }
+        assert!(env.lines().any(|line| line.starts_with("HOME=")), "{env}");
+        assert!(env.lines().any(|line| line.starts_with("PATH=")), "{env}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_mcp_config_file_is_private_and_lives_as_long_as_the_session() {
+        use fake::next;
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let private = dir.path().join("private");
+        let mut config = Config::new(fake::write(dir.path(), fake::CLI), "haiku", dir.path());
+        config.mcp = Some(McpServer::window(
+            "/Applications/Concat.app/Contents/MacOS/concat",
+            "127.0.0.1:7420",
+            "s3cret-token",
+        ));
+        config.mcp_config_dir = Some(private.clone());
+        let (session, events) = fake::start(&config);
+        // The script wrote its arguments down before it said it was up.
+        assert!(matches!(next(&events), Event::Init { .. }));
+
+        let given = std::fs::read_to_string(dir.path().join("args.txt")).unwrap();
+        assert!(!given.contains("s3cret"), "{given}");
+        let given: Vec<String> = given.lines().map(str::to_owned).collect();
+        let file = PathBuf::from(after(&given, "--mcp-config").expect("an MCP config"));
+        assert_eq!(mcp_files(&private), std::slice::from_ref(&file));
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "{mode:o}");
+        let mcp: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(
+            mcp["mcpServers"]["concat"]["env"]["CONCAT_API_TOKEN"],
+            "s3cret-token"
+        );
+
+        assert_eq!(session.shutdown(GRACE).unwrap(), Some(0));
+        assert!(!file.exists());
+        assert_eq!(mcp_files(&private), Vec::<PathBuf>::new());
     }
 
     #[cfg(unix)]
@@ -752,23 +1068,29 @@ exit 0
         let dir = tempfile::tempdir().unwrap();
         // Ignores its input closing; `exec` so the kill reaches the sleep.
         let script = "#!/bin/sh\nexec sleep 30\n";
-        let config = Config::new(fake::write(dir.path(), script), "haiku", dir.path());
+        let mut config = Config::new(fake::write(dir.path(), script), "haiku", dir.path());
+        config.mcp = Some(McpServer::headless("/c"));
         let (session, events) = fake::start(&config);
+        assert_eq!(mcp_files(dir.path()).len(), 1);
         let started = Instant::now();
         assert_eq!(session.shutdown(Duration::from_millis(300)).unwrap(), None);
         assert!(started.elapsed() < Duration::from_secs(10));
         assert_eq!(next(&events), Event::Exited { code: None });
+        assert_eq!(mcp_files(dir.path()), Vec::<PathBuf>::new());
     }
 
     #[cfg(unix)]
     #[test]
-    fn dropping_a_session_ends_its_process() {
+    fn dropping_a_session_ends_its_process_and_removes_its_config() {
         use fake::next;
         let dir = tempfile::tempdir().unwrap();
         let script = "#!/bin/sh\nexec sleep 30\n";
-        let config = Config::new(fake::write(dir.path(), script), "haiku", dir.path());
+        let mut config = Config::new(fake::write(dir.path(), script), "haiku", dir.path());
+        config.mcp = Some(McpServer::window("/c", "127.0.0.1:1", "s3cret"));
         let (session, events) = fake::start(&config);
+        assert_eq!(mcp_files(dir.path()).len(), 1);
         drop(session);
+        assert_eq!(mcp_files(dir.path()), Vec::<PathBuf>::new());
         assert_eq!(next(&events), Event::Exited { code: None });
     }
 }
