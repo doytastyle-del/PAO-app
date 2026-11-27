@@ -591,13 +591,13 @@ pub fn select_backend(
 pub fn report_startup_failure(error: &str) {
     #[cfg(not(target_os = "ios"))]
     {
-        let mut description = format!("Concat could not start.\n\n{error}");
+        let mut description = format!("PAO could not start.\n\n{error}");
         if let Some(path) = concat_host::logs::current() {
             description.push_str(&format!("\n\nLog: {}", path.display()));
         }
         rfd::MessageDialog::new()
             .set_level(rfd::MessageLevel::Error)
-            .set_title("Concat")
+            .set_title("PAO")
             .set_description(description)
             .set_buttons(rfd::MessageButtons::Ok)
             .show();
