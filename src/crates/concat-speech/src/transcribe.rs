@@ -473,7 +473,11 @@ const VAD_MODEL: &[u8] = include_bytes!("../assets/ggml-silero-v6.2.0.bin");
 /// contexts are made without a built-in state, which `whisper_vad` writes
 /// through regardless - a null pointer. Cutting the speech out here works
 /// on every path, and keeps the spans for timing the captions as well.
-fn speech_spans(dirs: &AppDirs, samples: &[f32], threads: usize) -> Option<Vec<(f64, f64)>> {
+pub(crate) fn speech_spans(
+    dirs: &AppDirs,
+    samples: &[f32],
+    threads: usize,
+) -> Option<Vec<(f64, f64)>> {
     let spans = vad_model(dirs).and_then(|path| {
         let path = path
             .to_str()
@@ -595,7 +599,7 @@ impl<'a> SpeechReel<'a> {
 }
 
 /// The rate whisper hears at.
-const SAMPLE_RATE: u32 = 16_000;
+pub(crate) const SAMPLE_RATE: u32 = 16_000;
 
 /// A caption's span drawn in to the speech it covers. Whisper starts a
 /// caption where the one before it ended, so the silence between two lines
