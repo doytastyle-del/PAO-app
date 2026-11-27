@@ -1,0 +1,15 @@
+id = "concat.vi-caption-outline"
+name = "Phụ đề viền"
+language = "Vietnamese"
+order = 60
+offsetY = 0.3
+sample = "Phụ"
+
+# Captions over any footage: white Be Vietnam Pro Bold in a black outline.
+[style]
+content = "Phụ đề có viền đen dễ đọc"
+fontFamily = "Be Vietnam Pro"
+fontWeight = 700
+fontSize = 0.06
+strokeWidth = 0.012
+strokeColor = "#000000"

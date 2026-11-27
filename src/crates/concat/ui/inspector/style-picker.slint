@@ -38,6 +38,10 @@ export struct TextPresetData {
     /// as a fraction of the frame; zero for none
     stroke-width: float,
     align: TextAlignment,
+    /// A Latin look whose face lacks Vietnamese letters: a Vietnamese
+    /// word typed into it is set in another face. A Vietnamese window's
+    /// card says so.
+    lacks-vietnamese: bool,
 }
 
 /// A preset's sample in its look, set straight on the field or the list it

@@ -1,0 +1,20 @@
+id = "concat.vi-headline"
+name = "Tiêu đề đậm"
+language = "Vietnamese"
+order = 60
+sample = "Đẹp"
+
+# A selling video's headline: Be Vietnam Pro Black in capitals, its last
+# word picked out in yellow.
+[style]
+content = "SIÊU PHẨM MỚI"
+fontFamily = "Be Vietnam Pro"
+fontWeight = 900
+fontSize = 0.1
+strokeWidth = 0.012
+strokeColor = "#000000"
+
+[[style.runs]]
+start = 10
+end = 13
+color = "#ffd400"

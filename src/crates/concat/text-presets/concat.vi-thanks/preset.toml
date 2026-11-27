@@ -1,0 +1,14 @@
+id = "concat.vi-thanks"
+name = "Cảm ơn"
+language = "Vietnamese"
+order = 60
+sample = "Ơn"
+
+# The sign-off: Dancing Script in white, a thin pink outline.
+[style]
+content = "Cảm ơn bạn đã xem"
+fontFamily = "Dancing Script"
+fontWeight = 400
+fontSize = 0.1
+strokeWidth = 0.006
+strokeColor = "#e0457b"

@@ -1,0 +1,14 @@
+id = "concat.vi-sale"
+name = "Giảm giá"
+language = "Vietnamese"
+order = 60
+sample = "50%"
+
+# A sale sticker: round, heavy Paytone One in white on a red plate.
+[style]
+content = "GIẢM 50%"
+fontFamily = "Paytone One"
+fontWeight = 400
+fontSize = 0.08
+background = "#e11d48"
+shadow = false

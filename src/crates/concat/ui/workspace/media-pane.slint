@@ -1181,6 +1181,29 @@ component PresetCard inherits Rectangle {
                         tint: Theme.on-scrim;
                     }
                 }
+
+                // In a Vietnamese window, a look whose face would set a
+                // Vietnamese word in another face says so before it is
+                // chosen.
+                if root.preset.lacks-vietnamese && I18n.lang == "vi": Rectangle {
+                    x: 4px;
+                    y: 4px;
+                    width: Math.min(parent.width - 8px, warning.preferred-width + 8px);
+                    height: warning.preferred-height + 2px;
+                    border-radius: Theme.r-xs;
+                    background: Theme.scrim;
+
+                    warning := Text {
+                        x: 4px;
+                        width: parent.width - 8px;
+                        height: parent.height;
+                        text: I18n.t("mediaPane.lacksVietnamese");
+                        color: Theme.on-scrim;
+                        font-size: Theme.fs-xs;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
             }
 
             Text {
@@ -1831,6 +1854,8 @@ export component MediaPane inherits Rectangle {
     in property <[TextPresetData]> presets;
     /// The looks for other writing, on the Languages shelf beside Styles.
     in property <[TextPresetData]> language-presets;
+    /// The Vietnamese looks, on a shelf of their own under Languages.
+    in property <[TextPresetData]> vietnamese-presets;
     /// The effect catalogue's shelves, as Rust narrows them by the
     /// `Library` view: what the Effects, Filters and Transitions pages show.
     in property <[CatalogueEntryData]> catalogue-effects;
@@ -1901,7 +1926,7 @@ export component MediaPane inherits Rectangle {
     property <bool> generated-open: true;
     property <bool> text-open: true;
     property <bool> captions-open: true;
-    /// 0 = Styles, 1 = Languages, 2 = Captions
+    /// 0 = Styles, 1 = Languages, 2 = Captions, 3 = Vietnamese
     property <int> text-category;
     property <bool> stickers-open: true;
     property <bool> transitions-open: true;
@@ -2293,6 +2318,14 @@ export component MediaPane inherits Rectangle {
                             label: I18n.t("mediaPane.languages");
                             current: root.text-category == 1;
                             clicked => { root.text-category = 1; }
+                        }
+                        // Vietnamese's looks, every letter of it in their
+                        // faces, on a shelf of their own.
+                        if root.text-open: CategoryRow {
+                            height: 24px;
+                            label: I18n.t("mediaPane.vietnamese");
+                            current: root.text-category == 3;
+                            clicked => { root.text-category = 3; }
                         }
                         // Words from a clip's voice, or from a script, laid
                         // down as titles; and SubRip in and out.
@@ -2712,7 +2745,9 @@ export component MediaPane inherits Rectangle {
 
                     PresetGrid {
                         horizontal-stretch: 1;
-                        items: root.text-category == 1 ? root.language-presets : root.presets;
+                        items: root.text-category == 1 ? root.language-presets
+                            : root.text-category == 3 ? root.vietnamese-presets
+                            : root.presets;
                         applied(id) => { root.add-text(id); }
                     }
                 }

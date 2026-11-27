@@ -146,6 +146,17 @@ file's licence is beside it in `src/crates/concat-text/fonts/`, as
 - **Mystery Quest**: The Mystery Quest Project Authors. OFL. See `fonts/LICENSE-MysteryQuest.txt`.
 - **Zen Tokyo Zoo**: The Zen Tokyo Zoo Project Authors. OFL. See `fonts/LICENSE-ZenTokyoZoo.txt`.
 
+The next four have a glyph for every Vietnamese letter and are the faces of
+the Vietnamese text presets. Each file is the one in google/fonts
+(https://github.com/google/fonts) at commit
+5026800714d07231937d92eb4cceabf06e05d74e, unmodified; only Dancing Script's
+file name was changed, from `DancingScript[wght].ttf`.
+
+- **Be Vietnam Pro**: Copyright 2021 The Be Vietnam Pro Project Authors (https://github.com/bettergui/BeVietnamPro). OFL. The Bold and Black static instances. See `fonts/LICENSE-BeVietnamPro.txt`.
+- **Paytone One**: Copyright 2011 The Paytone Project Authors (https://github.com/googlefonts/paytoneFont), with Reserved Font Names "Paytone" and "Paytone One". OFL. See `fonts/LICENSE-PaytoneOne.txt`.
+- **Mali**: Copyright 2018 The Mali Project Authors (https://github.com/cadsondemak/Mali). OFL. The Bold static instance. See `fonts/LICENSE-Mali.txt`.
+- **Dancing Script**: Copyright 2016 The Dancing Script Project Authors (https://github.com/googlefonts/DancingScript), with Reserved Font Name 'Dancing Script'. OFL. The variable font, drawn at its Regular. See `fonts/LICENSE-DancingScript.txt`.
+
 The Noto faces in `src/crates/concat-text/fonts/` are the fallback for the
 scripts the other faces do not draw, in the interface and in titles and
 captions alike, compiled into the binary once

@@ -1,0 +1,15 @@
+id = "concat.vi-caption-plate"
+name = "Phụ đề nền"
+language = "Vietnamese"
+order = 60
+offsetY = 0.3
+sample = "Nền"
+
+# Captions on a dark plate, for busy footage an outline will not carry.
+[style]
+content = "Phụ đề trên nền tối"
+fontFamily = "Be Vietnam Pro"
+fontWeight = 700
+fontSize = 0.055
+background = "#000000b3"
+shadow = false

@@ -215,6 +215,7 @@ impl CaptionsPane {
             CaptionsMsg::LanguageChanged(index) => {
                 self.language = language_at(index);
                 studio.prefs.caption_language = self.language.clone();
+                studio.prefs.caption_language_chosen = true;
                 studio.prefs.save(&studio.host.dirs);
             }
             CaptionsMsg::PlacementChanged(index) => {
@@ -507,12 +508,11 @@ impl CaptionsPane {
             clip,
             chosen_with: studio.sole_selection(),
             model,
-            // A code the list no longer has is heard instead.
-            language: studio
-                .prefs
-                .caption_language
-                .clone()
-                .filter(|code| language_row(Some(code)) > 0),
+            language: opening_language(
+                studio.prefs.caption_language.as_deref(),
+                studio.prefs.caption_language_chosen,
+                &crate::i18n::current(),
+            ),
             placement: 0,
             size: 1,
             timings: std::mem::take(&mut self.timings),
@@ -766,6 +766,24 @@ fn language_row(code: Option<&str>) -> usize {
             .position(|(known, _)| *known == code)
     })
     .map_or(0, |index| index + 1)
+}
+
+/// The language the sheet opens on, given the one `remembered` from the
+/// last pick, whether a pick was ever made (`chosen`, Auto-detect counts)
+/// and the `interface`'s locale code: the remembered language while the
+/// list still has it, whisper's own ear after Auto-detect or a code the
+/// list has lost, and before any pick at all Vietnamese in a Vietnamese
+/// window, so its first captions are asked for in Vietnamese rather than
+/// left to whisper to guess.
+fn opening_language(remembered: Option<&str>, chosen: bool, interface: &str) -> Option<String> {
+    if let Some(code) = remembered {
+        return (language_row(Some(code)) > 0).then(|| code.to_owned());
+    }
+    let vietnamese = interface
+        .split(['-', '_'])
+        .next()
+        .is_some_and(|language| language.eq_ignore_ascii_case("vi"));
+    (!chosen && vietnamese).then(|| "vi".to_owned())
 }
 
 /// The language at row `index` of the list; `None` for "Auto-detect" and
@@ -1128,6 +1146,34 @@ mod tests {
         assert_eq!(
             concat_speech::transcribe::LANGUAGES[row - 1].1,
             "Bahasa Indonesia"
+        );
+    }
+
+    /// A Vietnamese window opens the sheet on Vietnamese until a language
+    /// is picked; a pick, Auto-detect included, is kept in any window, and
+    /// any other window leaves an unpicked language to whisper.
+    #[test]
+    fn a_vietnamese_window_opens_on_vietnamese_until_a_language_is_picked() {
+        use super::opening_language;
+        assert_eq!(opening_language(None, false, "vi").as_deref(), Some("vi"));
+        assert_eq!(
+            opening_language(Some("en"), true, "vi").as_deref(),
+            Some("en")
+        );
+        assert_eq!(
+            opening_language(Some("en"), false, "vi").as_deref(),
+            Some("en")
+        );
+        assert_eq!(opening_language(None, false, "en"), None);
+        assert_eq!(opening_language(None, false, "pt-BR"), None);
+        // Auto-detect picked in a Vietnamese window stays Auto-detect.
+        assert_eq!(opening_language(None, true, "vi"), None);
+        // A code whisper's list has lost is heard, not swapped for the
+        // window's language.
+        assert_eq!(opening_language(Some("klingon"), true, "vi"), None);
+        assert_eq!(
+            opening_language(Some("id"), true, "en").as_deref(),
+            Some("id")
         );
     }
 
