@@ -21,7 +21,7 @@
 | 5 | Đọc hàng loạt phụ đề thành giọng | chưa |
 | 6 | Mốc thời gian từng chữ, phụ đề cụm ngắn kiểu TikTok | chưa |
 | 7 | Hiệu ứng chữ karaoke, hiện dần | chưa |
-| 8 | Tự cắt khoảng lặng | chưa |
+| 8 | Tự cắt khoảng lặng | xong: lệnh `keepSpans`, dò tiếng nói bằng Silero, `clips.cutSilences` cho API và Trợ lý, nút trong Thuộc tính › Âm thanh |
 
 **Hoãn:** cập nhật lên upstream sau 0.2.12. Upstream đã thay mô hình dự án bằng `concat-doc`, nên phải chuyển live mode và Trợ lý sang mô hình mới. Việc này làm thành một đợt riêng.
 
