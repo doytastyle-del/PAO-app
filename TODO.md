@@ -14,10 +14,10 @@
 
 | # | Việc | Trạng thái |
 |---|---|---|
-| 1 | Giọng đọc tiếng Việt: Piper và Mimic 3, ghi rõ giấy phép từng giọng | đang làm |
-| 2 | Chuẩn hoá văn bản tiếng Việt trước khi đọc | đang làm |
-| 3 | Whisper large-v3-turbo, mặc định phụ đề `vi` | chưa |
-| 4 | Font và mẫu chữ đủ dấu tiếng Việt | chưa |
+| 1 | Giọng đọc tiếng Việt: Piper và Mimic 3, ghi rõ giấy phép từng giọng | xong; mặc định Piper (sai 15% từ, Mimic 3 sai 41%); chỉ Mac Apple silicon và Linux |
+| 2 | Chuẩn hoá văn bản tiếng Việt trước khi đọc | xong (`vi_text`) |
+| 3 | Whisper large-v3-turbo, mặc định phụ đề `vi` | xong; turbo sai 7,5% từ trên FLEURS tiếng Việt, `small` sai khoảng 25% |
+| 4 | Font và mẫu chữ đủ dấu tiếng Việt | xong: 4 font OFL, mượn font theo cả từ, kệ 7 mẫu "Tiếng Việt" |
 | 5 | Đọc hàng loạt phụ đề thành giọng | chưa |
 | 6 | Mốc thời gian từng chữ, phụ đề cụm ngắn kiểu TikTok | chưa |
 | 7 | Hiệu ứng chữ karaoke, hiện dần | chưa |
