@@ -16,6 +16,7 @@ use serde::Serialize;
 use crate::projects;
 
 /// A video stream, as the UI sees it.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct VideoStreamInfo {
@@ -42,6 +43,7 @@ pub struct VideoStreamInfo {
 }
 
 /// An audio stream, as the UI sees it.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioStreamInfo {
@@ -84,6 +86,7 @@ impl AudioStreamInfo {
 }
 
 /// What [`probe`] hands back.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct MediaSummary {
@@ -500,7 +503,11 @@ fn read_through(
     height: u32,
     tiles: &mut [Option<Frame>],
 ) -> Result<(), String> {
-    let mut options = DecodeOptions::default().scaled_to(width, height);
+    // Tiles a few dozen pixels high: a frame or two from the instant and
+    // no deblocking are invisible there, and halve the work of the pass.
+    let mut options = DecodeOptions::default()
+        .scaled_to(width, height)
+        .at_a_glance();
     if from > 0.0 {
         options = options.starting_at(Rational::approximate(from).unwrap_or(Rational::ZERO));
     }
@@ -874,6 +881,25 @@ fn poster_moments(project: &str) -> Result<Vec<(String, f64)>, String> {
         return Err("nothing on the timeline to preview".to_owned());
     }
     Ok(moments)
+}
+
+/// The picture a freeze of clip `clip_id` holds: the frame `seconds` into
+/// the video at `path`, 1280 across, written as a JPEG into project
+/// `project`'s cache and probed the way an import is - what
+/// `Command::FreezeFrame` takes as its `still`. The window and the API both
+/// freeze through this, so a hold looks the same from either.
+pub fn freeze_still(
+    project: &str,
+    path: &str,
+    clip_id: &str,
+    seconds: f64,
+) -> Result<concat_project::commands::NewMedia, String> {
+    let frame = still_at(path, seconds, 1280)?;
+    let bytes = concat_media::jpeg(&frame, 4).map_err(|error| error.to_string())?;
+    let key = format!("freeze-{clip_id}-{}.jpg", (seconds * 1000.0).round() as i64);
+    write_artwork(project, &key, &bytes)?;
+    let file = artwork_file(project, &key)?;
+    Ok(probe(&file.to_string_lossy())?.to_new_media())
 }
 
 /// One frame of `path` at `seconds`, scaled to `width` across with the

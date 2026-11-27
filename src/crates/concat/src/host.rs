@@ -6,7 +6,9 @@
 //!
 //! Slint's models and properties may only be touched on the event-loop
 //! thread. Everything slow - probes, decodes, renders, downloads - runs on
-//! its own thread through [`spawn`], and hands its result back with
+//! a worker through [`spawn`], [`spawn_long`] or [`spawn_save`] - one lane
+//! each for the monitor's work, the long jobs and the saves, so none waits
+//! behind another - and hands its result back with
 //! `slint::invoke_from_event_loop`, where [`Shell::with`] reaches the window
 //! and its state again. The state itself never leaves the event-loop thread,
 //! which is why it can live in a plain `RefCell` with no lock.
@@ -16,6 +18,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use concat_host::export::Exporter;
+use concat_host::jobs::sched;
 pub use concat_host::media::{strip_window, window_span, window_start};
 use concat_host::playback::{Playback, PlaybackEvents};
 use concat_host::preview::Monitor;
@@ -38,10 +41,10 @@ pub struct Host {
     pub exporter: Exporter,
     /// whisper.cpp, and its model downloads.
     pub transcriber: Arc<Transcriber>,
-    /// Kokoro, and its model downloads.
+    /// Text to speech, and its model downloads.
     pub speech: Arc<Speech>,
     /// Titles painted to pictures, and the cache of them.
-    pub titles: concat_host::Titles,
+    pub titles: Arc<concat_host::Titles>,
     /// The cutout models, and the masks they find for the project's media.
     pub cutouts: Arc<concat_host::Cutouts>,
     /// The stabilization analysis, and the camera movement it measures.
@@ -69,8 +72,8 @@ impl Host {
     pub fn start(gpu: Option<Gpu>) -> Result<Host, String> {
         let dirs = AppDirs::locate()?;
         let _ = std::fs::create_dir_all(&dirs.config);
-        Ok(Host {
-            titles: concat_host::Titles::new(&dirs),
+        let host = Host {
+            titles: Arc::new(concat_host::Titles::new(&dirs)),
             cutouts: Arc::new(concat_host::Cutouts::new(&dirs.data)),
             stabilizers: Arc::new(concat_host::Stabilizers::new()),
             brushes: Arc::new(concat_host::Brushes::new(&dirs.data)),
@@ -79,7 +82,9 @@ impl Host {
             dirs,
             playback: Playback::start(Arc::new(Events))?,
             monitor: match gpu {
-                Some(gpu) => Monitor::with_gpu(gpu.device, gpu.queue),
+                Some(gpu) => {
+                    Monitor::with_gpu_watching(gpu.device, gpu.queue, gpu.lost, gpu.uncaught)
+                }
                 None => Monitor::new(),
             },
             exporter: Exporter::new(),
@@ -87,7 +92,11 @@ impl Host {
             speech: Arc::new(Speech::new()),
             server: None,
             open_projects: concat_api::OpenProjects::default(),
-        })
+        };
+        // Every effect's pipeline, compiled while the window opens rather
+        // than at the first frame each effect draws.
+        host.monitor.warm_shaders();
+        Ok(host)
     }
 }
 
@@ -143,53 +152,285 @@ impl Shell {
     }
 }
 
-/// The workers every background job runs on: a few threads kept for the
-/// life of the process, fed from one queue. A thread per job was a thread
-/// per monitor frame, thirty a second during playback.
-fn workers() -> &'static std::sync::mpsc::Sender<Box<dyn FnOnce() + Send>> {
-    static WORKERS: std::sync::OnceLock<std::sync::mpsc::Sender<Box<dyn FnOnce() + Send>>> =
-        std::sync::OnceLock::new();
-    WORKERS.get_or_init(|| {
-        let (sender, receiver) = std::sync::mpsc::channel::<Box<dyn FnOnce() + Send>>();
-        let receiver = std::sync::Arc::new(std::sync::Mutex::new(receiver));
-        // Three: the monitor's frame, its prefetch, and whatever thumbnail
-        // or analysis is running, without any of them queuing behind the
-        // others.
-        for index in 0..3 {
-            let receiver = std::sync::Arc::clone(&receiver);
-            std::thread::Builder::new()
-                .name(format!("concat-worker-{index}"))
-                .spawn(move || {
-                    loop {
-                        let job = receiver
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner())
-                            .recv();
-                        match job {
-                            Ok(job) => job(),
-                            Err(_) => return,
-                        }
-                    }
-                })
-                .expect("a worker thread");
+// ── the worker lanes ──
+//
+// Background work runs on threads kept for the life of the process: a
+// thread per job was a thread per monitor frame, thirty a second during
+// playback. It comes in lanes, so one kind of work can never sit in a
+// queue behind another:
+//
+//   - the frame's: the monitor's frame and its refine ([`spawn_frame`]);
+//   - the short jobs the window is waiting on - a probe, a picked colour,
+//     a list of fonts, the hand-off of the frames ahead of the playhead
+//     ([`spawn`], [`spawn_in_project`], [`spawn_detached`]);
+//   - the long jobs: everything that takes seconds to minutes - an export,
+//     a merge, captions, speech, cutouts, stabilization, Enhance, reverse,
+//     voice isolation, the Smart brush, a download ([`spawn_long`],
+//     [`spawn_long_in_project`]);
+//   - the save lane: the project's saves, one thread, where a save waiting
+//     its turn is replaced by a newer one of the same project
+//     ([`spawn_save`]).
+//
+// These were one queue on three threads. Remove background, Stabilize and
+// Captions together took all three: the monitor froze, and the autosave
+// queued behind them for minutes, so a crash then lost every edit since
+// the last save (audit 2026-11-15, A1). Three lanes of this file's own
+// were the stopgap; the first three are now the process's scheduler's,
+// which the API's exports share, sized to the machine's cores and memory.
+// The save's thread stays this file's: it is the one thing that must run
+// whatever else does, and nothing about it needed to change.
+
+/// Hands `run` to the process's scheduler on `lane`, named `what` - the
+/// type of the closure the caller handed in, which names the function that
+/// asked - for the log.
+///
+/// The monitor's frames have a lane of their own, the short jobs the
+/// window waits on go among the file and network work, and the long ones
+/// among the analyses: the scheduler sizes each to the machine and is the
+/// one place that knows how much of it is in use (see
+/// `concat_host::jobs::scheduler`). The save keeps its own thread, below.
+///
+/// `project` is the project epoch a job belongs to, when it is a
+/// project's: the scheduler then knows whose it is, and a job still
+/// waiting its turn when that project closes is let go without running
+/// (see [`next_project_epoch`]).
+fn submit(
+    lane: sched::Lane,
+    what: &'static str,
+    project: Option<u64>,
+    run: impl FnOnce() + Send + 'static,
+) {
+    let scheduler = concat_host::jobs::scheduler();
+    // A long job that finds every worker busy shows no progress while it
+    // waits, and the log is where a report of one "stuck at 0%" is read.
+    if lane == sched::Lane::Background {
+        let workers = scheduler.budget().lane(lane).workers;
+        if scheduler.load()[lane.index()].running >= workers {
+            log::info!("host: {what} waits its turn: all {workers} long-job workers are busy");
         }
-        sender
-    })
+    }
+    let mut job = sched::Job::infallible(lane, move |_| run()).label(what);
+    if let Some(epoch) = project {
+        job = job.owner(sched::Owner(epoch));
+    }
+    // An export has the cores the scheduler grants the foreground: it
+    // fans out over them itself, and the jobs under it wait their turn
+    // rather than take a share from it.
+    if lane == sched::Lane::Foreground {
+        job = job.wide();
+    }
+    let ticket = scheduler.submit_then(job, |_| {});
+    if let Some(sched::End::Refused(why)) = ticket.end() {
+        log::error!("host: {what} was not taken on ({why:?}); it will not run");
+    }
 }
 
-/// Runs `work` on a worker with nothing to report: a prefetch, a warm-up.
+fn save_lane() -> &'static SaveLane {
+    static LANE: std::sync::OnceLock<SaveLane> = std::sync::OnceLock::new();
+    LANE.get_or_init(|| SaveLane::start("concat-save"))
+}
+
+/// A save waiting on the save lane.
+struct SaveJob {
+    /// The project it writes; a newer save of the same one replaces it.
+    key: String,
+    /// Whether the save is to be said when it lands. A Save that is
+    /// replaced by an autosave before it runs is still said.
+    announce: bool,
+    run: Box<dyn FnOnce(bool) + Send>,
+}
+
+/// One thread that writes the projects, and the saves waiting for it.
+///
+/// One thread, so no two saves ever write at once, of one project or of
+/// two, and a save never waits behind anything but another save. A save
+/// waiting its turn is replaced by a newer one of the same project in its
+/// place in the line, so they never pile up behind a slow disk: only the
+/// newest snapshot is worth writing, and [`projects::save_ordered`] would
+/// skip the older ones anyway. What was asked of a replaced save - to be
+/// said - passes to the one that replaces it.
+///
+/// [`projects::save_ordered`]: concat_host::projects::save_ordered
+struct SaveLane {
+    shared: Arc<SaveQueue>,
+}
+
+#[derive(Default)]
+struct SaveQueue {
+    waiting: std::sync::Mutex<SaveLine>,
+    ready: std::sync::Condvar,
+}
+
+#[derive(Default)]
+struct SaveLine {
+    jobs: std::collections::VecDeque<SaveJob>,
+    /// Set when the lane is dropped - only in tests; the process's own
+    /// lasts as long as it does - so its thread ends once the line is empty.
+    closed: bool,
+}
+
+impl SaveLane {
+    fn start(name: &'static str) -> SaveLane {
+        let shared = Arc::new(SaveQueue::default());
+        let queue = Arc::clone(&shared);
+        std::thread::Builder::new()
+            .name(name.to_owned())
+            .spawn(move || {
+                loop {
+                    let job = {
+                        let mut line = queue
+                            .waiting
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        loop {
+                            if let Some(job) = line.jobs.pop_front() {
+                                break job;
+                            }
+                            if line.closed {
+                                return;
+                            }
+                            line = queue
+                                .ready
+                                .wait(line)
+                                .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        }
+                    };
+                    (job.run)(job.announce);
+                }
+            })
+            .expect("the save thread");
+        SaveLane { shared }
+    }
+
+    /// Queues a save of `key`, or puts it in the place of the one of `key`
+    /// still waiting.
+    fn submit(&self, key: String, announce: bool, run: Box<dyn FnOnce(bool) + Send>) {
+        let mut line = self
+            .shared
+            .waiting
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(waiting) = line.jobs.iter_mut().find(|job| job.key == key) {
+            waiting.announce |= announce;
+            waiting.run = run;
+        } else {
+            line.jobs.push_back(SaveJob { key, announce, run });
+        }
+        self.shared.ready.notify_one();
+    }
+}
+
+impl Drop for SaveLane {
+    fn drop(&mut self) {
+        self.shared
+            .waiting
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .closed = true;
+        self.shared.ready.notify_one();
+    }
+}
+
+/// Runs `work` on the interactive lane with nothing to report: the frames
+/// ahead of the playhead. Never for anything slow; see [`spawn_long`].
 pub fn spawn_detached(work: impl FnOnce() + Send + 'static) {
-    let _ = workers().send(Box::new(work));
+    submit(
+        sched::Lane::Io,
+        std::any::type_name_of_val(&work),
+        None,
+        work,
+    );
 }
 
-/// Runs `work` on a worker, then `then` on the event-loop thread with the
-/// result, the state and the window - followed by a full publish, so a
-/// completion never has to remember to redraw.
+/// Runs `work` on the interactive lane, then `then` on the event-loop
+/// thread with the result, the state and the window - followed by a full
+/// publish, so a completion never has to remember to redraw.
+///
+/// For short work the window is waiting on: the lane is the monitor's, and
+/// a job that holds one of its threads for seconds holds up the picture.
+/// Anything that can take that long goes through [`spawn_long`].
 pub fn spawn<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
     then: impl FnOnce(&mut Studio, &App, &Models, T) + Send + 'static,
 ) {
-    spawn_detached(move || deliver(None, work(), then));
+    let what = std::any::type_name_of_val(&work);
+    submit(sched::Lane::Io, what, None, move || {
+        deliver(None, work(), then)
+    });
+}
+
+/// [`spawn`] on the long lane: for work that takes seconds or minutes - a
+/// download, a template's copy of its media - and so must not hold a
+/// thread the monitor's frames need.
+pub fn spawn_long<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+    then: impl FnOnce(&mut Studio, &App, &Models, T) + Send + 'static,
+) {
+    let what = std::any::type_name_of_val(&work);
+    submit(sched::Lane::Background, what, None, move || {
+        deliver(None, work(), then)
+    });
+}
+
+/// [`spawn_long`] for an export: on the scheduler's foreground lane, ahead
+/// of the analyses and across the cores that lane is granted, where it
+/// used to be one long job among them. The person is waiting for it, and
+/// two things that each use every core side by side finish neither sooner.
+/// Not a project's: an export goes on writing its file when the project
+/// that started it is closed.
+pub fn spawn_export<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+    then: impl FnOnce(&mut Studio, &App, &Models, T) + Send + 'static,
+) {
+    let what = std::any::type_name_of_val(&work);
+    submit(sched::Lane::Foreground, what, None, move || {
+        deliver(None, work(), then)
+    });
+}
+
+/// [`spawn_in_project`] on the long lane: a merge, captions, speech, an
+/// analysis or a render of the open project's media.
+pub fn spawn_long_in_project<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+    then: impl FnOnce(&mut Studio, &App, &Models, T) + Send + 'static,
+) {
+    let epoch = project_epoch();
+    let what = std::any::type_name_of_val(&work);
+    submit(sched::Lane::Background, what, Some(epoch), move || {
+        deliver(Some(epoch), work(), then)
+    });
+}
+
+/// Runs a save of the project at `key` on the save lane, then `then` with
+/// its result and whether it is to be said, and `publish` after - both
+/// only while that project is still the open one, like
+/// [`spawn_in_project_publishing`].
+///
+/// A save still waiting when a newer one of the same project comes is
+/// replaced by it: its `work` and its `then` are dropped, and the newer
+/// one is said if either was to be. `work` must therefore write a
+/// snapshot taken when the save was asked for, never read the document
+/// when it runs.
+pub fn spawn_save<T: Send + 'static>(
+    key: String,
+    announce: bool,
+    work: impl FnOnce() -> T + Send + 'static,
+    then: impl FnOnce(&mut Studio, &App, &Models, T, bool) + Send + 'static,
+    publish: impl FnOnce(&Studio, &App, &Models) + Send + 'static,
+) {
+    let epoch = project_epoch();
+    save_lane().submit(
+        key,
+        announce,
+        Box::new(move |announce| {
+            deliver_then(
+                Some(epoch),
+                work(),
+                move |studio, app, models, result| then(studio, app, models, result, announce),
+                publish,
+            );
+        }),
+    );
 }
 
 /// The project the window is on, counted up at every open and close. A
@@ -204,9 +445,21 @@ pub fn project_epoch() -> u64 {
     PROJECT_EPOCH.load(std::sync::atomic::Ordering::Acquire)
 }
 
-/// Starts the next project epoch: a project opened or closed.
+/// Starts the next project epoch: a project opened or closed. The jobs
+/// of the one that ended are told so. One still waiting its turn never
+/// runs - a queue of analyses for a project the person has left used to
+/// run to its end, each result thrown away as it landed - and one already
+/// running goes on until it next looks, its result dropped in [`deliver`]
+/// as before.
 pub fn next_project_epoch() {
-    PROJECT_EPOCH.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    let ended = PROJECT_EPOCH.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    let told = concat_host::jobs::scheduler().cancel_owner(sched::Owner(ended));
+    if !told.is_empty() {
+        log::info!(
+            "host: {} job(s) of the project that closed were told to stop",
+            told.len()
+        );
+    }
 }
 
 /// Whether a result made in `epoch` concerns a project no longer open.
@@ -217,13 +470,33 @@ fn stale(epoch: Option<u64>) -> bool {
 /// [`spawn`] for work that belongs to the open project: `then` runs only
 /// while that project is still the open one, and is dropped otherwise.
 /// Work that is not a project's - a poster for the launch screen, a model
-/// download - goes through [`spawn`] and is always delivered.
+/// download - goes through [`spawn`] or [`spawn_long`] and is always
+/// delivered. On the interactive lane, like [`spawn`]; long work of the
+/// project's goes through [`spawn_long_in_project`].
 pub fn spawn_in_project<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
     then: impl FnOnce(&mut Studio, &App, &Models, T) + Send + 'static,
 ) {
     let epoch = project_epoch();
-    spawn_detached(move || deliver(Some(epoch), work(), then));
+    let what = std::any::type_name_of_val(&work);
+    submit(sched::Lane::Io, what, Some(epoch), move || {
+        deliver(Some(epoch), work(), then)
+    });
+}
+
+/// [`spawn_in_project`] with the publish after `then` chosen by the caller:
+/// for work whose result touches one corner of the window, where a whole
+/// publish would be all cost.
+pub fn spawn_in_project_publishing<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+    then: impl FnOnce(&mut Studio, &App, &Models, T) + Send + 'static,
+    publish: impl FnOnce(&Studio, &App, &Models) + Send + 'static,
+) {
+    let epoch = project_epoch();
+    let what = std::any::type_name_of_val(&work);
+    submit(sched::Lane::Io, what, Some(epoch), move || {
+        deliver_then(Some(epoch), work(), then, publish)
+    });
 }
 
 /// [`spawn_in_project`] for the monitor's frames. While playback runs a
@@ -238,7 +511,8 @@ pub fn spawn_frame<T: Send + 'static>(
 ) {
     use std::sync::atomic::{AtomicBool, Ordering};
     let epoch = project_epoch();
-    spawn_detached(move || {
+    let what = std::any::type_name_of_val(&work);
+    let run = move || {
         let toasted = Arc::new(AtomicBool::new(false));
         let noted = Arc::clone(&toasted);
         deliver_then(
@@ -257,7 +531,8 @@ pub fn spawn_frame<T: Send + 'static>(
                 }
             },
         );
-    });
+    };
+    submit(sched::Lane::Frame, what, Some(epoch), run);
 }
 
 /// Hands a worker's result to the event-loop thread: `then` with the state
@@ -400,7 +675,7 @@ pub fn pick_files_then(
     filter: Option<(String, &'static [&'static str])>,
     then: impl FnOnce(&mut Studio, &App, &Models, Vec<std::path::PathBuf>) + Send + 'static,
 ) {
-    if cfg!(any(target_os = "android", target_os = "ios")) {
+    if cfg!(target_os = "ios") {
         let _ = slint::invoke_from_event_loop(move || {
             let filter = filter.as_ref().map(|(name, list)| (name.as_str(), *list));
             crate::platform::pick_files_async(&title, filter, move |paths| {
@@ -862,5 +1137,315 @@ mod epoch_tests {
             "the project it was made in has closed"
         );
         assert!(!super::stale(Some(super::project_epoch())));
+    }
+}
+
+#[cfg(test)]
+mod lane_tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc;
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    /// What "at once" is in these tests: far more than a job on an idle
+    /// thread takes to start, far less than the minutes a save waited.
+    const PROMPTLY: Duration = Duration::from_secs(1);
+
+    /// Held by each test that fills the long jobs' workers: they are the
+    /// process's, so two such tests at once each hold some and neither
+    /// ever sees them all as its own.
+    static WORKERS: Mutex<()> = Mutex::new(());
+
+    /// The bug: every long job running took a worker the monitor's frames
+    /// and the autosave needed. With every long-job worker held - and jobs
+    /// more waiting behind them - a frame, a short job and a save still
+    /// run at once.
+    #[test]
+    fn a_frame_and_a_save_run_at_once_with_the_long_jobs_full() {
+        use concat_host::jobs::sched::Lane;
+        let _turn = WORKERS.lock().unwrap_or_else(|held| held.into_inner());
+        let workers = concat_host::jobs::scheduler()
+            .budget()
+            .lane(Lane::Background)
+            .workers;
+        let (release, held) = mpsc::channel::<()>();
+        let held = Arc::new(Mutex::new(held));
+        let started = Arc::new(AtomicUsize::new(0));
+        let blockers = workers + 2;
+        for _ in 0..blockers {
+            let held = Arc::clone(&held);
+            let started = Arc::clone(&started);
+            super::submit(
+                Lane::Background,
+                "a long job that does not end",
+                None,
+                move || {
+                    started.fetch_add(1, Ordering::SeqCst);
+                    let _ = held.lock().expect("the gate").recv();
+                },
+            );
+        }
+        let waited = Instant::now();
+        while started.load(Ordering::SeqCst) < workers {
+            assert!(
+                waited.elapsed() < Duration::from_secs(10),
+                "the long jobs' workers never filled"
+            );
+            std::thread::yield_now();
+        }
+        assert_eq!(
+            started.load(Ordering::SeqCst),
+            workers,
+            "every long-job worker is held and the jobs after them wait"
+        );
+
+        let asked = Instant::now();
+        let (frame_done, frame) = mpsc::channel();
+        super::submit(Lane::Frame, "a monitor frame", None, move || {
+            let _ = frame_done.send(());
+        });
+        let (short_done, short) = mpsc::channel();
+        super::submit(Lane::Io, "a short job", None, move || {
+            let _ = short_done.send(());
+        });
+        let (save_done, save) = mpsc::channel();
+        super::save_lane().submit(
+            "lane-test-project".to_owned(),
+            false,
+            Box::new(move |_| {
+                let _ = save_done.send(());
+            }),
+        );
+        let frame = frame.recv_timeout(PROMPTLY);
+        let short = short.recv_timeout(PROMPTLY);
+        let save = save.recv_timeout(PROMPTLY);
+        let took = asked.elapsed();
+
+        // Let the long jobs go before asserting, so a failure here does not
+        // leave their workers held for the tests after it.
+        for _ in 0..blockers {
+            let _ = release.send(());
+        }
+        assert!(frame.is_ok(), "the frame waited behind the long jobs");
+        assert!(short.is_ok(), "the short job waited behind the long jobs");
+        assert!(save.is_ok(), "the save waited behind the long jobs");
+        assert!(took < PROMPTLY, "all three ran in {took:?}");
+    }
+
+    /// A project's job still waiting its turn when the project closes
+    /// never runs; one that belongs to no project does.
+    #[test]
+    fn a_closed_projects_waiting_jobs_never_run() {
+        use concat_host::jobs::sched::Lane;
+        let _turn = WORKERS.lock().unwrap_or_else(|held| held.into_inner());
+        let workers = concat_host::jobs::scheduler()
+            .budget()
+            .lane(Lane::Background)
+            .workers;
+        // Every long-job worker held, so what is asked next waits.
+        let (release, held) = mpsc::channel::<()>();
+        let held = Arc::new(Mutex::new(held));
+        let started = Arc::new(AtomicUsize::new(0));
+        for _ in 0..workers {
+            let held = Arc::clone(&held);
+            let started = Arc::clone(&started);
+            super::submit(
+                Lane::Background,
+                "a long job that holds a worker",
+                None,
+                move || {
+                    started.fetch_add(1, Ordering::SeqCst);
+                    let _ = held.lock().expect("the gate").recv();
+                },
+            );
+        }
+        let waited = Instant::now();
+        while started.load(Ordering::SeqCst) < workers {
+            assert!(
+                waited.elapsed() < Duration::from_secs(10),
+                "the workers never filled"
+            );
+            std::thread::yield_now();
+        }
+
+        let (ran, which) = mpsc::channel();
+        let theirs = ran.clone();
+        let project = super::project_epoch();
+        super::submit(
+            Lane::Background,
+            "the closed project's job",
+            Some(project),
+            move || {
+                let _ = theirs.send("the project's");
+            },
+        );
+        super::submit(Lane::Background, "nobody's job", None, move || {
+            let _ = ran.send("nobody's");
+        });
+        super::next_project_epoch();
+        for _ in 0..workers {
+            let _ = release.send(());
+        }
+        assert_eq!(which.recv_timeout(PROMPTLY * 5), Ok("nobody's"));
+        assert!(
+            which.recv_timeout(Duration::from_millis(200)).is_err(),
+            "the closed project's job ran"
+        );
+    }
+
+    /// One run of a save job: which project, which of its snapshots, and
+    /// whether it was to be said.
+    type Ran = (String, u32, bool);
+
+    /// A save job that records itself and how many saves were running
+    /// beside it.
+    fn recording(
+        key: &str,
+        number: u32,
+        ran: &Arc<Mutex<Vec<Ran>>>,
+        running: &Arc<AtomicUsize>,
+        most: &Arc<AtomicUsize>,
+        hold: Duration,
+    ) -> Box<dyn FnOnce(bool) + Send> {
+        let (key, ran, running, most) = (
+            key.to_owned(),
+            Arc::clone(ran),
+            Arc::clone(running),
+            Arc::clone(most),
+        );
+        Box::new(move |announce| {
+            let now = running.fetch_add(1, Ordering::SeqCst) + 1;
+            most.fetch_max(now, Ordering::SeqCst);
+            std::thread::sleep(hold);
+            ran.lock()
+                .expect("the record")
+                .push((key, number, announce));
+            running.fetch_sub(1, Ordering::SeqCst);
+        })
+    }
+
+    /// Saves asked for while one is writing do not pile up: the waiting
+    /// one of a project is replaced by the newest, in its place in the
+    /// line, a Save replaced by an autosave is still said, and another
+    /// project's save keeps its own turn.
+    #[test]
+    fn a_waiting_save_is_replaced_by_the_newest_of_its_project() {
+        let lane = super::SaveLane::start("concat-save-test");
+        let ran = Arc::new(Mutex::new(Vec::new()));
+        let (running, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+
+        // The first save holds the thread until it is let go, so the ones
+        // after it are all waiting together.
+        let (writing, wrote) = mpsc::channel::<()>();
+        let (release, gate) = mpsc::channel::<()>();
+        let first = recording("a", 1, &ran, &running, &most, Duration::ZERO);
+        lane.submit(
+            "a".to_owned(),
+            false,
+            Box::new(move |announce| {
+                let _ = writing.send(());
+                let _ = gate.recv();
+                first(announce);
+            }),
+        );
+        wrote.recv_timeout(PROMPTLY).expect("the first save starts");
+
+        let job = |key: &str, number| recording(key, number, &ran, &running, &most, Duration::ZERO);
+        lane.submit("a".to_owned(), true, job("a", 2));
+        lane.submit("b".to_owned(), false, job("b", 1));
+        for number in 3..=6 {
+            lane.submit("a".to_owned(), false, job("a", number));
+        }
+        let _ = release.send(());
+
+        let waited = Instant::now();
+        while ran.lock().expect("the record").len() < 3 && waited.elapsed() < PROMPTLY * 5 {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        // Long enough for a save that should not run to have run.
+        std::thread::sleep(Duration::from_millis(50));
+        let ran = ran.lock().expect("the record").clone();
+        assert_eq!(
+            ran,
+            vec![
+                ("a".to_owned(), 1, false),
+                ("a".to_owned(), 6, true),
+                ("b".to_owned(), 1, false),
+            ],
+            "the newest of a, in the place of the first waiting, and said; b in its turn"
+        );
+        assert_eq!(most.load(Ordering::SeqCst), 1, "never two saves at once");
+    }
+
+    /// Saves asked for far faster than they are written: never two at
+    /// once, each project's in the order they were asked for, the last of
+    /// each written, and fewer writes than asks.
+    #[test]
+    fn saves_asked_for_faster_than_they_write_keep_the_newest() {
+        let lane = super::SaveLane::start("concat-save-stress");
+        let ran = Arc::new(Mutex::new(Vec::new()));
+        let (running, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let keys = ["a", "b", "c"];
+        let asks = 300u32;
+        for number in 1..=asks {
+            let key = keys[number as usize % keys.len()];
+            lane.submit(
+                key.to_owned(),
+                false,
+                recording(key, number, &ran, &running, &most, Duration::from_millis(1)),
+            );
+        }
+        let last: Vec<u32> = keys
+            .iter()
+            .map(|key| {
+                (1..=asks)
+                    .filter(|number| keys[*number as usize % keys.len()] == *key)
+                    .max()
+                    .expect("every key is asked for")
+            })
+            .collect();
+
+        let waited = Instant::now();
+        loop {
+            let done = {
+                let ran = ran.lock().expect("the record");
+                keys.iter().zip(&last).all(|(key, newest)| {
+                    ran.iter()
+                        .any(|(ran_key, number, _)| ran_key == key && number == newest)
+                })
+            };
+            if done {
+                break;
+            }
+            assert!(
+                waited.elapsed() < Duration::from_secs(10),
+                "the newest save of every project lands"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        let ran = ran.lock().expect("the record").clone();
+        assert_eq!(most.load(Ordering::SeqCst), 1, "never two saves at once");
+        for (key, newest) in keys.iter().zip(&last) {
+            let numbers: Vec<u32> = ran
+                .iter()
+                .filter(|(ran_key, _, _)| ran_key == key)
+                .map(|(_, number, _)| *number)
+                .collect();
+            assert!(
+                numbers.windows(2).all(|pair| pair[0] < pair[1]),
+                "{key}'s saves ran in the order they were asked for: {numbers:?}"
+            );
+            assert_eq!(
+                numbers.last(),
+                Some(newest),
+                "{key}'s newest is the last written"
+            );
+        }
+        assert!(
+            ran.len() < asks as usize,
+            "the waiting saves were replaced, not each written: {} of {asks}",
+            ran.len()
+        );
     }
 }

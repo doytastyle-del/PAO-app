@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+// SPDX-FileCopyrightText: 2026 Jareer Abdullah
 
 //! Taking a video's sound out onto its own lane, and putting it back.
 //!
@@ -75,9 +75,7 @@ pub(super) fn apply(
                             let id = mint.next("t");
                             timeline.tracks.push(Track {
                                 id: id.clone(),
-                                visible: true,
-                                muted: false,
-                                extra: Default::default(),
+                                ..Track::default()
                             });
                             id
                         }

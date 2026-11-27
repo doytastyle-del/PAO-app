@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+// SPDX-FileCopyrightText: 2026 Jareer Abdullah
 
 //! Where the app keeps what belongs to this machine rather than to a
 //! project: the recents list, remembered settings, downloaded models.
@@ -21,12 +21,16 @@
 
 use std::path::{Path, PathBuf};
 
-/// The app identifier, which is also the folder name everywhere.
-pub const IDENTIFIER: &str = "org.standalones.concat";
+/// The app identifier, which is also the folder name everywhere. Every
+/// release so far has used it; a phone treats a new one as another app,
+/// so it changes only with a domain of the project's own behind it.
+pub const IDENTIFIER: &str = "app.concat.editor";
 
-/// The identifier every build before 2026-10-26 used, whose folders
-/// [`adopt`] moves to [`IDENTIFIER`]'s on first start.
-const FORMER_IDENTIFIER: &str = "app.concat.editor";
+/// The identifier builds of `main` used between 2026-10-26 and
+/// 2026-11-04, never released. Those builds moved the folder to it and
+/// left a link at the old name, which [`IDENTIFIER`] now finds again;
+/// [`adopt`] moves the folder back where there is no link.
+const FORMER_IDENTIFIER: &str = "org.standalones.concat";
 
 /// The app's own directories on this machine.
 #[derive(Clone, Debug)]
@@ -97,6 +101,13 @@ impl AppDirs {
             config: root.to_path_buf(),
             data: root.to_path_buf(),
         }
+    }
+
+    /// The effect packages and looks the user imported, each in a folder
+    /// of its own. Read by the window, and by every process that draws
+    /// the edit apart from it: an export's worker, an agent's server.
+    pub fn effects(&self) -> PathBuf {
+        self.config.join("effects")
     }
 
     /// Where what the user made and cannot download again is kept - the

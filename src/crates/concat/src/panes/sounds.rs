@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+// SPDX-FileCopyrightText: 2026 Jareer Abdullah
 
 //! The library's Audio page (#60): the user's own sounds, kept across
 //! projects.
@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+use concat_core::Halt;
 use concat_host::sounds::{self, Catalogue, Library, Sound};
 use concat_project::Command;
 use slint::SharedString;
@@ -89,7 +90,7 @@ pub enum SoundsMsg {
     /// A Concat sound's download, how far.
     Fetching(String, f32),
     /// A Concat sound's download is done.
-    Fetched(String, Result<PathBuf, String>),
+    Fetched(String, Result<PathBuf, Halt>),
 }
 
 /// The page's state.
@@ -153,7 +154,7 @@ impl SoundsPane {
                 if self.concat != ConcatState::Ready {
                     self.concat = ConcatState::Loading;
                 }
-                crate::host::spawn(
+                crate::host::spawn_long(
                     move || sounds::fetch_catalogue(&dirs),
                     |studio, _, _, result| {
                         studio.handle(Msg::Sounds(SoundsMsg::ConcatLoaded(result)));
@@ -167,7 +168,9 @@ impl SoundsPane {
                 }
                 Ok(None) => self.concat = ConcatState::Soon,
                 Err(error) => {
-                    log::info!("sounds: the Concat list could not be fetched: {error}");
+                    log::warn!(
+                        "network: wanted Concat's sound list and could not fetch it: {error}; the Audio page shows what it had, or says it is offline"
+                    );
                     // A list already on screen stays: the refresh failed,
                     // not the shelf.
                     if self.concat != ConcatState::Ready {
@@ -200,8 +203,8 @@ impl SoundsPane {
                             studio.place_sound(&name, &path, track_id, start);
                         }
                     },
-                    Err(error) if error == "cancelled" => {}
-                    Err(error) => {
+                    Err(Halt::Cancelled) => {}
+                    Err(Halt::Failed(error)) => {
                         studio.notify(&tf("sounds.downloadFailed", &[&name, &error]), true);
                     }
                 }
@@ -217,7 +220,7 @@ impl SoundsPane {
                 }
                 self.importing = true;
                 let dir = self.library.dir.clone();
-                crate::host::spawn(
+                crate::host::spawn_long(
                     move || {
                         taken
                             .iter()
@@ -332,7 +335,7 @@ impl SoundsPane {
         self.fetching.insert(card.to_owned(), (0.0, then));
         let cancel = Arc::clone(&self.cancel);
         let (key, done) = (card.to_owned(), card.to_owned());
-        crate::host::spawn(
+        crate::host::spawn_long(
             move || {
                 sounds::fetch_sound(&dirs, &sound, &cancel, &mut |received, total| {
                     if total > 0 {

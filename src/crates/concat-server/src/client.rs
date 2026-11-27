@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+// SPDX-FileCopyrightText: 2026 Jareer Abdullah
 
 //! The other end of [`crate::json`]: a blocking JSON-RPC line client, for a
 //! process that drives a running server - the MCP adapter going through
@@ -143,7 +143,7 @@ mod tests {
         let wrong = Client::connect(address, "not the token, not at all", Duration::from_secs(5));
         assert!(wrong.is_err());
         let mut client =
-            Client::connect(address, server.token(), Duration::from_secs(5)).expect("in");
+            Client::connect(address, &server.token(), Duration::from_secs(5)).expect("in");
         let version = client.call(&Request::Version).expect("answers");
         assert_eq!(version["apiVersion"], concat_api::API_VERSION);
         let location = scratch.path().to_string_lossy().into_owned();

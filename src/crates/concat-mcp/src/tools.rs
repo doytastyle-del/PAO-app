@@ -306,6 +306,12 @@ pub fn catalogue() -> Vec<Tool> {
             "moveClips",
         ),
         command(
+            "clips_move_to_new_lane",
+            "Move clips onto a new lane",
+            "Moves clips onto a lane made for them, in one undoable step: each to a new `start` (seconds), the lane on top or with `bottom: true` under every other. Its id is `createdId`. A move that lands no clip makes no lane.",
+            "moveClipsToNewTrack",
+        ),
+        command(
             "clips_remove",
             "Delete clips",
             "Deletes clips from the active timeline. `ripple: true` closes the gaps they leave on their lanes, and on the main lane the other lanes follow while the timeline's linkage is on (`timeline_linkage`); false leaves the gaps.",
@@ -315,18 +321,24 @@ pub fn catalogue() -> Vec<Tool> {
         command(
             "clip_update",
             "Change a clip",
-            "Changes only the fields given in `patch`: volume (gain, 1 is unchanged, may exceed 1), fadeIn/fadeOut (seconds), opacity (0-1), muted, flipH/flipV, blend, crop (fractions off each edge, null to remove), videoEffects and filters (the whole chain: a list of {id, params}; ids from `effects_list`), transitionIn ({id, duration} on the cut into the clip, null to remove), text (a title's style, null to remove), mask (see `clip_mask`), background (the clip's own background, null to follow the timeline's) and audioStream.",
+            "Changes only the fields given in `patch`: volume (gain, 1 is unchanged, may exceed 1), fadeIn/fadeOut (seconds), opacity (0-1), muted, flipH/flipV, blend, crop (fractions off each edge, null to remove), videoEffects and filters (the whole chain: a list of {id, params}; ids from `effects_list`), transitionIn ({id, duration} on the cut into the clip, null to remove), text (a title's style, null to remove), masks (see `clip_masks`), background (the clip's own background, null to follow the timeline's) and audioStream.",
             "updateClip",
         ),
         Tool {
-            name: "clip_mask",
+            name: "clip_masks",
             title: "Mask a clip",
-            description: "Keeps part of a clip's picture with a shape, or with `mask: null` takes the mask off. `shape` is linear, mirror, circle, rectangle, heart or star; `x`/`y` move its centre as fractions of the picture's width/height (positive right/down); `width`/`height` are fractions of the picture's shorter side; `rotation` in degrees; `roundness` (rectangle corners) and `feather` (edge softness) 0-1; `invert` keeps the outside. Fields left out take the default circle's. Animate it with `keyframe_set` on maskX, maskY, maskWidth, maskHeight, maskRotation, maskRoundness or maskFeather.",
+            description: "Sets a clip's masks, top first; an empty list takes them all off. Each is {source: {kind: \"shape\", shape, width, height, roundness}, mode, x, y, rotation, scale, feather, expand, opacity, invert}. `shape` is linear, mirror, circle, rectangle, heart or star; `mode` (add, subtract, intersect, none) is how it joins the masks above it; `x`/`y` move its centre as fractions of the picture's width/height (positive right/down); `width`/`height` and `expand` are fractions of the picture's shorter side; `rotation` in degrees; `feather`, `opacity` and `roundness` 0-1; `invert` keeps the outside. Fields left out take a new circle's. Give an `id` to key it later with `mask_key_set`.",
             read_only: false,
             destructive: false,
             idempotent: true,
             action: Action::Mask,
         },
+        command(
+            "mask_key_set",
+            "Key a mask",
+            "Animates one of a clip's masks: puts a key on `number` (x, y, rotation, scale, feather, expand, opacity, width, height, roundness) of the mask `maskId` at `at`, a fraction of the clip's length from 0 to 1, holding `value`. A key already within a hair of `at` is replaced. `ease` as `keyframe_set`'s.",
+            "setMaskKey",
+        ),
         command(
             "clip_stabilize",
             "Stabilize a clip",
@@ -384,7 +396,7 @@ pub fn catalogue() -> Vec<Tool> {
         Tool {
             name: "captions_add",
             title: "Add captions",
-            description: "Places a run of captions in one undoable step: one title per entry, from `start` to `end` seconds, each on a lane above the picture. `style` applies to all of them (its `content` is ignored); without one they look like the window's captions - Hanken Grotesk, weight 600, 0.04 of the frame high. `offsetY` is where they sit, as a fraction of frame height from the centre: 0.35 (the default) is near the bottom, 0 the middle, -0.35 the top.",
+            description: "Places a run of captions in one undoable step: one title per entry, from `start` to `end` seconds, on a caption lane of their own above the picture (its id is `createdId`; restyle them all at once with `edit_apply` and a `setCaptionLook` command). `style` applies to all of them (its `content` is ignored); without one they look like the window's captions - Hanken Grotesk, weight 600, 0.04 of the frame high. `offsetY` is where they sit, as a fraction of frame height from the centre: 0.35 (the default) is near the bottom, 0 the middle, -0.35 the top.",
             read_only: false,
             destructive: false,
             idempotent: false,
@@ -393,7 +405,7 @@ pub fn catalogue() -> Vec<Tool> {
         command(
             "keyframe_set",
             "Set a keyframe",
-            "Animates a clip: puts a key on `property` (scale, offsetX, offsetY, rotation, opacity, volume, or a mask's maskX, maskY, maskWidth, maskHeight, maskRotation, maskRoundness, maskFeather) at `at`, a fraction of the clip's length from 0 (its start) to 1 (its end), holding `value` in the property's own units - the number the inspector shows. A key already within a hair of `at` is replaced. `ease` is how the value is approached: [x1, y1, x2, y2] like a CSS cubic-bezier, linear when absent.",
+            "Animates a clip: puts a key on `property` (scale, offsetX, offsetY, rotation, stretchX, stretchY, opacity, volume; a mask's numbers are `mask_key_set`'s) at `at`, a fraction of the clip's length from 0 (its start) to 1 (its end), holding `value` in the property's own units - the number the inspector shows. A key already within a hair of `at` is replaced. `ease` is how the value is approached: [x1, y1, x2, y2] like a CSS cubic-bezier, linear when absent.",
             "setClipKey",
         ),
         command(
@@ -426,6 +438,29 @@ pub fn catalogue() -> Vec<Tool> {
             "List effects",
             "Every effect package this build has - id, name, kind (\"effect\", \"filter\", \"audio\", \"transition\" or \"generator\"), category and each parameter's key, range, default and unit - so an effect chain, a layer or a transition can be built correctly. `kind` narrows the list.",
             "catalogue.list",
+            Raw,
+        )
+        .reading(),
+        method(
+            "project_cover",
+            "Write the project's cover",
+            "Writes the project's cover to `output` as a PNG: the picture or frame set with `edit_apply` and a `setCover` command ({\"kind\":\"frame\",\"time\":s} or {\"kind\":\"picture\",\"path\":file}), or with none a frame early in the edit. `width` and `height` default to the timeline's.",
+            "project.cover",
+            Raw,
+        ),
+        method(
+            "clips_bounds",
+            "Where titles and shapes are drawn",
+            "Each title's and shape's painted block in the active timeline, as the renderer measured it: `width` and `height` as fractions of the frame, and `offsetX`/`offsetY`, where the block's centre sits from the clip's position. Sizes are before the clip's scale.",
+            "clips.bounds",
+            Raw,
+        )
+        .reading(),
+        method(
+            "shapes_list",
+            "List stickers",
+            "Every card on the Stickers page, in order: its `id` and the `style` it places. Lay one with `edit_apply` and an `addShapeClip` command carrying the card's style, so it lands as the editor's own card would.",
+            "shapes.list",
             Raw,
         )
         .reading(),
@@ -634,17 +669,18 @@ fn input_schema(schemas: &Schemas, tool: &Tool) -> Option<Value> {
         Action::PreviewFrame => schemas.method("preview.frame"),
         Action::Mask => {
             let update = schemas.command("updateClip")?;
-            let mut mask = schemas.def("ClipMask")?;
-            mask["type"] = json!(["object", "null"]);
-            mask["description"] = json!("The shape and its numbers, or null to take the mask off.");
+            let mut masks = update
+                .pointer("/properties/patch/properties/masks")?
+                .clone();
+            masks["description"] = json!("The masks, top first; empty takes them all off.");
             Some(json!({
                 "type": "object",
                 "properties": {
                     "path": update.pointer("/properties/path")?.clone(),
                     "clipId": update.pointer("/properties/clipId")?.clone(),
-                    "mask": mask,
+                    "masks": masks,
                 },
-                "required": ["path", "clipId", "mask"],
+                "required": ["path", "clipId", "masks"],
             }))
         }
         Action::Captions => {
@@ -748,7 +784,7 @@ fn run(tool: &Tool, arguments: Value, context: Context<'_>) -> Result<Outcome, A
     }
 }
 
-/// `clip_mask`: a clip patch with only its mask.
+/// `clip_masks`: a clip patch with only its masks.
 fn mask(mut arguments: Value) -> Result<Request, ApiError> {
     let invalid = |why: &str| ApiError::invalid(format!("invalid arguments: {why}"));
     let fields = arguments
@@ -760,19 +796,19 @@ fn mask(mut arguments: Value) -> Result<Request, ApiError> {
     let clip = fields
         .remove("clipId")
         .ok_or_else(|| invalid("missing field `clipId`"))?;
-    let mask = fields
-        .remove("mask")
-        .ok_or_else(|| invalid("missing field `mask`"))?;
+    let masks = fields
+        .remove("masks")
+        .ok_or_else(|| invalid("missing field `masks`"))?;
     if let Some(unknown) = fields.keys().next() {
         return Err(invalid(&format!("unknown field `{unknown}`")));
     }
     edit(
         "updateClip",
-        json!({ "path": path, "clipId": clip, "patch": { "mask": mask } }),
+        json!({ "path": path, "clipId": clip, "patch": { "masks": masks } }),
     )
 }
 
-/// `captions_add`: one batch of titles.
+/// `captions_add`: one `placeCaptions`, on a caption lane of their own.
 fn captions(mut arguments: Value) -> Result<Request, ApiError> {
     let invalid = |why: &str| ApiError::invalid(format!("invalid arguments: {why}"));
     let fields = arguments
@@ -808,7 +844,7 @@ fn captions(mut arguments: Value) -> Result<Request, ApiError> {
     if let Some(unknown) = fields.keys().next() {
         return Err(invalid(&format!("unknown field `{unknown}`")));
     }
-    let mut commands = Vec::with_capacity(captions.len());
+    let mut cues = Vec::with_capacity(captions.len());
     for (index, caption) in captions.iter().enumerate() {
         let number = |key: &str| caption.get(key).and_then(Value::as_f64);
         let (Some(start), Some(end), Some(text)) = (
@@ -825,21 +861,21 @@ fn captions(mut arguments: Value) -> Result<Request, ApiError> {
                 "caption {index} ends at {end} s, not after its start at {start} s"
             )));
         }
-        let mut style = style.clone();
-        style["content"] = json!(text);
-        commands.push(json!({
-            "op": "addTextClip",
-            "trackId": null,
-            "above": true,
-            "start": start,
-            "duration": end - start,
-            "style": style,
-            "offsetY": offset,
-        }));
+        cues.push(json!({ "start": start, "duration": end - start, "text": text }));
     }
+    let mut style = style;
+    style["content"] = json!("");
     request(
         "edit.apply",
-        json!({ "path": path, "command": { "op": "batch", "commands": commands } }),
+        json!({
+            "path": path,
+            "command": {
+                "op": "placeCaptions",
+                "trackId": null,
+                "look": { "style": style, "offsetY": offset },
+                "cues": cues,
+            },
+        }),
     )
 }
 
@@ -1015,6 +1051,10 @@ mod tests {
                 json!({ "path": "/tmp/Cut", "moves": [{ "clipId": "c1", "start": 0.0, "trackId": "t2" }] }),
             ),
             (
+                "clips_move_to_new_lane",
+                json!({ "path": "/tmp/Cut", "moves": [{ "clipId": "c1", "start": 2.0 }], "bottom": true }),
+            ),
+            (
                 "clips_remove",
                 json!({ "path": "/tmp/Cut", "clipIds": ["c1"], "ripple": false }),
             ),
@@ -1068,8 +1108,12 @@ mod tests {
                 json!({ "path": "/tmp/Cut", "mediaIds": ["m1", "m2"], "start": 0.0 }),
             ),
             (
-                "clip_mask",
-                json!({ "path": "/tmp/Cut", "clipId": "c1", "mask": { "shape": "heart", "width": 0.5, "feather": 0.1, "invert": true } }),
+                "clip_masks",
+                json!({ "path": "/tmp/Cut", "clipId": "c1", "masks": [{ "id": "heart", "source": { "kind": "shape", "shape": "heart", "width": 0.5, "height": 0.5 }, "mode": "add", "feather": 0.1, "invert": true }] }),
+            ),
+            (
+                "mask_key_set",
+                json!({ "path": "/tmp/Cut", "clipId": "c1", "maskId": "heart", "number": "feather", "at": 0.5, "value": 0.3 }),
             ),
             (
                 "clip_stabilize",
@@ -1089,6 +1133,12 @@ mod tests {
             ),
             ("effects_list", json!({ "kind": "transition" })),
             ("template_list", json!({})),
+            ("shapes_list", json!({})),
+            ("clips_bounds", json!({ "path": "/tmp/Cut" })),
+            (
+                "project_cover",
+                json!({ "path": "/tmp/Cut", "output": "/tmp/cover.png", "width": 270, "height": 480 }),
+            ),
             (
                 "template_instantiate",
                 json!({ "template": "/t", "location": "/tmp", "name": "From", "fills": [{ "mediaId": "m1", "file": "/tmp/a.mp4" }] }),

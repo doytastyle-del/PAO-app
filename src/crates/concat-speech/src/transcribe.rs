@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+// SPDX-FileCopyrightText: 2026 Jareer Abdullah
 
 //! Whisper transcription: audio in, timed caption segments out.
 //!
-//! whisper.cpp runs in-process through `whisper-rs`, the way Kokoro runs
-//! through sherpa-onnx: no binary to ship or find, and cancellation is a
-//! callback returning `true`. On macOS the Metal build is used, so the
-//! encoder runs on the GPU.
+//! whisper.cpp runs in-process through `whisper-rs`: no binary to ship or
+//! find, and cancellation is a
+//! callback returning `true`. On macOS the Metal build is used, so on a
+//! Mac with Apple's own GPU the encoder runs there; an Intel Mac's GPU is
+//! left alone (`whisper_gpu`).
 //!
 //! Two pieces:
 //!
@@ -18,8 +19,10 @@
 //! 2. **Transcription.** The engine's audio decoder hands over the clip's
 //!    window as 16 kHz mono floats - the input whisper wants. Silero finds
 //!    the speech in it, and whisper hears only that, laid end to end: the
-//!    silence and the music between are where it made words up. The
-//!    language is the one asked for, or the one heard over the speech,
+//!    silence and the music between are where it made words up. An
+//!    answer that threw away more sound as loud as speech than it kept is
+//!    not taken, and whisper hears the whole (`Doubt`). The language is
+//!    the one asked for, or the one heard over the speech,
 //!    and it is fixed for the whole run. The segments come back relative
 //!    to the window, with what whisper heard but did not mean - a line it
 //!    had no confidence in over what it took for silence, a phrase looped
@@ -30,6 +33,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use concat_core::Halt;
 use concat_host::{AppDirs, SingleFlight};
 use concat_media::{AudioDecoder, AudioOptions, SampleFormat};
 use serde::{Deserialize, Serialize};
@@ -343,6 +347,104 @@ pub fn cpu_backend() -> Result<String, String> {
         .clone()
 }
 
+/// Whether whisper runs on this machine's GPU: `Ok` with the GPU's name,
+/// or `Err` with why the CPU runs it instead. Asked once per process, after
+/// [`cpu_backend`], and the answer is logged, so a report says which path
+/// its captions took.
+///
+/// On a Mac the GPU path is Metal, and whisper.cpp's Metal kernels are
+/// written for Apple's own GPUs, family 7 (M1) and newer. On an older one -
+/// every Intel Mac's, Intel or AMD - ggml keeps the matrix products, the
+/// softmax and the norms on the CPU and sends the rest to the GPU, building
+/// each kernel the first time a graph needs it. A kernel the driver will
+/// not build comes back as no kernel at all, which this ggml then reads
+/// through: a crash at address 0 on the thread that called whisper, the
+/// moment captions start (#758; llama.cpp #25648 is the same read). The
+/// Intel Iris of a 2013 MacBook Pro failed to build its kernels this way
+/// (whisper.cpp #3116). whisper.cpp 1.7 refused these GPUs itself ("Metal
+/// GPU does not support family 7 - falling back to CPU"); 1.8 dropped the
+/// check, and this puts it back. They gain little from Metal besides: the
+/// heavy work stayed on the CPU.
+///
+/// The builds for other systems have no GPU path at all.
+fn whisper_gpu() -> Result<String, String> {
+    use whisper_rs::whisper_rs_sys as sys;
+
+    fn ask() -> Result<String, String> {
+        // SAFETY: lookups in ggml's registry of devices, which ggml guards
+        // itself; descriptions are C strings ggml owns for the life of the
+        // process.
+        let (device, name) = unsafe {
+            let device = (0..sys::ggml_backend_dev_count())
+                .map(|index| sys::ggml_backend_dev_get(index))
+                .find(|&device| {
+                    !device.is_null()
+                        && matches!(
+                            sys::ggml_backend_dev_type(device),
+                            sys::ggml_backend_dev_type_GGML_BACKEND_DEVICE_TYPE_GPU
+                                | sys::ggml_backend_dev_type_GGML_BACKEND_DEVICE_TYPE_IGPU
+                        )
+                })
+                .ok_or_else(|| "this build has no GPU path".to_owned())?;
+            let description = sys::ggml_backend_dev_description(device);
+            let name = if description.is_null() {
+                "the GPU".to_owned()
+            } else {
+                std::ffi::CStr::from_ptr(description)
+                    .to_string_lossy()
+                    .into_owned()
+            };
+            (device, name)
+        };
+
+        #[cfg(target_os = "macos")]
+        {
+            unsafe extern "C" {
+                // ggml-metal.h. whisper-rs-sys's bindings carry it only when
+                // bindgen ran over that header, so it is named here.
+                fn ggml_backend_metal_supports_family(
+                    backend: sys::ggml_backend_t,
+                    family: std::os::raw::c_int,
+                ) -> bool;
+            }
+            // SAFETY: `device` is the registry's Metal device, found above;
+            // the backend made from it is asked its family and freed.
+            let apple7 = unsafe {
+                let backend = sys::ggml_backend_dev_init(device, std::ptr::null());
+                if backend.is_null() {
+                    return Err(format!("{name} would not start Metal"));
+                }
+                let apple7 = ggml_backend_metal_supports_family(backend, 7);
+                sys::ggml_backend_free(backend);
+                apple7
+            };
+            if !apple7 {
+                return Err(format!(
+                    "{name} is older than Apple's GPU family 7, which whisper's Metal kernels are written for"
+                ));
+            }
+            Ok(format!("{name} · Metal"))
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = device;
+            Ok(name)
+        }
+    }
+
+    static ANSWER: std::sync::OnceLock<Result<String, String>> = std::sync::OnceLock::new();
+    ANSWER
+        .get_or_init(|| {
+            let answer = ask();
+            match &answer {
+                Ok(gpu) => log::info!("captions: whisper runs on the GPU · {gpu}"),
+                Err(why) => log::info!("captions: whisper runs on the CPU · {why}"),
+            }
+            answer
+        })
+        .clone()
+}
+
 fn model_file(dirs: &AppDirs, id: &str) -> Result<PathBuf, String> {
     // Ids come from our own table; anything else is a bug, not input.
     known(id).ok_or_else(|| format!("unknown model {id:?}"))?;
@@ -375,7 +477,7 @@ fn speech_spans(dirs: &AppDirs, samples: &[f32], threads: usize) -> Option<Vec<(
     let spans = vad_model(dirs).and_then(|path| {
         let path = path
             .to_str()
-            .ok_or_else(|| format!("{} is not a path whisper can open", path.display()))?
+            .ok_or_else(|| format!("{} is not a path Concat can open", path.display()))?
             .to_owned();
         let mut context_params = WhisperVadContextParams::new();
         context_params.set_n_threads(threads as i32);
@@ -514,6 +616,189 @@ fn on_speech(start: f64, end: f64, speech: &[(f64, f64)]) -> (f64, f64) {
     (start.max(first), end.min(last))
 }
 
+/// What whisper hears of `samples`, and the speech its captions are timed
+/// by, from the detector's answer: the speech cut out and laid end to end,
+/// or the whole of the sound when there is no answer, when the recipe
+/// wants the whole, or when the answer is in [`Doubt`]. Says which in the
+/// log.
+fn hear(
+    samples: &[f32],
+    detected: Option<Vec<(f64, f64)>>,
+    recipe: Recipe,
+) -> (SpeechReel<'_>, Vec<(f64, f64)>) {
+    let total = samples.len() as f64 / f64::from(SAMPLE_RATE);
+    let Some(spans) = detected else {
+        return (SpeechReel::whole(samples), Vec::new());
+    };
+    let cut = SpeechReel::cut(samples, &spans);
+    let measure = Doubt::measure(samples, &spans, &cut);
+    if let Some(doubt) = measure.as_ref().filter(|doubt| doubt.holds()) {
+        log::info!(
+            "transcribe: whisper hears all {total:.1} s of the sound, not the speech detector's \
+             {:.1} s in {} piece(s): {doubt}",
+            cut.seconds(),
+            cut.pieces.len(),
+        );
+        return (SpeechReel::whole(samples), Vec::new());
+    }
+    if !recipe.speech_only {
+        return (SpeechReel::whole(samples), spans);
+    }
+    if cut.samples.is_empty() {
+        log::info!("transcribe: no speech heard in {total:.1} s of sound");
+    } else {
+        // What an answer that was taken left out is said too: a share of
+        // the speech lost short of the rule shows in a report's log.
+        let left_out = measure
+            .filter(|measure| measure.thrown >= MIN_THROWN)
+            .map(|measure| format!(" · {:.1} s as loud as speech left out", measure.thrown))
+            .unwrap_or_default();
+        log::info!(
+            "transcribe: {:.1} s of speech in {} piece(s), of {total:.1} s of sound{left_out}",
+            cut.seconds(),
+            cut.pieces.len(),
+        );
+    }
+    (cut, spans)
+}
+
+/// Why the speech detector's answer is not taken: it threw away more of
+/// the sound that is as loud as speech than it kept. Skipping silence is
+/// an optimisation and must never drop speech, so the answer is checked
+/// against the sound's own levels before whisper is held to it.
+///
+/// The sound is read in 20 ms frames, and a frame is as loud as speech
+/// when it is within [`UNDER_SPEECH`] of the median frame of the speech
+/// the detector heard. `kept` is the seconds of such frames inside the
+/// reel whisper would hear, `thrown` the seconds outside it. Levels are
+/// relative to the speech, not to the sound's floor: under a music bed
+/// louder than the voice the floor is the music, and a bar above it
+/// counted nothing, kept or thrown, while the detector lost 54 s of 92.
+///
+/// A detector that is right throws away silence, room tone and the odd
+/// music sting: little sound as loud as the speech beside what it keeps.
+/// On synthesised dialogue - clean, at -45 dB, clipped, over music or
+/// pink noise at 0 to 20 dB SNR, 16, 44.1 and 48 kHz - Silero kept all of
+/// it. With music 10 dB over the voice it kept 38 s of 92, and in #763
+/// 9.6 s of 92 s of continuous talk: each a claim that most of the
+/// clip's sound is not speech, which is the claim a detector that has
+/// failed makes. When it is true - a music video with a line in it - not
+/// taking it costs what 0.2.8 did, whisper over all of it with its own
+/// pruning; when it is false, taking it loses the captions for good. So
+/// it is not taken.
+///
+/// With no speech heard there is no voice to measure against, and the
+/// loudest tenth of the sound stands in for one. A sound that is quiet
+/// throughout ([`QUIET`]) - silence, a room's own tone - has no speech in
+/// it to lose, and nothing is captioned, as before. Any other goes to
+/// whisper whole, steady or not: with a voice 18 and 22 dB under music
+/// the detector heard no speech at all, and whisper, given all of it,
+/// wrote every line; given the music alone, hiss, room tone or silence it
+/// wrote none (base.en; the multilingual models were not at hand).
+#[derive(Debug, PartialEq)]
+struct Doubt {
+    kept: f64,
+    thrown: f64,
+}
+
+/// A frame is as loud as speech within this of the speech's median: a
+/// voice's own frames spread about that wide, and a steady background
+/// further under it is not a line the detector missed.
+const UNDER_SPEECH: f32 = 10.0;
+/// A sound whose loudest tenth of frames is under this, in dBFS, is quiet
+/// throughout: silence or a room's own tone, under the quietest voice a
+/// microphone hands over.
+const QUIET: f32 = -55.0;
+/// Less loud sound thrown away than this is no doubt: shorter than a word.
+const MIN_THROWN: f64 = 0.5;
+
+impl Doubt {
+    /// The measure of an answer, taken or not; none for a sound with no
+    /// frames, or a steady one in which no speech was heard.
+    fn measure(samples: &[f32], speech: &[(f64, f64)], reel: &SpeechReel) -> Option<Doubt> {
+        const FRAME: usize = SAMPLE_RATE as usize / 50;
+        let rate = f64::from(SAMPLE_RATE);
+        let levels: Vec<f32> = samples
+            .chunks(FRAME)
+            .map(|frame| {
+                let power = frame
+                    .iter()
+                    .map(|&s| if s.is_finite() { s * s } else { 0.0 })
+                    .sum::<f32>()
+                    / frame.len() as f32;
+                10.0 * power.max(1e-12).log10()
+            })
+            .collect();
+        if levels.is_empty() {
+            return None;
+        }
+        let percentile = |mut values: Vec<f32>, share: f64| {
+            values.sort_by(f32::total_cmp);
+            values[((values.len() - 1) as f64 * share) as usize]
+        };
+        let centre = |index: usize| (index * FRAME + FRAME / 2) as f64 / rate;
+        let heard: Vec<f32> = levels
+            .iter()
+            .enumerate()
+            .filter(|&(index, _)| {
+                let at = centre(index);
+                speech.iter().any(|&(from, to)| from <= at && at < to)
+            })
+            .map(|(_, &level)| level)
+            .collect();
+        let voice = if heard.is_empty() {
+            let loud = percentile(levels.clone(), 0.9);
+            if loud < QUIET {
+                return None;
+            }
+            loud
+        } else {
+            percentile(heard, 0.5)
+        };
+        let bar = voice - UNDER_SPEECH;
+        let (mut kept, mut thrown) = (0.0, 0.0);
+        for (index, &level) in levels.iter().enumerate() {
+            if level < bar {
+                continue;
+            }
+            let at = index * FRAME + FRAME / 2;
+            let seconds = FRAME.min(samples.len() - index * FRAME) as f64 / rate;
+            if reel
+                .pieces
+                .iter()
+                .any(|piece| piece.from <= at && at < piece.from + piece.len)
+            {
+                kept += seconds;
+            } else {
+                thrown += seconds;
+            }
+        }
+        Some(Doubt { kept, thrown })
+    }
+
+    /// Whether the answer is not to be taken: more sound as loud as
+    /// speech thrown away than kept.
+    fn holds(&self) -> bool {
+        self.thrown > self.kept && self.thrown >= MIN_THROWN
+    }
+
+    /// The measure of an answer that is not to be taken.
+    #[cfg(test)]
+    fn of(samples: &[f32], speech: &[(f64, f64)], reel: &SpeechReel) -> Option<Doubt> {
+        Self::measure(samples, speech, reel).filter(Doubt::holds)
+    }
+}
+
+impl std::fmt::Display for Doubt {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "it threw away {:.1} s of sound as loud as speech and kept {:.1} s",
+            self.thrown, self.kept
+        )
+    }
+}
+
 /// The VAD model as a file whisper can open, written beside the
 /// transcription models the first time it is wanted.
 fn vad_model(dirs: &AppDirs) -> Result<PathBuf, String> {
@@ -560,7 +845,7 @@ pub struct TranscriberStatus {
 }
 
 /// One caption, in seconds relative to the transcribed window's start.
-#[derive(Serialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Segment {
     /// Seconds from the window's start.
@@ -572,7 +857,7 @@ pub struct Segment {
 }
 
 /// What to transcribe.
-#[derive(Deserialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct TranscribeRequest {
     /// The media file to transcribe.
@@ -645,16 +930,16 @@ impl Recipe {
     };
 }
 
-/// Greedy decoding, not beam search. Beam search five wide - whisper's
-/// default for it, and what OpenAI's figures were taken with - was
-/// measured against greedy on an Indonesian reel (the measurement in the
-/// tests, FLEURS read speech among music and silence, base and small, on
-/// the Mac's GPU and its CPU): it took 1.2 to 1.9 times as long, its word
-/// error rate came out a point either side of greedy's, and in three runs
-/// of eight it left a whole sentence out, which greedy never did. Greedy
-/// with whisper's fallback reads an unsure window again at higher
-/// temperatures, five candidates at a time (`best_of`), which is where
-/// beam search's care pays off, and only where it is needed.
+// Greedy decoding, not beam search. Beam search five wide - whisper's
+// default for it, and what OpenAI's figures were taken with - was
+// measured against greedy on an Indonesian reel (the measurement in the
+// tests, FLEURS read speech among music and silence, base and small, on
+// the Mac's GPU and its CPU): it took 1.2 to 1.9 times as long, its word
+// error rate came out a point either side of greedy's, and in three runs
+// of eight it left a whole sentence out, which greedy never did. Greedy
+// with whisper's fallback reads an unsure window again at higher
+// temperatures, five candidates at a time (`best_of`), which is where
+// beam search's care pays off, and only where it is needed.
 
 /// The transcriber: the one transcription and the one model download that
 /// can run at a time, and the model kept loaded between runs.
@@ -712,7 +997,7 @@ impl Transcriber {
         dirs: &AppDirs,
         id: &str,
         mut progress: impl FnMut(DownloadProgress),
-    ) -> Result<(), String> {
+    ) -> Result<(), Halt> {
         let job = self.downloads.begin("model download")?;
         let destination = model_file(dirs, id)?;
         if destination.is_file() {
@@ -792,7 +1077,7 @@ impl Transcriber {
         dirs: &AppDirs,
         request: &TranscribeRequest,
         progress: impl FnMut(JobStage) + Send + 'static,
-    ) -> Result<Vec<Segment>, String> {
+    ) -> Result<Vec<Segment>, Halt> {
         self.run(dirs, request, Recipe::SHIPPED, progress)
     }
 
@@ -802,7 +1087,7 @@ impl Transcriber {
         request: &TranscribeRequest,
         recipe: Recipe,
         mut progress: impl FnMut(JobStage) + Send + 'static,
-    ) -> Result<Vec<Segment>, String> {
+    ) -> Result<Vec<Segment>, Halt> {
         let job = self.gate.begin("transcription")?;
         let cancel = job.cancel_handle();
 
@@ -811,13 +1096,19 @@ impl Transcriber {
             return Err(format!(
                 "model {} is not downloaded - see Settings > Transcriber",
                 request.model_id
-            ));
+            )
+            .into());
         }
         // NaN is refused along with zero and negative windows.
         if request.window.is_nan() || request.window <= 0.0 {
-            return Err("nothing to transcribe: the clip covers no time".to_owned());
+            return Err("nothing to transcribe: the clip covers no time".into());
         }
         let asked = asked_language(request.language.as_deref())?;
+        // Before anything of ggml's runs - Silero's context below included.
+        // On the shared x86_64 Windows and Linux builds ggml has no devices
+        // until this loads them, and whisper_vad_init asserts on the CPU
+        // device it cannot find: an abort, not an error (#667, #668, #673).
+        cpu_backend()?;
 
         // The window, as whisper wants it: 16 kHz mono floats.
         progress(JobStage::Reading);
@@ -831,15 +1122,16 @@ impl Transcriber {
                 channels: 1,
                 format: SampleFormat::F32,
                 stream: request.audio_stream.map(|index| index as usize),
+                stretch: None,
             },
         )
         .map_err(|error| error.to_string())?;
         let samples = decoder.collect_f32().map_err(|error| error.to_string())?;
         if samples.is_empty() {
-            return Err("nothing to transcribe: the clip has no audio".to_owned());
+            return Err("nothing to transcribe: the clip has no audio".into());
         }
         if cancel.load(Ordering::Relaxed) {
-            return Err("transcription cancelled".to_owned());
+            return Err(Halt::Cancelled);
         }
 
         // Two hardware threads are left to the rest of the app: playback,
@@ -851,58 +1143,44 @@ impl Transcriber {
             .unwrap_or(4);
 
         // Where the speech is; see `VAD_MODEL`. Whisper hears only that,
-        // and the captions are timed by it. A clip in which Silero hears no
-        // speech at all has nothing to caption: whisper given music or
-        // silence alone is where "thanks for watching" came from.
-        let speech = speech_spans(dirs, &samples, threads);
-        let reel = match &speech {
-            Some(spans) if recipe.speech_only => SpeechReel::cut(&samples, spans),
-            _ => SpeechReel::whole(&samples),
-        };
+        // and the captions are timed by it - unless the detector's answer
+        // cannot be trusted to hold all of the speech (`Doubt`), when
+        // whisper hears the whole of the sound. A clip that is silence
+        // throughout has nothing to caption: whisper given silence alone is
+        // where "thanks for watching" came from.
+        let (reel, speech) = hear(&samples, speech_spans(dirs, &samples, threads), recipe);
         if reel.samples.is_empty() {
-            log::info!(
-                "transcribe: no speech heard in {:.1} s of sound",
-                samples.len() as f64 / f64::from(SAMPLE_RATE)
-            );
             return Ok(Vec::new());
         }
-        let speech = speech.unwrap_or_default();
-        if recipe.speech_only {
-            log::info!(
-                "transcribe: {:.1} s of speech in {} piece(s), of {:.1} s of sound",
-                reel.seconds(),
-                reel.pieces.len(),
-                samples.len() as f64 / f64::from(SAMPLE_RATE)
-            );
-        }
 
+        // The GPU only where whisper's kernels are written for it; see
+        // `whisper_gpu`. An Intel Mac's crashed here (#758).
+        let gpu = recipe.gpu && whisper_gpu().is_ok();
         let mut loaded = self
             .model
             .lock()
             .map_err(|_| "transcriber state poisoned".to_owned())?;
         if loaded
             .as_ref()
-            .is_none_or(|model| model.id != request.model_id || model.gpu != recipe.gpu)
+            .is_none_or(|model| model.id != request.model_id || model.gpu != gpu)
         {
             // Load before overwriting: a failed load keeps the old model.
             progress(JobStage::Loading);
             cpu_backend()?;
             let mut context_params = WhisperContextParameters::default();
-            if !recipe.gpu {
-                context_params.use_gpu(false);
-            }
+            context_params.use_gpu(gpu);
             let context = WhisperContext::new_with_params(&model_path, context_params)
                 .map_err(|error| format!("could not load the model: {error}"))?;
             *loaded = Some(LoadedModel {
                 id: request.model_id.clone(),
-                gpu: recipe.gpu,
+                gpu,
                 context,
             });
         }
         let context = &loaded.as_ref().expect("model loaded above").context;
         let mut state = context
             .create_state()
-            .map_err(|error| format!("could not start whisper: {error}"))?;
+            .map_err(|error| format!("could not start transcribing: {error}"))?;
 
         // Whisper calls back as it starts each window, with how far into
         // the sound it is; the window it starts reads thirty seconds more.
@@ -926,7 +1204,7 @@ impl Transcriber {
         } else if recipe.detect_over_speech {
             let code = detect_language(&mut state, &reel.samples, threads)?;
             if cancel.load(Ordering::Relaxed) {
-                return Err("transcription cancelled".to_owned());
+                return Err(Halt::Cancelled);
             }
             code
         } else {
@@ -999,12 +1277,12 @@ impl Transcriber {
         // told transcription failed when they had stopped it (#388).
         if let Err(error) = run {
             if cancel.load(Ordering::Relaxed) {
-                return Err("transcription cancelled".to_owned());
+                return Err(Halt::Cancelled);
             }
-            return Err(format!("transcription failed: {error}"));
+            return Err(format!("transcription failed: {error}").into());
         }
         if cancel.load(Ordering::Relaxed) {
-            return Err("transcription cancelled".to_owned());
+            return Err(Halt::Cancelled);
         }
 
         let eot = context.token_eot();
@@ -1036,6 +1314,8 @@ impl Transcriber {
     /// Asks the running transcription to stop at its next check.
     pub fn cancel(&self) {
         self.gate.cancel();
+        // And one in a worker of the window's, which this gate does not see.
+        crate::apart::cancel();
     }
 
     /// Whether a transcription is running.
@@ -1076,7 +1356,7 @@ fn asked_language(code: Option<&str>) -> Result<Option<&'static str>, String> {
         .iter()
         .find(|(known, _)| known.eq_ignore_ascii_case(code))
         .map(|(known, _)| Some(*known))
-        .ok_or_else(|| format!("whisper does not know the language {code:?}"))
+        .ok_or_else(|| format!("captions do not support the language {code:?}"))
 }
 
 /// How many thirty-second stretches of the speech its language is heard
@@ -1113,7 +1393,9 @@ fn detect_language(
         if sum.is_empty() {
             sum = odds;
         } else {
-            sum.iter_mut().zip(odds).for_each(|(sum, odds)| *sum += odds);
+            sum.iter_mut()
+                .zip(odds)
+                .for_each(|(sum, odds)| *sum += odds);
         }
         probes += 1;
     }
@@ -1133,8 +1415,12 @@ fn detect_language(
         name(ranked[2].0),
         ranked[2].1,
     );
-    whisper_rs::get_lang_str(ranked[0].0)
-        .ok_or_else(|| format!("whisper heard language {}, which it cannot name", ranked[0].0))
+    whisper_rs::get_lang_str(ranked[0].0).ok_or_else(|| {
+        format!(
+            "whisper heard language {}, which it cannot name",
+            ranked[0].0
+        )
+    })
 }
 
 /// A line whisper made up of silence: one from a window it took for
@@ -1260,6 +1546,10 @@ mod tests {
     fn captions_of_a_file() {
         let path = std::env::var("CONCAT_CAPTION_FILE").expect("CONCAT_CAPTION_FILE");
         let model_id = std::env::var("CONCAT_CAPTION_MODEL").unwrap_or("base.en".to_owned());
+        // The log beside the captions: what the speech detector kept, and
+        // whether its answer was taken.
+        let _ = log::set_logger(&super::accuracy::Stderr)
+            .map(|()| log::set_max_level(log::LevelFilter::Info));
         let dirs = AppDirs::locate().expect("app dirs");
         // Past the end is fine: the decoder stops where the sound does.
         let window = 3600.0;
@@ -1343,6 +1633,100 @@ mod tests {
         let _ = std::fs::remove_dir_all(&scratch);
     }
 
+    /// A folder of its own with a file standing where the first model of
+    /// the table would be, and a request for a clip under a folder named
+    /// `cancelled` in it: enough for a run to get as far as reading the
+    /// clip's sound, which is as far as these tests take one. The stand-in
+    /// is never opened as a model.
+    fn a_clip_under_a_folder_named_cancelled(tag: &str) -> (PathBuf, AppDirs, TranscribeRequest) {
+        let scratch =
+            std::env::temp_dir().join(format!("concat-whisper-halt-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&scratch);
+        std::fs::create_dir_all(scratch.join("cancelled")).expect("a temp dir");
+        let dirs = AppDirs::under(&scratch);
+        let model = KNOWN_MODELS[0].id;
+        std::fs::write(
+            model_file(&dirs, model).expect("a known model"),
+            b"stand-in",
+        )
+        .expect("the stand-in");
+        let request = TranscribeRequest {
+            path: scratch
+                .join("cancelled")
+                .join("take.wav")
+                .to_string_lossy()
+                .into_owned(),
+            audio_stream: None,
+            source_start: 0.0,
+            window: 1.0,
+            model_id: model.to_owned(),
+            language: None,
+        };
+        (scratch, dirs, request)
+    }
+
+    #[test]
+    fn a_clip_that_cannot_be_read_under_a_folder_named_cancelled_is_a_failure() {
+        let (scratch, dirs, request) = a_clip_under_a_folder_named_cancelled("unread");
+        let transcriber = Transcriber::new();
+        // There is no take.wav.
+        let failed = transcriber
+            .transcribe(&dirs, &request, |_| {})
+            .expect_err("there is no sound to read");
+        assert!(!failed.is_cancelled(), "{failed}");
+        assert!(
+            failed.failure().is_some_and(
+                |message| message.contains("take.wav") && message.contains("cancelled")
+            ),
+            "the failure names the file, folder and all: {failed}"
+        );
+        assert!(!transcriber.is_busy(), "the slot is free again");
+        let _ = std::fs::remove_dir_all(&scratch);
+    }
+
+    #[test]
+    fn a_transcription_told_to_stop_ends_as_a_cancel() {
+        let (scratch, dirs, request) = a_clip_under_a_folder_named_cancelled("stopped");
+        // A second of a tone, so there is sound to have read.
+        let tone: Vec<f32> = (0..SAMPLE_RATE)
+            .map(|index| (index as f32 * 0.05).sin() * 0.25)
+            .collect();
+        std::fs::write(&request.path, crate::tts::wav_bytes(&tone, SAMPLE_RATE)).expect("the clip");
+        let transcriber = Arc::new(Transcriber::new());
+        // Stopped as the run says it is reading: the next look at the
+        // flag, once the sound is in, ends it before whisper is asked.
+        let stopper = Arc::clone(&transcriber);
+        let stopped = transcriber.transcribe(&dirs, &request, move |stage| {
+            if stage == JobStage::Reading {
+                stopper.cancel();
+            }
+        });
+        assert!(
+            matches!(stopped, Err(Halt::Cancelled)),
+            "{:?}",
+            stopped.err()
+        );
+        assert!(!transcriber.is_busy(), "the slot is free again");
+        let _ = std::fs::remove_dir_all(&scratch);
+    }
+
+    /// Whisper is given the GPU only where its kernels are written for it:
+    /// every Apple silicon Mac's GPU is family 7 or newer, so there it is
+    /// taken, and the builds for other systems have none to take. An Intel
+    /// Mac's is refused (#758); no machine here can show that, and the
+    /// reason is in the log line `whisper_gpu` writes.
+    #[test]
+    fn whisper_takes_the_gpu_only_where_its_kernels_are_written_for_it() {
+        cpu_backend().expect("whisper has a CPU");
+        let answer = whisper_gpu();
+        if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            let gpu = answer.expect("an Apple silicon GPU runs whisper");
+            assert!(gpu.ends_with(" · Metal"), "{gpu}");
+        } else if !cfg!(target_os = "macos") {
+            assert_eq!(answer, Err("this build has no GPU path".to_owned()));
+        }
+    }
+
     /// The list is every language whisper knows, each once, under the
     /// code whisper takes.
     #[test]
@@ -1413,6 +1797,126 @@ mod tests {
         let whole = SpeechReel::whole(&samples);
         assert!(close(whole.to_source(4.2), 4.2));
         assert!(close(whole.seconds(), 20.0));
+    }
+
+    /// `seconds` of a voice whose syllables are at `db` dBFS: 140 Hz and
+    /// its harmonics, 180 ms on and 70 ms off, each a little louder or
+    /// softer than the last, and a breath of 400 ms every three seconds.
+    fn talk(seconds: f64, db: f32) -> Vec<f32> {
+        let rate = f64::from(SAMPLE_RATE);
+        let mut voice: Vec<f32> = (0..(seconds * rate) as usize)
+            .map(|n| {
+                let t = n as f64 / rate;
+                let (syllable, into) = ((t / 0.25) as u64, t % 0.25);
+                if into > 0.18 || t % 3.0 > 2.6 {
+                    return 0.0;
+                }
+                let loudness = 0.6 + 0.4 * ((syllable * 2_654_435_761) % 97) as f32 / 97.0;
+                let envelope = (std::f64::consts::PI * into / 0.18).sin() as f32;
+                let voice: f64 = (1..=6)
+                    .map(|k| (2.0 * std::f64::consts::PI * 140.0 * k as f64 * t).sin() / k as f64)
+                    .sum();
+                loudness * envelope * voice as f32
+            })
+            .collect();
+        let voiced: Vec<f32> = voice.iter().copied().filter(|&s| s != 0.0).collect();
+        let rms = (voiced.iter().map(|s| s * s).sum::<f32>() / voiced.len() as f32).sqrt();
+        let gain = 10f32.powf(db / 20.0) / rms;
+        voice.iter_mut().for_each(|s| *s *= gain);
+        voice
+    }
+
+    /// `seconds` of steady hiss at `db` dBFS.
+    fn hiss(seconds: f64, db: f32) -> Vec<f32> {
+        let gain = 10f32.powf(db / 20.0) * 3f32.sqrt();
+        let mut state: u32 = 0x1234_5678;
+        (0..(seconds * f64::from(SAMPLE_RATE)) as usize)
+            .map(|_| {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                gain * ((state >> 8) as f32 / (1 << 24) as f32 * 2.0 - 1.0)
+            })
+            .collect()
+    }
+
+    /// Two sounds played together.
+    fn mix(mut a: Vec<f32>, b: &[f32]) -> Vec<f32> {
+        for (a, b) in a.iter_mut().zip(b) {
+            *a += b;
+        }
+        a
+    }
+
+    /// #763: 92 s of continuous talk, of which the speech detector on a
+    /// Windows machine heard two short stretches at the start. Its answer
+    /// is not taken: whisper hears all of the sound, and the captions keep
+    /// whisper's own times rather than ones drawn in to spans that missed
+    /// most of the speech.
+    #[test]
+    fn a_detector_that_keeps_a_tenth_of_continuous_talk_is_not_trusted() {
+        let samples = mix(talk(92.0, -20.0), &hiss(92.0, -60.0));
+        let missed = vec![(1.5, 4.3), (6.0, 8.6)];
+        let doubt =
+            Doubt::of(&samples, &missed, &SpeechReel::cut(&samples, &missed)).expect("in doubt");
+        assert!(doubt.thrown > 40.0 && doubt.kept < 10.0, "{doubt:?}");
+        let (reel, speech) = hear(&samples, Some(missed), Recipe::SHIPPED);
+        assert_eq!(
+            reel.pieces,
+            [Piece {
+                at: 0,
+                from: 0,
+                len: samples.len()
+            }]
+        );
+        assert!(speech.is_empty());
+    }
+
+    /// What the detector is for: the silences cut, a music sting between
+    /// two stretches of talk left out, and a steady fan under the voice
+    /// not taken for speech it missed. Its answer stands.
+    #[test]
+    fn a_detector_that_cuts_silence_a_sting_and_a_fan_is_trusted() {
+        let mut samples = hiss(3.0, -70.0);
+        samples.extend(talk(17.0, -20.0));
+        samples.extend(hiss(6.0, -70.0));
+        samples.extend(hiss(4.0, -20.0));
+        samples.extend(talk(30.0, -20.0));
+        samples.extend(hiss(5.0, -70.0));
+        let spans = vec![(3.0, 20.0), (30.0, 60.0)];
+        assert_eq!(
+            Doubt::of(&samples, &spans, &SpeechReel::cut(&samples, &spans)),
+            None
+        );
+        let (reel, speech) = hear(&samples, Some(spans.clone()), Recipe::SHIPPED);
+        assert_eq!(reel.pieces.len(), 2);
+        assert!(reel.seconds() < 55.0);
+        assert_eq!(speech, spans);
+
+        // Twenty seconds of talk, then a minute of a fan 18 dB under it.
+        let mut fan = mix(talk(20.0, -20.0), &hiss(20.0, -38.0));
+        fan.extend(hiss(60.0, -38.0));
+        let spans = vec![(0.0, 20.0)];
+        let (reel, _) = hear(&fan, Some(spans), Recipe::SHIPPED);
+        assert!(reel.seconds() < 25.0);
+    }
+
+    /// No speech heard in silence or a room's tone is nothing to caption;
+    /// no speech heard in any sound louder than that - a minute of talk, or
+    /// a steady bed a voice may lie under - is not taken, and whisper hears
+    /// the whole of it.
+    #[test]
+    fn no_speech_heard_is_taken_only_of_a_quiet_sound() {
+        for quiet in [hiss(60.0, -65.0), vec![0.0; 30 * SAMPLE_RATE as usize]] {
+            let (reel, _) = hear(&quiet, Some(Vec::new()), Recipe::SHIPPED);
+            assert!(reel.samples.is_empty());
+        }
+        for sound in [
+            mix(talk(60.0, -20.0), &hiss(60.0, -60.0)),
+            // Steady and loud: the bed a voice 18 dB under it was lost in.
+            hiss(60.0, -30.0),
+        ] {
+            let (reel, _) = hear(&sound, Some(Vec::new()), Recipe::SHIPPED);
+            assert_eq!(reel.samples.len(), sound.len());
+        }
     }
 
     #[test]
@@ -1514,7 +2018,7 @@ mod accuracy {
     }
 
     /// The log, on stderr, so the language heard shows beside the numbers.
-    struct Stderr;
+    pub(super) struct Stderr;
     impl log::Log for Stderr {
         fn enabled(&self, metadata: &log::Metadata) -> bool {
             metadata.level() <= log::max_level()
@@ -1653,6 +2157,7 @@ mod accuracy {
                             channels: 1,
                             format: SampleFormat::F32,
                             stream: None,
+                            stretch: None,
                         },
                     )
                     .and_then(|mut decoder| decoder.collect_f32())

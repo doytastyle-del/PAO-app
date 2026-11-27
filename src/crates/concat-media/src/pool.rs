@@ -58,8 +58,23 @@ use crate::probe;
 /// sixty decodes - comparable to a seek, and exact.
 const ROLL_FORWARD_FRAMES: i64 = 60;
 
-/// The threads a pool reader's codec decodes on; see `Reader::open`.
+/// The most threads a pool reader's codec decodes on; see `Reader::open`.
 const READER_THREADS: u16 = 8;
+
+/// The threads a pool reader's codec decodes on: one a core up to
+/// [`READER_THREADS`]. Each of a frame-threaded decoder's threads holds
+/// pictures of its own, so a reader on more threads than the machine has
+/// cores holds memory and takes cores from the window and the mix with no
+/// core to run on.
+fn reader_threads() -> u16 {
+    static THREADS: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
+    *THREADS.get_or_init(|| {
+        let cores = std::thread::available_parallelism().map_or(4, std::num::NonZeroUsize::get);
+        u16::try_from(cores)
+            .unwrap_or(u16::MAX)
+            .clamp(1, READER_THREADS)
+    })
+}
 
 /// Warm readers one file at one level may hold: enough for the two sides of
 /// a transition within a file and a scrub elsewhere in it, few enough that
@@ -418,17 +433,18 @@ impl Reader {
         // Unpaced, so every source frame comes out with its own timestamp
         // and the index is read from that; a seek lands on the keyframe at
         // or before the target and the pull rolls forward from there.
-        // Four threads, not one a core: each of a frame-threaded decoder's
-        // threads holds its own pictures in flight, and on twelve cores a
-        // 4K reader held 330 MB of them - memory the allocator then kept
-        // after the reader closed. A reader here walks a few frames to the
-        // one the monitor wants, and four do that nearly as fast.
+        // One thread a core, eight at most, not one a core on every
+        // machine: each of a frame-threaded decoder's threads holds its own
+        // pictures in flight, and on twelve cores a 4K reader held 330 MB
+        // of them - memory the allocator then kept after the reader closed.
+        // A reader here walks a few frames to the one the monitor wants, and
+        // past eight threads the walk was no faster (scrub_feel).
         let mut options = DecodeOptions::default()
             .starting_at(rate.time_of_frame(index))
             .scaled_to(width, height)
             .in_range(range)
             .deep(deep)
-            .threaded(READER_THREADS);
+            .threaded(reader_threads());
         if keyframes {
             options = options.nearest_keyframes();
         }
@@ -688,6 +704,9 @@ pub struct ReaderPool {
     /// chain a plan asks - see [`ReaderPool::hold_still`]. The newest
     /// [`STILLS_HELD`] stay.
     memory: Mutex<HeldStills>,
+    /// Titles held as the part of their canvas that has ink; see
+    /// [`ReaderPool::hold_sparse`]. Kept by bytes, newest last.
+    sparse: Mutex<HeldSparse>,
     /// The stand-in for each file that has one; see
     /// [`ReaderPool::adopt_proxy`].
     proxies: Mutex<HashMap<PathBuf, PathBuf>>,
@@ -696,6 +715,9 @@ pub struct ReaderPool {
     /// [`ReaderPool::frame_nearest`] weighs a walk by.
     pace: Mutex<HashMap<PathBuf, f64>>,
     counters: Counters,
+    /// How many readers each way of decoding opened; see
+    /// [`ReaderPool::readers_opened`].
+    ways: Mutex<std::collections::BTreeMap<String, u64>>,
 }
 
 /// How long a scrub may wait for the exact frame before it is shown the
@@ -708,6 +730,69 @@ type HeldStills = (
     HashMap<PathBuf, Arc<Frame>>,
     std::collections::VecDeque<PathBuf>,
 );
+
+/// A picture that is mostly nothing: a `canvas`-sized transparent frame
+/// with `block` at `at` and no ink anywhere else. A title or a caption is
+/// one - its words over a frame-sized canvas - and held this way it costs
+/// its words' pixels, not the frame's, while every reader of it still sees
+/// the whole canvas: the fit, the masks and the effects measure against
+/// that, as they did when the canvas was painted whole.
+#[derive(Debug)]
+pub struct SparseStill {
+    /// The picture's whole size.
+    pub canvas: (u32, u32),
+    /// Where `block`'s top-left corner sits on the canvas.
+    pub at: (u32, u32),
+    /// The part with ink.
+    pub block: Arc<Frame>,
+}
+
+impl SparseStill {
+    /// The canvas at `width` by `height`: the block scaled by the factors
+    /// that take the canvas there, set where that scale puts it, on
+    /// transparency. Only the block is scaled, so a caption at a quarter
+    /// of its size costs its words, not the frame.
+    pub fn at_size(&self, width: u32, height: u32) -> Result<Frame> {
+        let (width, height) = (width.max(1), height.max(1));
+        let mut out = Frame::transparent(width, height);
+        if self.block.width() == 0 || self.block.height() == 0 {
+            return Ok(out);
+        }
+        let sx = f64::from(width) / f64::from(self.canvas.0.max(1));
+        let sy = f64::from(height) / f64::from(self.canvas.1.max(1));
+        let left = (f64::from(self.at.0) * sx).floor();
+        let top = (f64::from(self.at.1) * sy).floor();
+        let right = (f64::from(self.at.0 + self.block.width()) * sx).ceil();
+        let bottom = (f64::from(self.at.1 + self.block.height()) * sy).ceil();
+        let size = (
+            ((right - left) as u32).max(1),
+            ((bottom - top) as u32).max(1),
+        );
+        if size == (self.block.width(), self.block.height()) {
+            out.blit(&self.block, left as u32, top as u32);
+        } else {
+            let scaled = crate::treat::treat_to(&self.block, size.0, size.1, "")?;
+            out.blit(&scaled, left as u32, top as u32);
+        }
+        Ok(out)
+    }
+
+    /// Bytes of pixels held.
+    pub fn bytes(&self) -> usize {
+        self.block.pixels().len()
+    }
+}
+
+/// The sparse stills held, the order they came in, and their bytes.
+type HeldSparse = (
+    HashMap<PathBuf, Arc<SparseStill>>,
+    std::collections::VecDeque<PathBuf>,
+    usize,
+);
+
+/// What the sparse stills may hold, in bytes of pixels: a caption's words
+/// at 1080p are a few hundred kilobytes, so a thousand and more of them.
+const SPARSE_BYTES: usize = 384 * 1024 * 1024;
 
 /// How many in-memory stills the pool keeps. Each is a frame, mostly
 /// transparent, at the monitor's size; a drag makes a few dozen a second
@@ -731,9 +816,11 @@ impl ReaderPool {
             }),
             facts: Mutex::new(HashMap::new()),
             memory: Mutex::new((HashMap::new(), std::collections::VecDeque::new())),
+            sparse: Mutex::new((HashMap::new(), std::collections::VecDeque::new(), 0)),
             proxies: Mutex::new(HashMap::new()),
             pace: Mutex::new(HashMap::new()),
             counters: Counters::default(),
+            ways: Mutex::new(std::collections::BTreeMap::new()),
         }
     }
 
@@ -788,16 +875,26 @@ impl ReaderPool {
     /// playhead left long ago is memory spent on nothing. A reader closed
     /// here is opened again on the next frame wanted from it, at the cost
     /// of one seek. Returns how many went.
+    ///
+    /// The readers are closed after the pool's lock is let go: closing a
+    /// phone's hardware decoder waits on the codec's own thread, a good
+    /// part of a second on a slow one, and every frame asked of the pool
+    /// meanwhile would have waited with it.
     pub fn close_idle(&self, idle: std::time::Duration) -> usize {
-        let Ok(mut readers) = self.readers.lock() else {
-            return 0;
+        let closing: Vec<Warm> = {
+            let Ok(mut readers) = self.readers.lock() else {
+                return 0;
+            };
+            let now = std::time::Instant::now();
+            let (keep, closing): (Vec<Warm>, Vec<Warm>) = std::mem::take(&mut readers.warm)
+                .into_iter()
+                .partition(|warm| {
+                    Arc::strong_count(&warm.reader) > 1 || now.duration_since(warm.touched) < idle
+                });
+            readers.warm = keep;
+            closing
         };
-        let now = std::time::Instant::now();
-        let before = readers.warm.len();
-        readers.warm.retain(|warm| {
-            Arc::strong_count(&warm.reader) > 1 || now.duration_since(warm.touched) < idle
-        });
-        before - readers.warm.len()
+        closing.len()
     }
 
     /// Makes `frame` the still at `path`, a name no file has, until
@@ -831,9 +928,71 @@ impl ReaderPool {
         }
     }
 
-    /// The still held under `path`, if one is.
-    fn held_still(&self, path: &Path) -> Option<Arc<Frame>> {
-        self.memory.lock().ok()?.0.get(path).cloned()
+    /// Holds `still` under `path`: a name no file has, and one that means
+    /// these pixels for good - a painting's content key. A name held
+    /// already is left as it is, with the frames cut from it: a timeline of
+    /// captions is handed in again on every step of a drag, and when each
+    /// hand-in dropped its cuts the monitor cut every caption again. The
+    /// oldest go once the held stills pass [`SPARSE_BYTES`].
+    pub fn hold_sparse(&self, path: &Path, still: Arc<SparseStill>) {
+        {
+            let Ok(mut held) = self.sparse.lock() else {
+                return;
+            };
+            let (stills, order, bytes) = &mut *held;
+            if stills.contains_key(path) {
+                return;
+            }
+            *bytes += still.bytes();
+            stills.insert(path.to_path_buf(), still);
+            order.push_back(path.to_path_buf());
+            while *bytes > SPARSE_BYTES && order.len() > 1 {
+                if let Some(oldest) = order.pop_front()
+                    && let Some(gone) = stills.remove(&oldest)
+                {
+                    *bytes -= gone.bytes();
+                }
+            }
+        }
+        if let Ok(mut facts) = self.facts.lock() {
+            facts.entry(path.to_path_buf()).or_insert_with(|| {
+                Arc::new(MediaFacts {
+                    rate: FrameRate::THIRTY,
+                    still: true,
+                    frames: None,
+                    size: None,
+                    keyframes: Arc::from([]),
+                })
+            });
+        }
+    }
+
+    /// Whether a sparse still is held under `path`.
+    pub fn holds_sparse(&self, path: &Path) -> bool {
+        self.sparse
+            .lock()
+            .is_ok_and(|held| held.0.contains_key(path))
+    }
+
+    /// The still held under `path`, if one is, at `width` by `height`
+    /// through `chain` (empty for none), which runs on the picture's own
+    /// pixels before the scale. A sparse one with no chain is set on its
+    /// canvas at that size directly; with one, on its whole canvas first,
+    /// so a crop in the chain cuts what it always cut.
+    fn held_at(&self, path: &Path, width: u32, height: u32, chain: &str) -> Option<Result<Frame>> {
+        let sparse = self.sparse.lock().ok()?.0.get(path).cloned();
+        if let Some(sparse) = sparse {
+            if chain.trim().is_empty() {
+                return Some(sparse.at_size(width, height));
+            }
+            return Some(
+                sparse
+                    .at_size(sparse.canvas.0, sparse.canvas.1)
+                    .and_then(|whole| crate::treat::treat_to(&whole, width, height, chain)),
+            );
+        }
+        let source = self.memory.lock().ok()?.0.get(path).cloned()?;
+        Some(crate::treat::treat_to(&source, width, height, chain))
     }
 
     /// Makes `proxy` the file read for `original` by every request that
@@ -869,6 +1028,19 @@ impl ReaderPool {
         let sources = self.sources.lock().map(|cache| cache.held()).unwrap_or(0);
         let treated = self.treated.lock().map(|cache| cache.held()).unwrap_or(0);
         sources + treated
+    }
+
+    /// Each way the pool's readers decoded - which decoder, and on which
+    /// device or in software, as each opened - and how many opened so.
+    pub fn readers_opened(&self) -> Vec<(String, u64)> {
+        self.ways
+            .lock()
+            .map(|ways| {
+                ways.iter()
+                    .map(|(way, count)| (way.clone(), *count))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// What the pool has done so far.
@@ -1110,7 +1282,7 @@ impl ReaderPool {
         .into_iter()
         .flatten()
         .min()
-        .unwrap_or_else(|| (rate.fps().ceil() as i64).max(1));
+        .unwrap_or_else(|| rate.fps().ceil().max(1));
         if let Ok(cache) = self.sources.lock() {
             let mut near = key.clone();
             for step in 1..reach {
@@ -1281,13 +1453,13 @@ impl ReaderPool {
         }
         // A still held in memory has no file to open: it is cut to the size
         // and through the chain asked for, here, and kept like any frame.
-        if let Some(source) = self.held_still(path) {
-            let spec: String = [pre, chain]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
-                .join(",");
-            let frame = Arc::new(crate::treat::treat_to(&source, width, height, &spec)?);
+        let spec: String = [pre, chain]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(",");
+        if let Some(made) = self.held_at(path, width, height, &spec) {
+            let frame = Arc::new(made?);
             Self::count(&self.counters.treated);
             self.remember_treated(key, Arc::clone(&frame));
             return Ok(frame);
@@ -1324,8 +1496,8 @@ impl ReaderPool {
         let path = key.path.as_path();
         // A still held in memory has no file to open: it is cut to the
         // level asked for, here, and kept like any frame.
-        if let Some(source) = self.held_still(path) {
-            let frame = Arc::new(crate::treat::treat_to(&source, key.width, key.height, "")?);
+        if let Some(made) = self.held_at(path, key.width, key.height, "") {
+            let frame = Arc::new(made?);
             self.remember_source(key.clone(), Arc::clone(&frame));
             return Ok(frame);
         }
@@ -1567,7 +1739,7 @@ impl ReaderPool {
         // Opened outside the lock: opening a file and seeking it is the slow
         // part, and nobody else needs to wait for it. A decode in flight on
         // an evicted reader finishes on its own handle.
-        let opened = Arc::new(Mutex::new(Reader::open(
+        let reader = Reader::open(
             path,
             width,
             height,
@@ -1579,7 +1751,16 @@ impl ReaderPool {
             facts.still,
             target,
             keyframes,
-        )?));
+        )?;
+        if let Ok(mut ways) = self.ways.lock() {
+            let decoder = &reader.decoder;
+            let way = match decoder.hardware() {
+                Some(device) => format!("{} on {}", decoder.codec_name(), device.label()),
+                None => format!("{} in software", decoder.codec_name()),
+            };
+            *ways.entry(way).or_default() += 1;
+        }
+        let opened = Arc::new(Mutex::new(reader));
         let mut readers = self
             .readers
             .lock()
@@ -1778,6 +1959,52 @@ pub(crate) mod tests {
             255,
             "the old cut is gone with the old still"
         );
+    }
+
+    /// A sparse still reads as its whole canvas, the block where it sits,
+    /// at any size; and a name held again is the same pixels, so its cut
+    /// frames stay rather than being made again.
+    #[test]
+    fn a_sparse_still_is_its_canvas_at_any_size_and_held_once() {
+        let pool = ReaderPool::new(64 * 1024 * 1024, 2);
+        let path = Path::new("memory://titles/sparse");
+        let mut block = Frame::black(16, 8);
+        block.fill([255, 255, 255, 255]);
+        let still = Arc::new(SparseStill {
+            canvas: (64, 32),
+            at: (32, 16),
+            block: Arc::new(block),
+        });
+        pool.hold_sparse(path, Arc::clone(&still));
+        assert!(pool.holds_sparse(path));
+        let whole = pool
+            .frame(&FrameRequest::new(path, Rational::ZERO, 64, 32).as_still(true))
+            .expect("its own size");
+        assert_eq!((whole.width(), whole.height()), (64, 32));
+        assert_eq!(
+            whole.pixel(0, 0),
+            Some([0, 0, 0, 0]),
+            "nothing off the block"
+        );
+        assert_eq!(
+            whole.pixel(40, 20),
+            Some([255, 255, 255, 255]),
+            "the block in place"
+        );
+        let half = pool
+            .frame(&FrameRequest::new(path, Rational::ZERO, 32, 16).as_still(true))
+            .expect("half size");
+        assert_eq!(
+            half.pixel(20, 10).map(|p| p[3]),
+            Some(255),
+            "the block, halved"
+        );
+        assert_eq!(half.pixel(4, 4).map(|p| p[3]), Some(0));
+        pool.hold_sparse(path, still);
+        let again = pool
+            .frame(&FrameRequest::new(path, Rational::ZERO, 32, 16).as_still(true))
+            .expect("half size again");
+        assert!(Arc::ptr_eq(&half, &again), "the cut frame was kept");
     }
 
     #[test]
@@ -2190,20 +2417,29 @@ pub(crate) mod tests {
     /// A scrub far from any frame decoded is shown the nearest keyframe, at
     /// once and said to be inexact; the frame itself, asked for exactly
     /// once the scrub rests, is the true one and not the keyframe cached
-    /// under its instant; and once it is cached a scrub gets it. The
-    /// counting clip has a keyframe every twelve frames: 60 and 72 sit
-    /// either side of 65, and 60 is nearer.
+    /// under its instant; and once it is cached a scrub gets it. Where the
+    /// keyframes fall is the encoder's to choose - a VideoToolbox clip has
+    /// one every twelve frames, an OpenH264 one every sixty - so the test
+    /// reads them from the index and scrubs between two of them, nearer
+    /// the first.
     #[test]
     fn a_scrub_is_shown_the_nearest_keyframe_and_never_caches_it_as_the_frame() {
         let path = counting_video("nearest", 64, 120);
         let pool = ReaderPool::new(64 * 1024 * 1024, 8);
         let facts = pool.facts_for(&path, false).expect("probes");
-        assert_eq!(
-            facts.keyframes.get(5).copied(),
-            Some(Rational::from_int(2)),
-            "the index names the keyframes: {:?}",
-            facts.keyframes
-        );
+        let keys: Vec<i64> = facts
+            .keyframes
+            .iter()
+            .map(|at| (at.as_f64() * 30.0).round() as i64)
+            .collect();
+        let Some((before, after)) = keys
+            .windows(2)
+            .map(|pair| (pair[0], pair[1]))
+            .find(|(before, after)| after - before >= 8)
+        else {
+            panic!("the index names two keyframes apart: {keys:?}");
+        };
+        let target = before + ((after - before) / 4).max(2);
         let at = |index: i64| {
             FrameRequest::new(&path, FrameRate::THIRTY.time_of_frame(index), 64, 64)
                 .at_any_size(true)
@@ -2211,22 +2447,30 @@ pub(crate) mod tests {
         // Frame n is filled with red 2n.
         let frame_of = |frame: &Frame| i64::from(frame.pixel(32, 32).expect("inside")[0]) / 2;
 
-        let first = pool.frame_nearest(&at(65)).expect("decodes");
+        let first = pool.frame_nearest(&at(target)).expect("decodes");
         assert!(!first.exact, "a walk never timed gives way");
-        assert!((59..=61).contains(&frame_of(&first.frame)), "keyframe 60");
-
-        let exact = pool.frame(&at(65)).expect("decodes");
         assert!(
-            (64..=66).contains(&frame_of(&exact)),
-            "the frame itself, not the keyframe: {}",
-            frame_of(&exact)
+            (before - 1..=before + 1).contains(&frame_of(&first.frame)),
+            "keyframe {before} for frame {target}, of {keys:?}: {}",
+            frame_of(&first.frame)
         );
 
-        let again = pool.frame_nearest(&at(65)).expect("cached");
+        // Media Foundation's H.264, Windows' encoder, lets this fixture's
+        // slow fade lag by up to two frames - its frame 15 decodes red 26,
+        // with FFmpeg's own decoder too - so the frame is allowed to read
+        // a little early, as long as it is past the keyframe.
+        let exact = pool.frame(&at(target)).expect("decodes");
+        let read = frame_of(&exact);
+        assert!(
+            (target - 3..=target + 1).contains(&read) && read > before + 1,
+            "the frame itself, {target}, not keyframe {before}: {read}"
+        );
+
+        let again = pool.frame_nearest(&at(target)).expect("cached");
         assert!(again.exact);
         assert!(Arc::ptr_eq(&again.frame, &exact));
         assert!(
-            pool.frame_nearest(&at(72)).expect("decodes").exact,
+            pool.frame_nearest(&at(after)).expect("decodes").exact,
             "a keyframe is exact"
         );
         let _ = std::fs::remove_file(&path);

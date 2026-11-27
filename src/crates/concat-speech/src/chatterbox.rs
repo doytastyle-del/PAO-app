@@ -3,8 +3,8 @@
 
 //! Chatterbox Turbo: Resemble AI's open voice, run through ONNX Runtime.
 //!
-//! sherpa-onnx has no such model, so this one is driven here directly,
-//! the way Resemble's own reference script drives its ONNX export. Four
+//! Driven here directly, the way Resemble's own reference script drives
+//! its ONNX export. Four
 //! networks: a speech encoder that turns a few seconds of someone talking
 //! into what the voice sounds like, a text embedding, a language model
 //! that writes speech tokens one at a time with a key-value cache behind
@@ -40,6 +40,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use concat_core::Halt;
 use ort::session::Session;
 use ort::value::Tensor;
 
@@ -199,7 +200,7 @@ pub fn download(
     dir: &Path,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(DownloadProgress),
-) -> Result<(), String> {
+) -> Result<(), Halt> {
     concat_vision::runtime::ready()?;
     let total: u64 = FILES.iter().map(|file| file.bytes).sum();
     let mut before: u64 = 0;
@@ -240,7 +241,7 @@ pub fn download(
             .map_err(|error| format!("could not finish {}: {error}", target.display()))?;
         before += file.bytes;
         if cancel.load(Ordering::Relaxed) {
-            return Err("download cancelled".to_owned());
+            return Err(Halt::Cancelled);
         }
     }
     progress(DownloadProgress {
@@ -275,41 +276,36 @@ struct Voice {
     spectrum: (Vec<usize>, Vec<f32>),
 }
 
-/// One network, opened for the CPU or, when asked and where the build has
-/// it, for CoreML: the Mac's GPU and Neural Engine. CoreML takes the parts
-/// of a graph it knows and hands the rest back to the CPU; a network it
-/// refuses outright fails here, and the caller loads the bundle for the
-/// CPU instead. The log says which it got.
-fn session(path: &Path, accelerated: bool) -> Result<Session, String> {
-    let threads = std::thread::available_parallelism()
-        .map(|count| count.get())
-        .unwrap_or(1)
-        .clamp(1, 8);
+/// One network, opened for the CPU, its matrix products worked in `int8`
+/// (see [`concat_vision::int8`]): the export leaves them in `f32`, which
+/// cost the language model 100 ms a token where `int8` takes 8.
+///
+/// The CPU on every platform. CoreML was tried on the Mac and measured
+/// slower than the CPU's own `f32` (3.6 s a second of speech against 2.7 on
+/// an M-series, and eleven seconds more to load), and Windows' runtime is
+/// Microsoft's CPU build, DirectML having crashed this model (#399).
+///
+/// `threads` `None` is the runtime's own choice, one a physical core. The
+/// language model writes one token at a time and a step that small waits
+/// on memory more than on arithmetic: two threads write as fast as ten, so
+/// it is given a few and the rest of the machine stays free. The encoder
+/// and the decoder are whole passes over seconds of sound and take every
+/// core they are given.
+fn session(path: &Path, threads: Option<usize>) -> Result<Session, String> {
     concat_vision::runtime::ready()?;
-    let mut builder = Session::builder()
-        .map_err(|error| format!("onnx runtime: {error}"))?
-        .with_intra_threads(threads)
-        .map_err(|error| format!("onnx runtime: {error}"))?;
-    #[cfg(target_os = "macos")]
-    if accelerated {
-        use ort::ep::coreml::{ComputeUnits, CoreML};
+    let mut builder = Session::builder().map_err(|error| format!("onnx runtime: {error}"))?;
+    if let Some(threads) = threads {
         builder = builder
-            .with_execution_providers([CoreML::default()
-                .with_compute_units(ComputeUnits::All)
-                .with_subgraphs(true)
-                .build()])
-            .map_err(|error| format!("onnx runtime: coreml: {error}"))?;
-        log::info!(
-            "chatterbox: {} asked to run on CoreML",
-            path.file_name().unwrap_or_default().to_string_lossy()
-        );
+            .with_intra_threads(threads)
+            .map_err(|error| format!("onnx runtime: {error}"))?;
     }
-    #[cfg(not(target_os = "macos"))]
-    let _ = accelerated;
     builder
-        .commit_from_file(path)
+        .commit_from_file(concat_vision::int8::int8_graph(path))
         .map_err(|error| format!("{}: {error}", path.display()))
 }
+
+/// Threads for a network that runs a token at a time: see [`session`].
+const STEP_THREADS: usize = 4;
 
 /// One named input, as a session takes it.
 type Fed = (
@@ -360,27 +356,26 @@ fn take_i64(outputs: &ort::session::SessionOutputs<'_>, name: &str) -> Result<Ve
 }
 
 impl Engine {
-    /// Loads the bundle in `dir`, for the accelerator or the CPU.
-    pub fn load(dir: &Path, accelerated: bool) -> Result<Engine, String> {
+    /// Loads the bundle in `dir`.
+    pub fn load(dir: &Path) -> Result<Engine, String> {
         if !installed(dir) {
-            return Err("the Chatterbox bundle is incomplete - re-download it".to_owned());
+            return Err("the studio voice download is incomplete - download it again".to_owned());
         }
         let started = std::time::Instant::now();
-        log::info!(
-            "chatterbox: loading the bundle in {} for the {}",
-            dir.display(),
-            if accelerated { "accelerator" } else { "CPU" }
-        );
+        log::info!("chatterbox: loading the bundle in {}", dir.display());
         let tokenizer = tokenizers::Tokenizer::from_file(dir.join("tokenizer.json"))
             .map_err(|error| format!("chatterbox tokenizer: {error}"))?;
         let onnx = dir.join("onnx");
-        let open = |name: &str| session(&onnx.join(name), accelerated);
+        let step = Some(
+            STEP_THREADS.min(std::thread::available_parallelism().map_or(1, |count| count.get())),
+        );
+        let open = |name: &str, threads| session(&onnx.join(name), threads);
         let engine = Engine {
             tokenizer,
-            speech_encoder: Mutex::new(open("speech_encoder_quantized.onnx")?),
-            embed_tokens: Mutex::new(open("embed_tokens_quantized.onnx")?),
-            language_model: Mutex::new(open("language_model_quantized.onnx")?),
-            decoder: Mutex::new(open("conditional_decoder_quantized.onnx")?),
+            speech_encoder: Mutex::new(open("speech_encoder_quantized.onnx", None)?),
+            embed_tokens: Mutex::new(open("embed_tokens_quantized.onnx", step)?),
+            language_model: Mutex::new(open("language_model_quantized.onnx", step)?),
+            decoder: Mutex::new(open("conditional_decoder_quantized.onnx", None)?),
         };
         log::info!(
             "chatterbox: four networks loaded in {:.1}s",
@@ -572,7 +567,7 @@ impl Engine {
         let limit = MAX_NEW_TOKENS.min(expected_tokens(chunk) * RUNAWAY + 64);
         for step in 0..limit {
             if cancel.load(Ordering::Relaxed) {
-                return Err("speech generation cancelled".into());
+                return Err(ReadError::Cancelled);
             }
             let total_len = prompt_len + step;
             let mut inputs: Vec<Fed> = Vec::with_capacity(3 + LAYERS * 2);
@@ -934,30 +929,6 @@ fn expected_tokens(chunk: &str) -> usize {
     ((chunk.chars().count() as f32 / 15.0) * TOKENS_PER_SECOND) as usize + 10
 }
 
-/// `samples` as a 16-bit mono WAV file.
-pub fn wav_bytes(samples: &[f32], rate: u32) -> Vec<u8> {
-    let data_len = (samples.len() * 2) as u32;
-    let mut out = Vec::with_capacity(44 + samples.len() * 2);
-    out.extend_from_slice(b"RIFF");
-    out.extend_from_slice(&(36 + data_len).to_le_bytes());
-    out.extend_from_slice(b"WAVE");
-    out.extend_from_slice(b"fmt ");
-    out.extend_from_slice(&16u32.to_le_bytes());
-    out.extend_from_slice(&1u16.to_le_bytes());
-    out.extend_from_slice(&1u16.to_le_bytes());
-    out.extend_from_slice(&rate.to_le_bytes());
-    out.extend_from_slice(&(rate * 2).to_le_bytes());
-    out.extend_from_slice(&2u16.to_le_bytes());
-    out.extend_from_slice(&16u16.to_le_bytes());
-    out.extend_from_slice(b"data");
-    out.extend_from_slice(&data_len.to_le_bytes());
-    for &sample in samples {
-        let value = (sample.clamp(-1.0, 1.0) * 32767.0).round() as i16;
-        out.extend_from_slice(&value.to_le_bytes());
-    }
-    out
-}
-
 /// Where the bundle lives under the models folder.
 pub fn bundle_dir(models: &Path) -> PathBuf {
     models.join(BUNDLE_ID)
@@ -1178,7 +1149,7 @@ mod tests {
 
     #[test]
     fn a_wav_is_forty_four_bytes_of_header_and_the_samples() {
-        let wav = wav_bytes(&[0.0, 1.0, -1.0, 2.0], 24_000);
+        let wav = crate::tts::wav_bytes(&[0.0, 1.0, -1.0, 2.0], 24_000);
         assert_eq!(wav.len(), 44 + 8);
         assert_eq!(&wav[0..4], b"RIFF");
         assert_eq!(&wav[8..12], b"WAVE");
@@ -1193,6 +1164,6 @@ mod tests {
             32767,
             "clamped"
         );
-        assert_eq!(wav_bytes(&[], 8_000).len(), 44);
+        assert_eq!(crate::tts::wav_bytes(&[], 8_000).len(), 44);
     }
 }

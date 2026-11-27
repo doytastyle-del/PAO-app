@@ -14,8 +14,9 @@ name: Build for phones
 # the iOS job on macOS with Xcode - and the two native libraries that
 # cannot be fetched prebuilt for a phone are built from source here and
 # cached: FFmpeg by src/scripts/ffmpeg-mobile.sh, with the platform's
-# hardware codecs, and whisper.cpp by its crate. sherpa-onnx comes prebuilt
-# from k2-fsa through src/scripts/sherpa-mobile.sh.
+# hardware codecs, and whisper.cpp by its crate. ONNX Runtime comes from
+# ort's own downloads, and on Android the C++ runtime it links (and the
+# emulator's ONNX Runtime) from src/scripts/android-libs.sh.
 #
 # src/scripts/mobile-env.sh is the one description of the build
 # environment, here and on a developer's machine.
@@ -79,17 +80,17 @@ on:
     paths-ignore:
       - "**.md"
       - "docs/**"
-      - "audit/**"
       - "scripts/readme/**"
   workflow_dispatch:
 
 # Keyed by the calling workflow too, so a call from a release never shares
-# a group with a pull request's run. A pull request's run, or a push's, is
-# superseded by the next push; a release's, or one started by hand, runs
-# to the end.
+# a group with a pull request's run. A pull request's run is superseded by
+# the next push. A push's run is left to finish, so a busy day of pushes to
+# main still ends with a finished phone build: GitHub keeps one waiting run
+# per group and drops the older waiting ones, so at most two run in turn.
 concurrency:
   group: mobile-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -102,6 +103,12 @@ jobs:
     name: Android ${{ matrix.abi }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    # The app is android-native/: Kotlin and Jetpack Compose over the engine
+    # (crates/concat-mobile) through UniFFI. Gradle's release APK, signed
+    # with the debug key Gradle makes, then over again with the repository's
+    # key on a release.
+    env:
+      APK: android-native/app/build/outputs/apk/release/app-release.apk
     # arm64 is the APK that ships. x86_64 is the same source built for CI's
     # emulators, which run x86_64 and could not start the arm64 one: the
     # launch check below installs it, and it never leaves the run.
@@ -111,9 +118,11 @@ jobs:
         include:
           - target: aarch64-linux-android
             abi: arm64
+            android_abi: arm64-v8a
             ship: true
           - target: x86_64-linux-android
             abi: x86_64
+            android_abi: x86_64
             ship: false
     steps:
       # The ref release.yml names, which is its tag: without one a run
@@ -138,7 +147,7 @@ jobs:
           targets: ${{ matrix.target }}
       - uses: taiki-e/cache-cargo-install-action@9ee83daaa7b96a6fab930949ecf1122bba04a389 # v3.0.8
         with:
-          tool: cargo-apk
+          tool: cargo-ndk
 
       # The runner image carries the SDK and an NDK; the script finds the
       # newest NDK under the SDK on its own, and the build scripts of
@@ -166,36 +175,65 @@ jobs:
           path: src/vendor/ffmpeg/${{ matrix.target }}
           key: ${{ steps.ffmpeg.outputs.cache-primary-key }}
 
-      - name: sherpa-onnx for Android
-        run: src/scripts/sherpa-mobile.sh ${{ matrix.target }}
+      - name: Android libraries
+        run: src/scripts/android-libs.sh ${{ matrix.target }}
 
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src
           key: ${{ matrix.target }}
 
-      # A release APK has to be signed, and cargo-apk signs it as it builds,
-      # so the build runs under a key made for the run. That key installs
-      # on a phone as any sideloaded app does, and there is nothing worth
-      # keeping in the environment the build scripts of several hundred
-      # crates run in.
-      - name: A key for the run
+      # Linking the engine in one codegen unit comes close to the runner's
+      # memory at its peak; with line tables it went over, swap or not, and
+      # the runner itself was killed mid-build (f22453d8 to 3a10dc47). The
+      # swap file on the larger disk is the margin, without changing
+      # anything that is built.
+      - name: Room for the build's peak memory
         run: |
           set -euo pipefail
-          keystore=$RUNNER_TEMP/run.keystore
-          keytool -genkeypair -v -keystore "$keystore" -storepass concat -keypass concat \
-            -alias concat -keyalg RSA -keysize 2048 -validity 10000 \
-            -dname "CN=Concat, O=Concat" >/dev/null 2>&1
-          echo "CARGO_APK_RELEASE_KEYSTORE=$keystore" >> "$GITHUB_ENV"
-          echo "CARGO_APK_RELEASE_KEYSTORE_PASSWORD=concat" >> "$GITHUB_ENV"
+          avail_kb() { df --output=avail -k "$1" | tail -1; }
+          dir=/
+          if [ -d /mnt ] && [ "$(avail_kb /mnt)" -gt $((24 * 1024 * 1024)) ]; then dir=/mnt; fi
+          sudo fallocate -l 12G "$dir/build.swap"
+          sudo chmod 600 "$dir/build.swap"
+          sudo mkswap "$dir/build.swap" >/dev/null
+          sudo swapon "$dir/build.swap"
+          free -h
+          df -h / "$dir"
 
-      # The build environment first, then the build under it.
+      # The engine and its Kotlin bindings (build-rust.sh), then the app. No
+      # line tables in the engine: with them its link starved the runner off
+      # mid-build on both targets, swap or not (f22453d8 to 3a10dc47), and
+      # without them it never has. The library keeps its symbol table, and
+      # is kept as an artifact below, so the frames of a phone's hang or
+      # crash can be named by function from its offsets
+      # (scripts/symbolize-android.sh). The x86_64 build alone is made with
+      # `smoke`, which the emulators' export run drives (Smoke.kt); the one
+      # that ships never is.
+      - name: Java 17
+        run: echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+      # Gradle's downloads (its own distribution, the plugins and every
+      # library) kept between runs. Without them each run asked Maven
+      # Central for all of it again, and on a busy day Maven answered 429
+      # (too many requests) and failed the build before any code of ours
+      # was compiled.
+      - name: Gradle's downloads (cached)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('android-native/**/*.gradle.kts', 'android-native/gradle/**', 'android-native/gradle.properties') }}
+          restore-keys: gradle-${{ runner.os }}-
       - name: Build the APK
-        working-directory: src
         run: |
           set -o pipefail
-          eval "$(scripts/mobile-env.sh ${{ matrix.target }})"
-          cargo apk build --release -p concat-android --target ${{ matrix.target }} 2>&1 | tee build.log
+          {
+            android-native/build-rust.sh release ${{ matrix.target }}
+            cd android-native
+            ./gradlew --no-daemon assembleRelease -Pabis=${{ matrix.android_abi }} ${{ !matrix.ship && '-Psmoke=true' || '' }}
+          } 2>&1 | tee src/build.log
+          ls -l "$APK"
 
       # A release's APK is signed over again with the repository's key, so
       # it installs over the build before it. Only a release asks (`sign`);
@@ -239,21 +277,68 @@ jobs:
           fi
           sdk=${ANDROID_HOME:-$ANDROID_SDK_ROOT}
           tools=$(find "$sdk/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
-          apk=src/target/release/apk/Concat.apk
+          apk=$APK
           "$tools/apksigner" sign --ks "$keystore" --ks-pass env:KEYSTORE_PASSWORD \
             --ks-key-alias "$alias" --key-pass env:KEY_PASSWORD "$apk" < /dev/null
           rm -f "$keystore"
           "$tools/apksigner" verify --print-certs "$apk"
 
+      # The engine's library as the linker made it, with its symbol table:
+      # what a trace's offsets are looked up in, by the BuildId the trace
+      # names, which the APK's copy shares. The APK's own copy is checked
+      # for having no debug sections, so they never make the download
+      # larger. Not "Concat-*", so a release never publishes it.
+      - name: Keep the engine's symbols
+        if: matrix.ship
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          eval "$(src/scripts/mobile-env.sh "$TARGET")"
+          readelf=$(find "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt" -path '*/bin/llvm-readelf' | head -1)
+          built=src/target/$TARGET/release/libconcat_mobile.so
+          packed=$RUNNER_TEMP/packed-libconcat_mobile.so
+          unzip -p "$APK" 'lib/${{ matrix.android_abi }}/libconcat_mobile.so' > "$packed"
+          if "$readelf" -S --wide "$packed" | grep -q '\.debug_'; then
+            echo "::error::the APK's libconcat_mobile.so carries debug sections; it would ship larger"
+            exit 1
+          fi
+          if ! "$readelf" -S --wide "$built" | grep -q '\.symtab'; then
+            echo "::error::the engine was linked without a symbol table; its frames could not be named"
+            exit 1
+          fi
+          id_of() { "$readelf" -n "$1" | sed -n 's/.*Build ID: *\([0-9a-fA-F]*\).*/\1/p' | head -1; }
+          if [ -z "$(id_of "$built")" ]; then
+            echo "::error::the engine has no build ID; no trace could be matched to its symbols"
+            exit 1
+          fi
+          if [ "$(id_of "$built")" != "$(id_of "$packed")" ]; then
+            echo "::error::the kept library and the APK's are not the same build"
+            exit 1
+          fi
+          mkdir symbols
+          cp "$built" "symbols/libconcat_mobile-$VERSION-$TARGET.so"
+          echo "BuildId $(id_of "$built")"
+          ls -l symbols "$packed"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.ship
+        with:
+          name: symbols-concat-${{ steps.version.outputs.version }}-${{ matrix.target }}
+          path: symbols/*
+          retention-days: 90
+          if-no-files-found: error
+
       # A phone with 16 KB pages loads none of a library aligned to less,
       # and the build would not say so.
       - name: Every library is aligned for 16 KB pages
         if: matrix.ship
-        run: python3 scripts/ci/check-16k-pages.py src/target/release/apk/Concat.apk
+        run: python3 scripts/ci/check-16k-pages.py "$APK"
 
       - name: Build log to the summary (failure only)
         if: failure()
         run: |
+          python3 scripts/ci/annotate.py src/build.log || true
           if [ -f src/build.log ]; then
             {
               echo "### Build failed: Android ${{ matrix.abi }}"
@@ -270,7 +355,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir stage
-          cp src/target/release/apk/Concat.apk "stage/Concat-$VERSION-android-${{ matrix.abi }}.apk"
+          cp "$APK" "stage/Concat-$VERSION-android-${{ matrix.abi }}.apk"
           ls -l stage
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -279,6 +364,18 @@ jobs:
           # named so it never is.
           name: ${{ matrix.ship && 'Concat-android-arm64' || 'smoke-apk-android-x86_64' }}
           path: stage/*
+          if-no-files-found: error
+
+      # The engine's library and Kotlin bindings, so the app can be worked
+      # on with Gradle alone on a machine too slow to build the engine for
+      # a phone (android-native/README.md). Not "Concat-*": never published.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.ship
+        with:
+          name: concat-native-android-arm64
+          path: |
+            android-native/app/src/main/jniLibs/arm64-v8a/*.so
+            android-native/app/src/main/java/uniffi/**
           if-no-files-found: error
 
   # The x86_64 APK the job above built from the same source, installed and
@@ -299,7 +396,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref }}
-          sparse-checkout: scripts/ci
+          sparse-checkout: |
+            scripts/ci
+            src/crates/concat-media/fixtures
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         timeout-minutes: 10
         with:
@@ -322,7 +421,12 @@ jobs:
       # the engine opens an audio stream as it starts. The SDK pieces the
       # action downloads are checked by sdkmanager against Google's own
       # repository digests, not through scripts/ci/deps.lock.
-      - name: Start the APK on an emulator
+      #
+      # Then an export, of a two-second clip made a project of, with keys
+      # pressed all through it: 0.2.10 and 0.2.11 froze the window on every
+      # phone the moment an export started (#747), and a launch alone never
+      # gets that far. The line runs only once the first has passed.
+      - name: Start the APK on an emulator, and export on it
         timeout-minutes: 30
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
@@ -336,7 +440,9 @@ jobs:
           emulator-boot-timeout: 900
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim -camera-back none -camera-front none
           disable-animations: true
-          script: scripts/ci/smoke-android.sh --out smoke-android --wait 60 apk/Concat-*.apk
+          script: |
+            scripts/ci/smoke-android.sh --out smoke-android --wait 60 apk/Concat-*.apk
+            scripts/ci/smoke-android.sh --out smoke-android/export --no-install --export src/crates/concat-media/fixtures/picture-starts-late.mov apk/Concat-*.apk
 
       # The log, the screenshot and the rest, pass or fail.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -390,10 +496,7 @@ jobs:
           path: src/vendor/ffmpeg/aarch64-apple-ios
           key: ${{ steps.ffmpeg.outputs.cache-primary-key }}
 
-      - name: sherpa-onnx for iOS
-        run: src/scripts/sherpa-mobile.sh aarch64-apple-ios
-
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src
           key: aarch64-apple-ios
@@ -408,6 +511,7 @@ jobs:
       - name: Build log to the summary (failure only)
         if: failure()
         run: |
+          python3 scripts/ci/annotate.py src/build.log || true
           if [ -f src/build.log ]; then
             {
               echo "### Build failed: iOS arm64"
@@ -417,7 +521,7 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      # The bundle: binary, Info.plist and the sherpa-onnx framework, ad-hoc
+      # The bundle: binary, Info.plist and icon, ad-hoc
       # signed. A developer's identity and provisioning profile go on with
       # codesign before it can be installed on a phone.
       - name: Bundle
@@ -453,10 +557,9 @@ jobs:
 
   # The iPhone build again, for the iOS Simulator on this Mac, bundled the
   # way the device build is and started there; it is never shipped. The
-  # same FFmpeg and sherpa-onnx, for the simulator: ffmpeg-mobile.sh and
-  # ios-app.sh take aarch64-apple-ios-sim, and the xcframework
-  # sherpa-mobile.sh fetches for iOS carries a simulator slice beside the
-  # device one. mobile-env.sh does not know the simulator yet, so the
+  # same FFmpeg, for the simulator: ffmpeg-mobile.sh and ios-app.sh take
+  # aarch64-apple-ios-sim, and ort downloads the simulator's ONNX Runtime
+  # itself. mobile-env.sh does not know the simulator yet, so the
   # build's environment is written out in the build step below.
   ios-simulator:
     name: iOS simulator smoke
@@ -498,28 +601,14 @@ jobs:
           path: src/vendor/ffmpeg/aarch64-apple-ios-sim
           key: ${{ steps.ffmpeg.outputs.cache-primary-key }}
 
-      # The device's fetch, which brings the whole xcframework; the binary
-      # links against the simulator's slice of it, under the name the
-      # linker looks for, as mobile-env.sh does with the device's slice.
-      - name: sherpa-onnx for the iOS Simulator
-        timeout-minutes: 10
-        run: |
-          set -euo pipefail
-          src/scripts/sherpa-mobile.sh aarch64-apple-ios
-          framework=$(find src/vendor/sherpa-onnx/ios -maxdepth 2 -name '*.xcframework' | head -1)
-          binary=$PWD/$framework/ios-arm64_x86_64-simulator/SherpaOnnxC.framework/SherpaOnnxC
-          [ -f "$binary" ] || { echo "::error::no simulator slice in $framework"; exit 1; }
-          mkdir -p src/vendor/sherpa-onnx/ios/lib-sim
-          ln -sf "$binary" src/vendor/sherpa-onnx/ios/lib-sim/libsherpa-onnx-c-api.dylib
-
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         timeout-minutes: 10
         with:
           workspaces: src
           key: aarch64-apple-ios-sim
 
       # What `scripts/mobile-env.sh aarch64-apple-ios` exports, for the
-      # simulator: its FFmpeg, its slice of sherpa-onnx, and the same
+      # simulator: its FFmpeg and the same
       # oldest iOS. whisper.cpp's CMake build is told the simulator's SDK
       # outright (whisper-rs-sys hands it every CMAKE_ variable): left to
       # itself, CMake's iOS platform takes the device's.
@@ -529,7 +618,6 @@ jobs:
         run: |
           set -o pipefail
           export FFMPEG_DIR="$PWD/vendor/ffmpeg/aarch64-apple-ios-sim"
-          export SHERPA_ONNX_LIB_DIR="$PWD/vendor/sherpa-onnx/ios/lib-sim"
           export IPHONEOS_DEPLOYMENT_TARGET=15.0
           export CMAKE_OSX_SYSROOT=iphonesimulator
           cargo build --release -p concat --target aarch64-apple-ios-sim 2>&1 | tee build.log
@@ -538,6 +626,7 @@ jobs:
         if: failure()
         timeout-minutes: 1
         run: |
+          python3 scripts/ci/annotate.py src/build.log || true
           if [ -f src/build.log ]; then
             {
               echo "### Build failed: iOS Simulator"

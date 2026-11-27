@@ -4,13 +4,14 @@
 import { Theme } from "../theme/theme.slint";
 import { Payload } from "../util.slint";
 import { DockSide } from "../dock.slint";
-import { PaneKind } from "pane-switcher.slint";
+import { PaneGrip, PaneKind } from "pane-switcher.slint";
 import { Editor } from "../editor.slint";
 import { ConfigPane } from "config-pane.slint";
 import { MediaPane, SourcePreview } from "media-pane.slint";
 import { PreviewPane } from "preview-pane.slint";
 import { TimelinePane } from "timeline-pane.slint";
 import { KeyframesPane } from "keyframes-pane.slint";
+import { SpeechPane } from "speech-pane.slint";
 
 // One box of the workspace, showing whichever view its `kind` names.
 //
@@ -82,6 +83,20 @@ export component Seat inherits Rectangle {
                 : y < root.height / 2 ? DockSide.top : DockSide.bottom);
     }
 
+    // The header strip as a handle. First of the children, so it lies under
+    // every panel and the header's own buttons, tabs and chips keep their
+    // presses; see `PaneGrip`. The timeline's header is its tab strip (a 1px
+    // rule and 32px of tabs); every other panel's is the shared 52px bar
+    // (see PaneHeader).
+    PaneGrip {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.kind == PaneKind.timeline ? 33px : 52px;
+        kind: root.kind;
+        seat: root.index;
+    }
+
     if root.kind == PaneKind.media: MediaPane {
             x: 0;
             y: 0;
@@ -104,14 +119,33 @@ export component Seat inherits Rectangle {
             importing: Editor.importing;
             filter: Editor.media-filter;
             jump-token: Editor.media-jump-token;
+            captions: Editor.captions-sheet;
+            caption-models: Editor.caption-models;
+            caption-languages: Editor.caption-languages;
+            captions-jump-token: Editor.captions-jump-token;
+            captions-shown(shown) => { Editor.captions-shown(shown); }
+            captions-voice-toggled(on) => { Editor.captions-voice-toggled(on); }
+            captions-source-changed(index) => { Editor.captions-source-changed(index); }
+            captions-text-edited(text) => { Editor.captions-text-edited(text); }
+            captions-model-changed(index) => { Editor.captions-model-changed(index); }
+            captions-language-changed(index) => { Editor.captions-language-changed(index); }
+            captions-placement-changed(index) => { Editor.captions-placement-changed(index); }
+            captions-size-changed(index) => { Editor.captions-size-changed(index); }
+            captions-begin => { Editor.captions-begin(); }
+            captions-cancel => { Editor.captions-cancel(); }
+            captions-import-srt => { Editor.captions-import-srt(); }
+            captions-export-srt => { Editor.captions-export-srt(); }
 
             import-media => { Editor.import-media(); }
             filter-changed(filter) => { Editor.media-filter-changed(filter); }
             sort-changed(index) => { Editor.media-sort-changed(index); }
-            floor-pressed => { Editor.blur(); }
-            select(id, additive) => {
+            floor-pressed => {
                 Editor.blur();
-                Editor.media-select(id, additive);
+                Editor.media-focused();
+            }
+            select(id, toggle, range) => {
+                Editor.blur();
+                Editor.media-select(id, toggle, range);
             }
             band-selected(columns, from-col, to-col, from-row, to-row, additive) => {
                 Editor.media-band-selected(columns, from-col, to-col,
@@ -129,7 +163,7 @@ export component Seat inherits Rectangle {
             presets: Editor.style-presets;
             language-presets: Editor.language-presets;
             catalogue-effects: Editor.catalogue-effects;
-            catalogue-audio: Editor.catalogue-audio;
+            catalogue-audio: Editor.catalogue-audio-library;
             catalogue-filters: Editor.catalogue-filters;
             catalogue-luts: Editor.catalogue-luts;
             adjustment-art: Editor.adjustment-art;
@@ -239,6 +273,14 @@ export component Seat inherits Rectangle {
             peak: Editor.peak;
             add-effect(audio) => { Editor.add-effect(audio); }
             remove-effect(id) => { Editor.remove-effect(id); }
+            beats-shown: Editor.beats-shown;
+            beats-tempo: Editor.beats-tempo;
+            beats-note: Editor.beats-note;
+            beats-on: Editor.beats-on;
+            beats-marks: Editor.beats-marks;
+            beats-on-changed(on) => { Editor.beats-on-changed(on); }
+            beats-marks-changed(index) => { Editor.beats-marks-changed(index); }
+            beats-cut => { Editor.beats-cut(); }
 
             catalogue-effects: Editor.catalogue-effects;
             catalogue-audio: Editor.catalogue-audio;
@@ -281,7 +323,7 @@ export component Seat inherits Rectangle {
             cutout-subject(index) => { Editor.cutout-subject(index); }
             cutout-clear => { Editor.cutout-clear(); }
             clip-enhance-set(on) => { Editor.clip-enhance-set(on); }
-            clip-enhance-size(index) => { Editor.clip-enhance-size(index); }
+            clip-enhance-scale(scale) => { Editor.clip-enhance-scale(scale); }
             clip-enhance-strength(strength) => { Editor.clip-enhance-strength(strength); }
             clip-enhance-preview => { Editor.clip-enhance-preview(); }
             clip-enhance-run => { Editor.clip-enhance-run(); }
@@ -298,6 +340,8 @@ export component Seat inherits Rectangle {
             count-media: Editor.count-media;
             count-tracks: Editor.count-tracks;
             count-clips: Editor.count-clips;
+            unread-count: Editor.unread-count;
+            unread-notice: Editor.unread-notice;
             modify-project => { Editor.modify-project(); }
 
             selected: Editor.selected-clip;
@@ -310,6 +354,7 @@ export component Seat inherits Rectangle {
             clip-select-words(anchor, cursor) => { Editor.clip-select-words(anchor, cursor); }
             clip-reset-words => { Editor.clip-reset-words(); }
             clip-set-colour(field, value) => { Editor.clip-set-colour(field, value); }
+            clip-shape-colour(which, value) => { Editor.clip-shape-colour(which, value); }
             clip-commit => { Editor.clip-commit(); }
             font-families: Editor.font-families;
             import-font => { Editor.import-font(); }
@@ -366,6 +411,18 @@ export component Seat inherits Rectangle {
             clip-set(field, value) => { Editor.clip-set(field, value); }
             adjust-set(key, value) => { Editor.adjust-set(key, value); }
             clip-commit => { Editor.clip-commit(); }
+    }
+
+    if root.kind == PaneKind.speech: SpeechPane {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
+
+            pane-picked(kind) => { root.picked(kind); }
+            pane-seat: root.index;
+            pane-removable: Editor.seats.length > 1;
+            pane-removed => { root.removed(); }
     }
 
     if root.kind == PaneKind.timeline: TimelinePane {

@@ -46,6 +46,8 @@ pub enum StartMsg {
     Open,
     /// The folder the Open picker answered with.
     OpenChosen(PathBuf),
+    /// Make a project of a CapCut draft, picked from CapCut's drafts.
+    ImportCapcut,
     OpenRecent(String),
     ForgetRecent(String),
     /// Show a project's folder in the file manager.
@@ -105,9 +107,14 @@ pub const REPOSITORY: &str = "https://github.com/jub0t/Concat";
 pub fn link(name: &str) -> Option<String> {
     Some(match name {
         "guides" => format!("{SITE}/guides/"),
-        "first-edit" => format!("{SITE}/guides/first-edit/"),
         "report" => format!("{SITE}/guides/report-a-problem/"),
         "github" => REPOSITORY.to_owned(),
+        // The gradient card: this version's "What's new" post on the
+        // website's blog, the polished telling of its release notes.
+        "news" => format!(
+            "{SITE}/blog/whats-new-in-{}/",
+            env!("CARGO_PKG_VERSION").replace('.', "-")
+        ),
         // The invite the README carries.
         "discord" => "https://discord.gg/DVuPfpXfqP".to_owned(),
         // The notes for the release this build is, under the tag the
@@ -186,16 +193,18 @@ impl Default for StartPane {
 /// On an iPhone the folder is made here, so that the Files app shows it
 /// from the first launch and not only from the first project.
 fn default_location() -> String {
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[cfg(not(target_os = "ios"))]
     let desktop = dirs::desktop_dir();
-    #[cfg(any(target_os = "android", target_os = "ios"))]
+    #[cfg(target_os = "ios")]
     let desktop = None;
     let location = location_on(std::env::consts::OS, desktop, home_folder);
     if cfg!(target_os = "ios")
         && !location.is_empty()
         && let Err(error) = std::fs::create_dir_all(&location)
     {
-        log::warn!("could not make {location}: {error}");
+        log::warn!(
+            "project: wanted the new-project folder {location} and could not make it: {error}; the first project makes it"
+        );
     }
     location
 }
@@ -203,14 +212,12 @@ fn default_location() -> String {
 /// Where a new project goes on `os`: a Concat folder on the desktop. The
 /// desktop the system names, not `~/Desktop`: on Windows OneDrive often
 /// moves it, and on Linux it is called what the desktop's language calls
-/// it. A phone has no desk. An Android phone's projects live at the top of
-/// the folder the file manager shows for the app. An iPhone's live in the
+/// it. A phone has no desk: an iPhone's live in the
 /// app's Documents, the one folder of its sandbox the Files app can show:
 /// `~/Desktop` there is a folder the app is not allowed to make, and every
 /// new project failed with EPERM. https://github.com/jub0t/Concat/issues/299
 fn location_on(os: &str, desktop: Option<PathBuf>, home: impl Fn(&str) -> String) -> String {
     match os {
-        "android" => home("Concat"),
         "ios" => home("Documents/Concat"),
         _ => desktop
             .map(|desktop| desktop.join("Concat").to_string_lossy().into_owned())
@@ -311,7 +318,19 @@ impl StartPane {
             StartMsg::FolderChosen(folder) => self.location = folder,
             StartMsg::Create => self.create(studio),
             StartMsg::Open => self.open(),
-            StartMsg::OpenChosen(folder) => Self::open_chosen(&folder, studio),
+            StartMsg::OpenChosen(folder) => Self::open_chosen(&folder, &self.location, studio),
+            StartMsg::ImportCapcut => {
+                let title = t("start.importCapcut");
+                let drafts = concat_host::capcut::drafts_folder()
+                    .map(|folder| folder.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                crate::host::after_dialog(
+                    move || platform::pick_folder(&title, &drafts),
+                    |studio, _, _, folder| {
+                        studio.handle(crate::panes::Msg::Start(StartMsg::OpenChosen(folder)));
+                    },
+                );
+            }
             // Both of the grid's verbs report through the toast, as Open
             // does: the sheet is down while a card is pressed, and a notice
             // inside it would go unseen.
@@ -323,8 +342,7 @@ impl StartPane {
                     studio.recents = projects::recents(&studio.host.dirs.config);
                     return;
                 }
-                if let Err(error) = projects::open(&path).and_then(|info| studio.open_project(info))
-                {
+                if let Err(error) = studio.open_project_at(&path) {
                     studio.notify(&error, true);
                 }
             }
@@ -357,7 +375,9 @@ impl StartPane {
                     return;
                 }
                 let Some(url) = link(&name) else {
-                    log::warn!("start: no link is called {name:?}");
+                    log::warn!(
+                        "start: the launch screen asked for a link called {name:?}, which there is none of; nothing opened"
+                    );
                     return;
                 };
                 if let Err(error) = platform::open_link(&url) {
@@ -376,10 +396,13 @@ impl StartPane {
         if self.busy {
             return;
         }
-        if let Some(folder) = paths.iter().find(|path| projects::is_project(path)) {
+        if let Some(folder) = paths
+            .iter()
+            .find(|path| projects::is_project(path) || concat_host::capcut::is_draft(path))
+        {
             self.dropped.clear();
             self.composing = false;
-            Self::open_chosen(folder, studio);
+            Self::open_chosen(folder, &self.location, studio);
             return;
         }
         let media: Vec<PathBuf> = paths.into_iter().filter(|path| path.is_file()).collect();
@@ -415,6 +438,11 @@ impl StartPane {
             return;
         }
         let opened = projects::create(&self.location, &name, width, height, num, den, self.canvas)
+            .inspect_err(|error| {
+                log::error!(
+                    "project: making {name} failed: {error}; the new-project sheet stays up"
+                );
+            })
             .and_then(|info| studio.open_project(info));
         self.busy = false;
         match opened {
@@ -463,15 +491,49 @@ impl StartPane {
         );
     }
 
-    /// The folder Open was answered with: checked, then opened.
-    fn open_chosen(folder: &Path, studio: &mut Studio) {
+    /// The folder Open was answered with: checked, then opened. A CapCut
+    /// draft is made a project of first, under `location` - where a new
+    /// project goes - and the draft itself is left as it was (#477).
+    fn open_chosen(folder: &Path, location: &str, studio: &mut Studio) {
         let path = folder.to_string_lossy().into_owned();
+        if !projects::is_project(folder) && concat_host::capcut::is_draft(folder) {
+            Self::import_capcut(folder, location, studio);
+            return;
+        }
         if !projects::is_project(folder) {
             studio.notify(&tf("start.notConcatProjectFolder", &[&path]), true);
             return;
         }
-        if let Err(error) = projects::open(&path).and_then(|info| studio.open_project(info)) {
+        if let Err(error) = studio.open_project_at(&path) {
             studio.notify(&error, true);
+        }
+    }
+
+    /// Makes a project of the CapCut draft in `folder` and opens it, saying
+    /// how much of it came across: what did not is named in the log.
+    fn import_capcut(folder: &Path, location: &str, studio: &mut Studio) {
+        let imported = concat_host::capcut::import(folder, location);
+        match imported {
+            Ok(import) => {
+                let left = import.notes.len();
+                if let Err(error) = studio.open_project(import.project) {
+                    studio.notify(&error, true);
+                    return;
+                }
+                let said = if left == 0 {
+                    t("start.capcutImported")
+                } else {
+                    tf("start.capcutImportedSome", &[&left])
+                };
+                studio.notify(&said, false);
+            }
+            Err(error) => {
+                log::error!(
+                    "project: making a project of the draft {} failed: {error}; nothing was made",
+                    folder.display()
+                );
+                studio.notify(&tf("start.capcutImportFailed", &[&error]), true);
+            }
         }
     }
 
@@ -583,7 +645,6 @@ mod tests {
             "/home/Documents/Concat"
         );
         assert_eq!(location_on("ios", None, home), "/home/Documents/Concat");
-        assert_eq!(location_on("android", None, home), "/home/Concat");
         assert_eq!(
             PathBuf::from(location_on("macos", desktop(), home)),
             Path::new("/desk").join("Concat")
@@ -665,10 +726,10 @@ mod tests {
     fn every_link_has_an_address() {
         for name in [
             "guides",
-            "first-edit",
             "report",
             "github",
             "discord",
+            "news",
             "release-notes",
         ] {
             assert!(

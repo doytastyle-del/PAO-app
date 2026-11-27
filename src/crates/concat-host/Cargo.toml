@@ -10,12 +10,20 @@ description = "What the editor window needs that is not the edit itself: session
 # The wgpu compositor for previews and exports, off by default for the same
 # reason as everywhere else in the engine; the window turns it on.
 gpu = ["concat-export/gpu", "concat-render/gpu"]
+# A JSON Schema for every reply type, so the API can state its whole
+# contract; see concat_api::contract_schema.
+schema = ["dep:schemars", "concat-project/schema"]
 
 [dependencies]
 concat-core.workspace = true
+concat-worker.workspace = true
+# The run's log: the file, the console, and operations timed step by step.
+concat-log.workspace = true
 concat-media.workspace = true
 concat-project.workspace = true
 concat-export.workspace = true
+# The lanes every job that computes is handed to, sized to the machine.
+concat-sched.workspace = true
 # The effect cards: every picture package drawn by its own shader; see
 # cards.rs.
 concat-effects.workspace = true
@@ -47,6 +55,7 @@ log = { version = "0.4", features = ["std"] }
 # `gpu`, so a headless host pays for no GPU tree.
 concat-render.workspace = true
 serde = { version = "1", features = ["derive"] }
+schemars = { workspace = true, optional = true }
 serde_json.workspace = true
 
 # Engine-owned audio playback: cpal talks to the output device, memmap2 keeps
@@ -64,6 +73,9 @@ windows-sys = { version = "0.61", features = [
   "Win32_System_SystemInformation",
   # memory.rs: the process heap compacted when the app goes quiet.
   "Win32_System_Memory",
+  # awake.rs: the power request that keeps the system awake under a job
+  # (and Win32_System_Threading below, for its reason).
+  "Win32_System_Power",
   # crash.rs: the unhandled-exception filter and what it reads and writes.
   "Win32_Foundation",
   "Win32_Storage_FileSystem",

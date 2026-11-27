@@ -6,7 +6,14 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-const USAGE: &str = "usage: concat [--project <PROJECT_DIRECTORY> | --software | --mcp [auto|window|headless] | --version | --smoke | --whisper-cpu]";
+const USAGE: &str = "usage: concat [--project <PROJECT_DIRECTORY> | --software | --mcp [auto|window|headless] | --schema | --version | --smoke | --smoke-export <CLIP> | --whisper-cpu]";
+
+/// The flag the window starts its encoder helper with.
+pub const PROBE_ENCODERS: &str = concat_media::encode::apart::FLAG;
+
+/// The flag the window starts risky work in a process of its own with,
+/// the job's name after it: see `concat_worker`.
+pub const WORKER: &str = concat_worker::FLAG;
 
 /// What one run of the binary was asked to do.
 #[derive(Debug, PartialEq, Eq)]
@@ -24,6 +31,11 @@ pub enum Launch {
     /// server, on its own, or whichever is there; `CONCAT_MCP_MODE`
     /// otherwise, and `auto` without that.
     Mcp(Option<concat_mcp::Mode>),
+    /// Print the Concat API's whole contract as JSON Schema and exit:
+    /// every method, its reply, every edit command, event and error. What
+    /// a developer generates a client from, and what the docs are built
+    /// from, so both describe this very build.
+    Schema,
     /// Print the version and exit, before logging, the GPU or a window: a
     /// run that gets this far has proved the executable and every library
     /// it links were found and loaded, which on Windows fails before `main`.
@@ -32,6 +44,11 @@ pub enum Launch {
     /// the window's models, and exit instead of entering the event loop.
     /// For CI, which has no one to close a window.
     Smoke,
+    /// Start as [`Launch::Smoke`] does, then make a project of the clip,
+    /// export it through the Export sheet's own messages and exit once the
+    /// file is written: 0, or 1 with the reason in the log. For CI, where a
+    /// launch alone never reaches an export.
+    SmokeExport(PathBuf),
     /// Load whisper's CPU kernels the way the first transcription does,
     /// print the CPU they run on and exit, before logging, the GPU or a
     /// window. For CI on an emulated older CPU: where the kernels are one
@@ -40,6 +57,19 @@ pub enum Launch {
     /// instruction the CPU lacks would crash here, not at somebody's first
     /// transcription (#388).
     WhisperCpu,
+    /// Open every system encoder the export sheet asks about, say on
+    /// standard output which of them open, and exit, before logging, the
+    /// GPU or a window. Not for a person: the window starts itself again
+    /// this way at launch, so that a graphics driver which crashes when its
+    /// encoder is opened takes this helper down and not the editor (see
+    /// `concat_media::encode::apart`).
+    ProbeEncoders,
+    /// Run the job named, read from standard input, saying how it goes on
+    /// standard output, and exit. Not for a person: the window starts
+    /// itself again this way for an export, so that a driver, decoder or
+    /// encoder that crashes takes this worker down and not the editor
+    /// (see `concat_worker`).
+    Worker(String),
 }
 
 /// No arguments preserves the launch screen; a project names its directory.
@@ -50,12 +80,23 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Launch, String>
     };
     let launch = if option == "--version" {
         Launch::Version
+    } else if option == "--schema" {
+        Launch::Schema
     } else if option == "--smoke" {
         Launch::Smoke
     } else if option == "--software" {
         Launch::Software
     } else if option == "--whisper-cpu" {
         Launch::WhisperCpu
+    } else if option == PROBE_ENCODERS {
+        Launch::ProbeEncoders
+    } else if option == WORKER {
+        let job = args
+            .next()
+            .and_then(|job| job.into_string().ok())
+            .filter(|job| !job.is_empty())
+            .ok_or_else(|| "--worker requires a job's name".to_string())?;
+        Launch::Worker(job)
     } else if option == "--mcp" {
         match args.next() {
             None => Launch::Mcp(None),
@@ -65,6 +106,12 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Launch, String>
                     .ok_or_else(|| format!("--mcp takes auto, window or headless\n{USAGE}"))?,
             )),
         }
+    } else if option == "--smoke-export" {
+        let clip = args
+            .next()
+            .filter(|clip| !clip.is_empty())
+            .ok_or_else(|| "--smoke-export requires a video file".to_string())?;
+        Launch::SmokeExport(PathBuf::from(clip))
     } else if option == "--project" {
         let path = args
             .next()
@@ -104,7 +151,24 @@ mod tests {
     #[test]
     fn version_and_smoke_take_no_arguments() {
         assert_eq!(parse_strs(&["--version"]).unwrap(), Launch::Version);
+        assert_eq!(parse_strs(&["--schema"]).unwrap(), Launch::Schema);
+        assert_eq!(
+            parse_strs(&[WORKER, "export"]).unwrap(),
+            Launch::Worker("export".into())
+        );
+        assert!(parse_strs(&[WORKER]).is_err());
+        assert_eq!(
+            parse_strs(&[PROBE_ENCODERS]).unwrap(),
+            Launch::ProbeEncoders
+        );
+        assert!(parse_strs(&["--schema", "extra"]).is_err());
         assert_eq!(parse_strs(&["--smoke"]).unwrap(), Launch::Smoke);
+        assert_eq!(
+            parse_strs(&["--smoke-export", "clip.mp4"]).unwrap(),
+            Launch::SmokeExport(PathBuf::from("clip.mp4"))
+        );
+        assert!(parse_strs(&["--smoke-export"]).is_err());
+        assert!(parse_strs(&["--smoke-export", "clip.mp4", "extra"]).is_err());
         assert_eq!(parse_strs(&["--software"]).unwrap(), Launch::Software);
         assert_eq!(parse_strs(&["--whisper-cpu"]).unwrap(), Launch::WhisperCpu);
         for args in [

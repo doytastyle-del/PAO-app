@@ -5,11 +5,11 @@ import { I18n } from "../i18n.slint";
 import { Theme } from "../theme/theme.slint";
 import { NumberField } from "../primitives/number-field.slint";
 import { Glyph, Icon } from "../icons.slint";
-import { Button, DialogSection, Field, Modal, Progress } from "../primitives/modal.slint";
+import { Button, DialogSection, Field, Progress, Sheet } from "../primitives/modal.slint";
 import { IconButton } from "../primitives/panel.slint";
 import { SegmentedControl } from "../primitives/segmented-control.slint";
 import { ColorPicker } from "../primitives/color-picker.slint";
-import { Fmt } from "../util.slint";
+import { Fmt, Focus } from "../util.slint";
 import { Select } from "../primitives/select.slint";
 import { PaneScroll } from "../workspace/pane.slint";
 import { HairlineSplitter } from "../workspace/splitter.slint";
@@ -77,6 +77,11 @@ export struct SettingsData {
     playhead-stops: bool,
     /// large files get a smaller copy for playback
     proxies: bool,
+    /// a launch opens with the panels and the window where the last
+    /// session left them
+    remember-layout: bool,
+    /// there is a dock to remember: a desk, not a phone
+    layout-switchable: bool,
     /// the window and the compositor draw on the GPU, not in software
     gpu: bool,
     /// there is a software rasteriser to draw on instead: Windows, Linux
@@ -90,12 +95,25 @@ export struct SettingsData {
     download-base: string,
     /// the Concat API served on a socket while the window is open
     server-enabled: bool,
-    /// the two halves of "127.0.0.1:7420"
+    /// the two halves of "127.0.0.1:7420", as typed: what is applied
+    /// until a field is edited, and the edit after
     server-host: string,
     server-port: int,
     /// what a connection presents first: the chosen one, or the one the
-    /// server made up when none was chosen
+    /// server made up when none was chosen; as typed, like the address
     server-token: string,
+    /// what is wrong with each field as typed, said beside it; empty when
+    /// it is fine
+    server-host-note: string,
+    server-port-note: string,
+    server-token-note: string,
+    /// something typed is not applied yet: the Apply row shows
+    server-pending: bool,
+    /// and it can be applied: every field is fine
+    server-can-apply: bool,
+    /// why the last Apply did not take: the address could not be listened
+    /// on, and what was in effect still is
+    server-apply-error: string,
     /// "Listening on 127.0.0.1:7420 · 1 connected", "Off", or why not
     server-status: string,
     /// 0 off, 1 listening, 2 could not start: the status line's dot
@@ -172,8 +190,11 @@ component ModelMeta inherits HorizontalLayout {
 
     if root.spread: Rectangle { horizontal-stretch: 1; }
 
+    // As wide as its button and no wider: the row's stretch belongs to
+    // the name and its note, not to an action.
     VerticalLayout {
         alignment: center;
+        horizontal-stretch: 0;
 
         if root.model.downloading: Button {
             label: I18n.t("common.cancel");
@@ -182,9 +203,12 @@ component ModelMeta inherits HorizontalLayout {
             clicked => { root.cancel(); }
         }
 
+        // The bin alone, as a file list's delete is: the row already
+        // says which model, and the word made the button the row's loudest.
         if !root.model.downloading && root.model.installed: Button {
-            label: I18n.t("common.remove");
+            label: I18n.t("common.delete");
             glyph: Glyph.trash;
+            square: true;
             danger: true;
             clicked => { root.remove(); }
         }
@@ -296,13 +320,14 @@ component ModelRow inherits Rectangle {
                 Text {
                     text: root.model.note;
                     color: Theme.fg-muted;
-                    font-size: Theme.fs-sm;
+                    font-size: Theme.fs-prose;
                     wrap: root.compact ? TextWrap.word-wrap : TextWrap.no-wrap;
                     overflow: elide;
                 }
             }
 
             if !root.compact: ModelMeta {
+                horizontal-stretch: 0;
                 model: root.model;
                 download => { root.download(); }
                 cancel => { root.cancel(); }
@@ -359,7 +384,7 @@ component ModelRow inherits Rectangle {
             Text {
                 text: root.model.problem;
                 color: Theme.danger;
-                font-size: Theme.fs-sm;
+                font-size: Theme.fs-prose;
                 wrap: word-wrap;
             }
 
@@ -624,7 +649,7 @@ component ShortcutRow inherits Rectangle {
     }
 }
 
-export component SettingsDialog inherits Modal {
+export component SettingsDialog inherits Sheet {
     in property <SettingsData> data;
     in property <[ModelData]> transcribers;
     in property <[ModelData]> voices;
@@ -663,6 +688,7 @@ export component SettingsDialog inherits Modal {
     callback scale-changed(index: int);
     callback playhead-stops-changed(on: bool);
     callback proxies-changed(on: bool);
+    callback remember-layout-changed(on: bool);
     callback gpu-changed(on: bool);
     callback magnetic-changed(on: bool);
     callback download-source-changed(index: int);
@@ -673,6 +699,10 @@ export component SettingsDialog inherits Modal {
     callback server-token-edited(text: string);
     /// A fresh random token, in place of whatever is there.
     callback server-token-generated();
+    /// What was typed in the address, port and token put into effect, or
+    /// dropped.
+    callback server-apply();
+    callback server-revert();
     /// the Version page: look for the releases, pick one, put it in place
     callback check-updates();
     callback version-chosen(index: int);
@@ -719,17 +749,25 @@ export component SettingsDialog inherits Modal {
     property <bool> compact: root.width < 600px;
 
     /// Every page, in order; the column and the row of tabs are drawn from
-    /// the same list. `desk` is a page a phone does not show.
-    property <[{label: string, glyph: Glyph, page: int, desk: bool}]> page-list: [
-        {label: I18n.t("settings.general"), glyph: Glyph.settings, page: 0, desk: false},
-        {label: I18n.t("settings.appearance"), glyph: Glyph.sun, page: 1, desk: false},
+    /// the same list. A phone's list leaves out the pages a phone does not
+    /// show, rather than hiding their tabs: a tab that is not `visible`
+    /// still has its place in the row, and the row showed three gaps (#718).
+    property <[{label: string, glyph: Glyph, page: int}]> page-list: root.phone ? [
+        {label: I18n.t("settings.general"), glyph: Glyph.settings, page: 0},
+        {label: I18n.t("settings.appearance"), glyph: Glyph.sun, page: 1},
+        {label: I18n.t("common.transcriber"), glyph: Glyph.waveform, page: 2},
+        {label: I18n.t("common.speech"), glyph: Glyph.music, page: 3},
+        {label: I18n.t("settings.about"), glyph: Glyph.sparkle, page: 5},
+    ] : [
+        {label: I18n.t("settings.general"), glyph: Glyph.settings, page: 0},
+        {label: I18n.t("settings.appearance"), glyph: Glyph.sun, page: 1},
         // The keys: a desk's, since a phone has no keyboard to bind.
-        {label: I18n.t("settings.shortcuts"), glyph: Glyph.keyboard, page: 7, desk: true},
-        {label: I18n.t("common.transcriber"), glyph: Glyph.waveform, page: 2, desk: false},
-        {label: I18n.t("common.speech"), glyph: Glyph.music, page: 3, desk: false},
-        {label: I18n.t("settings.automation"), glyph: Glyph.lock, page: 4, desk: true},
-        {label: I18n.t("settings.version"), glyph: Glyph.tag, page: 6, desk: true},
-        {label: I18n.t("settings.about"), glyph: Glyph.sparkle, page: 5, desk: false},
+        {label: I18n.t("settings.shortcuts"), glyph: Glyph.keyboard, page: 7},
+        {label: I18n.t("common.transcriber"), glyph: Glyph.waveform, page: 2},
+        {label: I18n.t("common.speech"), glyph: Glyph.music, page: 3},
+        {label: I18n.t("settings.automation"), glyph: Glyph.lock, page: 4},
+        {label: I18n.t("settings.version"), glyph: Glyph.tag, page: 6},
+        {label: I18n.t("settings.about"), glyph: Glyph.sparkle, page: 5},
     ];
 
     /// The launch screen is up: no project, so no dispatch. The capture
@@ -741,7 +779,7 @@ export component SettingsDialog inherits Modal {
     /// The column of pages' width, as the hairline beside it was last left.
     /// In-out because it is dragged; what is drawn is `pages` below, which
     /// keeps it inside the room the sheet has.
-    in-out property <length> pages-w: root.phone ? 112px : 164px;
+    in-out property <length> pages-w: root.phone ? 112px : 200px;
     /// Narrow enough to be a real squeeze, wide enough for a mark and the
     /// start of a word.
     property <length> min-pages: 64px;
@@ -765,12 +803,19 @@ export component SettingsDialog inherits Modal {
     open: root.data.open;
     title: I18n.t("common.settings");
     glyph: Glyph.settings;
-    surface-width: 640px;
-    // Fixed rather than fitted: the pages are different lengths and a sheet
-    // that resized as you moved between them would be its own distraction.
-    surface-height: 460px;
 
+    // The whole window, as Export is. The pages and the page are held to
+    // a column a person can read across, centred in whatever width is
+    // left over, rather than stretched to the edges of a wide screen.
+    // Centred by padding, not by `alignment: center`: that gives every
+    // child only its preferred width, and the body, placed by hand, has
+    // none - the page vanished and the pages' names went to "…".
+    property <length> column: 1080px;
     HorizontalLayout {
+        vertical-stretch: 1;
+        padding-top: root.compact ? 0px : 12px;
+        padding-left: Math.max(0px, (root.width - root.column) / 2);
+        padding-right: Math.max(0px, (root.width - root.column) / 2);
         // The clipboard takes text, so there has to be a TextInput holding
         // the report: Slint copies from a text element's own selection and
         // has no other way in. It is never read — it is zero wide and clipped
@@ -832,7 +877,6 @@ export component SettingsDialog inherits Modal {
                         alignment: start;
 
                         for entry in root.page-list: PageTab {
-                            visible: !(entry.desk && root.phone);
                             min-width: self.preferred-width;
                             label: entry.label;
                             glyph: entry.glyph;
@@ -858,7 +902,6 @@ export component SettingsDialog inherits Modal {
                     alignment: start;
 
                     for entry in root.page-list: PageTab {
-                        visible: !(entry.desk && root.phone);
                         label: entry.label;
                         glyph: entry.glyph;
                         current: root.data.tab == entry.page;
@@ -1002,12 +1045,26 @@ export component SettingsDialog inherits Modal {
                     switched(on) => { root.proxies-changed(on); }
                 }
 
+                // On, the next launch opens with the panels where this one
+                // left them, and the window at its size. Off, every launch
+                // starts on the default arrangement.
+                if root.data.layout-switchable: DialogSection {
+                    ruled: false;
+                    title: I18n.t("settings.rememberLayout");
+                    hint: I18n.t("settings.rememberLayoutHint");
+                    switchable: true;
+                    on: root.data.remember-layout;
+                    open: false;
+                    switched(on) => { root.remember-layout-changed(on); }
+                }
+
                 // Off, the window and the compositor draw in software:
                 // slower, but out of the way of a graphics driver that
                 // closes the app. A launch that dies while starting turns
                 // it off by itself. Read when Concat starts. Only where
                 // there is a software rasteriser: WARP, lavapipe.
                 if root.data.gpu-switchable: DialogSection {
+                    ruled: false;
                     title: I18n.t("settings.gpu");
                     hint: I18n.t("settings.gpuHint");
                     switchable: true;
@@ -1332,7 +1389,7 @@ export component SettingsDialog inherits Modal {
                             text: root.data.server-status;
                             color: root.data.server-state == 2 ? Theme.danger : Theme.fg-muted;
                             font-family: root.data.server-state == 1 ? Theme.font-technical : Theme.font;
-                            font-size: Theme.fs-sm;
+                            font-size: Theme.fs-prose;
                             vertical-alignment: center;
                             wrap: word-wrap;
                         }
@@ -1341,7 +1398,7 @@ export component SettingsDialog inherits Modal {
                     Text {
                         text: I18n.t("settings.agentsConnectWithMcp");
                         color: Theme.fg-muted;
-                        font-size: Theme.fs-sm;
+                        font-size: Theme.fs-prose;
                         wrap: word-wrap;
                     }
                 }
@@ -1361,6 +1418,12 @@ export component SettingsDialog inherits Modal {
                         border-radius: Theme.r;
                         background: Theme.field;
                         clip: true;
+
+                        // The port field holds its own value once it has
+                        // been typed in; a Revert, or an Apply that comes
+                        // back to the same number, is put back into it here.
+                        property <int> shown-port: root.data.server-port;
+                        changed shown-port => { port-field.value = self.shown-port; }
 
                         HorizontalLayout {
                             spacing: 0;
@@ -1383,18 +1446,27 @@ export component SettingsDialog inherits Modal {
                                 vertical-alignment: center;
                             }
 
-                            NumberField {
+                            port-field := NumberField {
                                 width: 72px;
                                 horizontal-stretch: 0;
                                 radius-left: 0px;
                                 value: root.data.server-port;
-                                minimum: 0;
+                                minimum: 1;
                                 maximum: 65535;
                                 step: 1;
                                 precision: 0;
                                 changed(port) => { root.server-port-edited(port); }
                             }
                         }
+                    }
+
+                    // Checked as it is typed: what is wrong, beside the
+                    // field, and nothing applied until it is right.
+                    if root.data.server-host-note != "" || root.data.server-port-note != "": Text {
+                        text: root.data.server-host-note != "" ? root.data.server-host-note : root.data.server-port-note;
+                        color: Theme.danger;
+                        font-size: Theme.fs-prose;
+                        wrap: word-wrap;
                     }
 
                     // Past loopback, said where it is decided, with the way
@@ -1411,7 +1483,7 @@ export component SettingsDialog inherits Modal {
                                 horizontal-stretch: 1;
                                 text: I18n.t("settings.exposedAddressWarning");
                                 color: Theme.fg;
-                                font-size: Theme.fs-sm;
+                                font-size: Theme.fs-prose;
                                 wrap: word-wrap;
                                 vertical-alignment: center;
                             }
@@ -1494,6 +1566,59 @@ export component SettingsDialog inherits Modal {
                             triggered => { root.token-copied = false; }
                         }
                     }
+
+                    if root.data.server-token-note != "": Text {
+                        text: root.data.server-token-note;
+                        color: Theme.danger;
+                        font-size: Theme.fs-prose;
+                        wrap: word-wrap;
+                    }
+                }
+
+                // The address, port and token take effect here and nowhere
+                // else: a keystroke never restarts the server, and a value
+                // that is wrong is never applied. Leaving the page drops
+                // what was not applied, as Revert does.
+                if root.data.server-pending: HorizontalLayout {
+                    spacing: 8px;
+                    padding-top: 4px;
+
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.data.server-apply-error != "" ? root.data.server-apply-error
+                            : I18n.t("settings.serverChangesPending");
+                        color: root.data.server-apply-error != "" ? Theme.danger : Theme.fg-muted;
+                        font-size: Theme.fs-prose;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        Button {
+                            ghost: true;
+                            label: I18n.t("settings.revert");
+                            clicked => {
+                                // Out of the field first, so the field shows
+                                // what is applied rather than what was typed.
+                                Focus.release();
+                                root.server-revert();
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        Button {
+                            primary: true;
+                            label: I18n.t("common.apply");
+                            enabled: root.data.server-can-apply;
+                            clicked => {
+                                Focus.release();
+                                root.server-apply();
+                            }
+                        }
+                    }
                 }
             }
 
@@ -1520,7 +1645,7 @@ export component SettingsDialog inherits Modal {
                         Text {
                             text: root.data.update-status;
                             color: Theme.fg-muted;
-                            font-size: Theme.fs-sm;
+                            font-size: Theme.fs-prose;
                             wrap: word-wrap;
                         }
 
@@ -1579,7 +1704,7 @@ export component SettingsDialog inherits Modal {
                         if root.data.install-note != "": Text {
                             text: root.data.install-note;
                             color: Theme.fg-muted;
-                            font-size: Theme.fs-sm;
+                            font-size: Theme.fs-prose;
                             wrap: word-wrap;
                         }
 

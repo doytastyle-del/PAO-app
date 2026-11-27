@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+// SPDX-FileCopyrightText: 2026 Jareer Abdullah
 
 //! How much memory the machine has, for sizing the caches to it.
 //!
@@ -74,11 +74,16 @@ pub fn release_freed() {
     {
         // Bionic's M_PURGE, Android 9 and later: its allocator returns the
         // pages it can. An older release refuses the option, harmlessly.
+        // Bionic exports mallopt, but the libc crate binds it for glibc and
+        // musl only, so it is declared here.
         const M_PURGE: libc::c_int = -101;
+        unsafe extern "C" {
+            fn mallopt(param: libc::c_int, value: libc::c_int) -> libc::c_int;
+        }
         // SAFETY: mallopt takes an option and a value, and refuses one it
         // does not know.
         unsafe {
-            libc::mallopt(M_PURGE, 0);
+            mallopt(M_PURGE, 0);
         }
     }
     #[cfg(windows)]

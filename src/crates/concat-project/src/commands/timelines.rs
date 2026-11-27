@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
+// SPDX-FileCopyrightText: 2026 Jareer Abdullah
 
 //! Timelines: the tabs a project holds, their frames, names, order and which one is showing.
 //!
@@ -27,9 +27,7 @@ pub(super) fn apply(
             let tracks = (1..=4)
                 .map(|_| Track {
                     id: mint.next("t"),
-                    visible: true,
-                    muted: false,
-                    extra: Default::default(),
+                    ..Track::default()
                 })
                 .collect();
             // Born at the frame of the timeline you were looking at: the
@@ -177,6 +175,21 @@ pub(super) fn apply(
             Ok(Outcome {
                 created_id: None,
                 applied: true,
+            })
+        }
+
+        Command::SetCover { cover } => {
+            let cover = cover.map(|cover| match cover {
+                Cover::Frame { time } => Cover::Frame {
+                    time: time.max(0.0),
+                },
+                picture @ Cover::Picture { .. } => picture,
+            });
+            let applied = project.cover != cover;
+            project.cover = cover;
+            Ok(Outcome {
+                created_id: None,
+                applied,
             })
         }
 
