@@ -1132,6 +1132,8 @@ impl SettingsPane {
                             2
                         } else if model.id.starts_with("base") {
                             3
+                        } else if model.id.starts_with("large") {
+                            5
                         } else {
                             4
                         },

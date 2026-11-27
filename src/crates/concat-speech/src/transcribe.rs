@@ -176,8 +176,13 @@ struct KnownModel {
 /// The models the settings panel offers, fastest first.
 ///
 /// All from the official `ggerganov/whisper.cpp` conversions. Nothing bigger
-/// than `small`: `medium` is 1.5 GB and minutes-per-minute on CPU, which is
-/// the opposite of what this feature is for.
+/// than `large-v3-turbo` quantised to 5 bits: `medium` is 1.5 GB and
+/// minutes-per-minute on CPU, which is the opposite of what this feature is
+/// for. Turbo is large-v3's encoder over a decoder of four layers, in
+/// 574 MB (#325). On three and a half minutes of FLEURS' Vietnamese (the
+/// measurement in the tests, language picked or heard alike) it got 7.5%
+/// of the words wrong where `small` got a quarter, as fast as `small` on
+/// an M5's GPU and about six times slower on its CPU.
 const KNOWN_MODELS: &[KnownModel] = &[
     KnownModel {
         id: "tiny.en",
@@ -222,9 +227,17 @@ const KNOWN_MODELS: &[KnownModel] = &[
     KnownModel {
         id: "small",
         label: "Small (Multilingual)",
-        blurb: "Best quality offered, any language.",
+        blurb: "Noticeably better wording, any language.",
         approx_bytes: 487_601_967,
         sha256: "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b",
+        english_only: false,
+    },
+    KnownModel {
+        id: "large-v3-turbo-q5_0",
+        label: "Large v3 Turbo (Multilingual)",
+        blurb: "Best quality offered, any language. Slower than Small on a CPU.",
+        approx_bytes: 574_041_195,
+        sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
         english_only: false,
     },
 ];
