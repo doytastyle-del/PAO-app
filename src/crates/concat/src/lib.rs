@@ -1721,6 +1721,10 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     editor.on_beats_cut(on_window!(|state| {
         state.cut_on_beats();
     }));
+    // ── Audio › Cut silences ──
+    editor.on_silence_cut(on_window!(|state, min_silence: f32, pad: f32| {
+        state.cut_silences(f64::from(min_silence), f64::from(pad));
+    }));
     editor.on_chain_toggle(on_window!(|state, audio: bool, index: i32| {
         state.chain_toggle(audio, index);
     }));

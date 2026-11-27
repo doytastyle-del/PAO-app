@@ -614,6 +614,7 @@ fn short(text: &str) -> String {
 pub fn tool_label(tool: &str) -> String {
     match tool {
         "clips_split" => t("assistant.toolSplit"),
+        "clip_cut_silences" => t("assistant.toolCutSilences"),
         "clip_trim" => t("assistant.toolTrim"),
         "clips_move" => t("assistant.toolMove"),
         "clips_remove" => t("assistant.toolRemove"),

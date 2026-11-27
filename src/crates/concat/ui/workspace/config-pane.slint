@@ -10,7 +10,7 @@ import { Pane, PaneBody, PaneScroll } from "pane.slint";
 import { PaneKind, PaneSwitcher } from "pane-switcher.slint";
 import { EffectData } from "../demo/effects-panel.slint";
 import {
-    AdjustPanel, AppliedEntryData, AppliedParamData, AudioPanel, BackgroundRows, BeatsPanel, ProcessorRows,
+    AdjustPanel, AppliedEntryData, AppliedParamData, AudioPanel, BackgroundRows, BeatsPanel, ProcessorRows, SilencePanel,
     TransitionChoiceData,
     AnimatePanel, CatalogueEntryData, ChainChoiceData, ColourKnobData, EnhancePanel, FilterPanel, PresetStack,
     TransitionPanel, VideoPanel,
@@ -229,6 +229,9 @@ export component ConfigPane inherits Rectangle {
     callback beats-on-changed(on: bool);
     callback beats-marks-changed(index: int);
     callback beats-cut();
+    /// Audio › Cut silences; see Editor.silence-busy.
+    in property <bool> silence-busy;
+    callback silence-cut(min-silence: float, pad: float);
     callback chain-toggle(audio: bool, index: int);
     callback chain-move-by(audio: bool, index: int, delta: int);
     callback chain-remove(audio: bool, index: int);
@@ -914,6 +917,13 @@ export component ConfigPane inherits Rectangle {
                         on-changed(on) => { root.beats-on-changed(on); }
                         marks-changed(index) => { root.beats-marks-changed(index); }
                         cut => { root.beats-cut(); }
+                    }
+                    // The pauses of a take spoken to camera, cut out: a
+                    // video's or a sound clip's own, one clip at a time.
+                    if (root.selected.kind == ClipKind.video || root.selected.kind == ClipKind.audio)
+                        && !root.selected.batch-volume: SilencePanel {
+                        busy: root.silence-busy;
+                        cut(min-silence, pad) => { root.silence-cut(min-silence, pad); }
                     }
                 }
 

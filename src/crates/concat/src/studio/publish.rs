@@ -234,6 +234,7 @@ impl Studio {
         editor.set_beats_note(beats.note.into());
         editor.set_beats_on(beats.on);
         editor.set_beats_marks(beats.marks);
+        editor.set_silence_busy(self.silence_busy);
         let project = self.project();
         sync(
             &models.tabs,

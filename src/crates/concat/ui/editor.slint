@@ -209,6 +209,9 @@ export global Editor {
     callback beats-on-changed(on: bool);
     callback beats-marks-changed(index: int);
     callback beats-cut();
+    /// Audio › Cut silences: listening to the selected clip, or cutting.
+    in-out property <bool> silence-busy;
+    callback silence-cut(min-silence: float, pad: float);
     /// The Library's sound-effect shelf: `catalogue-audio` less the three
     /// treatments, which live as switches under Basic > Treatments.
     in-out property <[CatalogueEntryData]> catalogue-audio-library;
