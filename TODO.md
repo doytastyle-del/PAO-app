@@ -20,7 +20,7 @@
 | 4 | Font và mẫu chữ đủ dấu tiếng Việt | xong: 4 font OFL, mượn font theo cả từ, kệ 7 mẫu "Tiếng Việt" |
 | 5 | Đọc hàng loạt phụ đề thành giọng | xong: menu chuột phải "Đọc thành giọng" trên tiêu đề/phụ đề, đọc nhanh tới 1,3× nếu dài hơn chữ, một lần hoàn tác |
 | 6 | Mốc thời gian từng chữ, phụ đề cụm ngắn kiểu TikTok | xong: mốc từng từ từ token Whisper (ghép theo byte, đúng chữ có dấu); bảng Phụ đề có Độ dài: Cả câu / Cụm ngắn (mặc định) / Từng từ |
-| 7 | Hiệu ứng chữ karaoke, hiện dần | xong: gói `concat.word-highlight` (tô chữ đang đọc, karaoke tô dần, hộp màu sau chữ) và `concat.word-reveal` (hiện dần, chữ chưa tới có thể mờ); bảng Phụ đề có Hiệu ứng chữ, khớp mốc từng từ; khung chữ ôm cả dấu chồng tiếng Việt, viền và bóng; nền chữ không bị khoét |
+| 7 | Hiệu ứng chữ karaoke, hiện dần | xong: gói `concat.word-highlight` (tô chữ đang đọc, karaoke tô dần, hộp màu sau chữ) và `concat.word-appear` (hiện dần, chữ chưa tới có thể mờ); bảng Phụ đề có Hiệu ứng chữ, khớp mốc từng từ; khung chữ ôm cả dấu chồng tiếng Việt, viền và bóng; nền chữ không bị khoét |
 | 8 | Tự cắt khoảng lặng | xong: lệnh `keepSpans`, dò tiếng nói bằng Silero, `clips.cutSilences` cho API và Trợ lý, nút trong Thuộc tính › Âm thanh |
 | 9 | Tên hiệu ứng, bộ lọc, chuyển cảnh bằng tiếng Việt | đang làm: bảng `locales/effects/vi.json` (156 tên, 39 kệ, 127 nhãn núm, 52 lựa chọn), thiếu thì giữ tiếng Anh của manifest |
 | 10 | Trợ lý Claude tự làm phụ đề từ giọng nói (kèm karaoke) | chưa: MCP chưa có `captions.transcribe`/`captions.place` |
@@ -336,9 +336,15 @@ Chọn theo thứ tự: giá trị riêng cho người Việt trước, rồi đ
 - Hiệu ứng đi theo `CaptionCue.effects` của `PlaceCaptions` (cả bảng Phụ đề lẫn `captions_add` của Trợ lý), không thêm vào `AddTextClip` (40 chỗ tạo). Câu bị cắt ngắn vì chạm câu sau thì keyframe giữ đúng thời điểm (`rewindow_keys`).
 - `concat-cli check` từ chối mọi gói `concat.*` (kể cả `concat.duotone`) vì tên dành cho gói đi kèm app; bản chép sang `pao.*` báo `ok`. Fixture của gói đi kèm do test `concat-effects` và `concat-render` kiểm.
 - `progress_keys` cho số key bằng số từ cộng một: mốc cuối ở cuối câu, để lượt của chữ cuối kéo tới hết câu.
+- Gói hiện dần mang id `concat.word-appear` (id cũ `concat.word-reveal` là của một gói upstream đã gỡ từ 0.2.5).
+- **Giới hạn đã biết** (đợt soát lỗi xác nhận, chưa sửa vì hiếm gặp):
+  - Chữ bị lật ngang: hiệu ứng đọc bản đồ chữ chưa lật, nên chữ sáng bị lệch.
+  - Đọc theo nhịp (`pace` > 0, khi tự áp gói không qua bảng Phụ đề) bắt đầu lại ở nửa sau của clip bị cắt và trong đoạn chuyển cảnh. Phụ đề do bảng Phụ đề đặt dùng keyframe nên không bị.
+  - Sửa chữ của phụ đề sau khi đặt (thêm hoặc bớt từ) làm số thứ tự lệch đi. Khi đó cần chạy lại phụ đề.
+  - Tiêu đề có nền, rất nhiều dòng, xuất 4K: vòng dò nền dò tối đa 4096 dòng.
 
 **Mô tả.**
-- Viết 2–3 gói hiệu ứng dữ liệu dùng `reveal_order()` sẵn có: `concat.word-highlight` (đổi màu hoặc phóng to chữ đang đọc) và `concat.word-reveal` (chữ hiện dần), tuỳ chọn thêm `concat.word-pop`.
+- Viết 2–3 gói hiệu ứng dữ liệu dùng `reveal_order()` sẵn có: `concat.word-highlight` (đổi màu hoặc phóng to chữ đang đọc) và `concat.word-appear` (chữ hiện dần), tuỳ chọn thêm `concat.word-pop`.
 - `AddTextClip` nhận thêm trường tuỳ chọn `effects`, để một lô phụ đề mang theo gói và keyframe `progress` ngay trong một lệnh. Hiện lô không biết id clip vừa tạo; xem chú thích ở `commands/mod.rs:366-368`.
 - Bảng Phụ đề có kiểu "Tô sáng từng chữ": keyframe `progress` đặt tại lúc bắt đầu của từng từ, lấy từ việc 6.
 

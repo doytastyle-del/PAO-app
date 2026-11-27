@@ -4,7 +4,7 @@
 format = 2
 
 [effect]
-id = "concat.word-reveal"
+id = "concat.word-appear"
 name = "Word Reveal"
 kind = "effect"
 category = "Text"

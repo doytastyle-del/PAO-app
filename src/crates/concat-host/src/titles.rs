@@ -824,8 +824,10 @@ fn key_of(project: &Project, painting: Painting<'_>, width: u32, height: u32) ->
     // 6: a canvas grows past the frame to hold ink that runs past it, and
     // the sidecar says how big it is. 7: shapes gained their own width and
     // height, corners, gradients, outline placement, dashes, line ends,
-    // shadows and trim.
-    bytes.extend_from_slice(&7u32.to_le_bytes());
+    // shadows and trim. 8: a word's box in the sidecar is its share of the
+    // canvas - its ink, outline and shadow, halfway to its neighbours - not
+    // its advance by the line's box (concat_text::WordRect).
+    bytes.extend_from_slice(&8u32.to_le_bytes());
     crate::media::fnv1a(&bytes)
 }
 

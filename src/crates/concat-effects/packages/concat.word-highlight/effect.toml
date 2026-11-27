@@ -52,8 +52,20 @@ min = 0
 max = 2
 default = 0
 
+# How a letter's lightness is read: its brightest channel tells a blue
+# fill from a black outline, its luminance a red fill from a white one.
+[[param]]
+key = "measure"
+label = "Lightness measure"
+type = "enum"
+values = [0, 1]
+labels = ["Brightest channel", "Luminance"]
+min = 0
+max = 1
+default = 0
+
 # Where between dark and light Light letters and Dark letters split a
-# letter's paint, by its brightest channel, and how soft the split is: the
+# letter's paint, as the measure reads it, and how soft the split is: the
 # Captions sheet sets it halfway between the title's fill and its outline.
 [[param]]
 key = "split"

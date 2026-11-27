@@ -1031,7 +1031,7 @@ fn word_reveal_shows_the_words_read_and_keeps_the_plate_whole() {
     let (title, map) = three_word_title(plate);
     let mut revealed = layer(title);
     revealed.effects = vec![word_pass(
-        "concat.word-reveal",
+        "concat.word-appear",
         &[("word", 2.0), ("pace", 0.0), ("fade", 0.0)],
         &map,
     )];
@@ -1067,7 +1067,7 @@ fn word_reveal_shows_the_words_read_and_keeps_the_plate_whole() {
     let (title, map) = three_word_title([0, 0, 0, 0]);
     let mut clear = layer(title);
     clear.effects = vec![word_pass(
-        "concat.word-reveal",
+        "concat.word-appear",
         &[("word", 2.0), ("pace", 0.0), ("fade", 0.0)],
         &map,
     )];

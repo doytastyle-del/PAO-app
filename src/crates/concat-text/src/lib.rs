@@ -1450,7 +1450,10 @@ fn words(text: &str, range: Range<usize>) -> Vec<Range<usize>> {
         let word = &text[start..at];
         let lead = word.len() - word.trim_start().len();
         let body = word.trim().len();
-        if body > 0 {
+        // A stretch of nothing but marks, joiners or selectors after a space
+        // shapes into the space's cluster and has no glyph of its own: the
+        // layout has no box for it, so it is no word.
+        if body > 0 && !text[start + lead..start + lead + body].chars().all(joins) {
             words.push(start + lead..start + lead + body);
         }
         start = at;
@@ -1502,11 +1505,21 @@ struct LineWords {
 /// of a line is as tall as what the line paints: its box, and its ink
 /// where that reaches further - a stacked Vietnamese mark over a capital
 /// rises above the ascent, "Ẫ" by a tenth of an em - with the outline and
-/// the shadow past it. Two lines whose shares would overlap meet halfway
-/// through the overlap; ones that do not leave the plate between them to
-/// no word, so an effect can tell the plate from the words on it.
-fn word_regions(lines: &[LineWords], reach: Reach) -> Vec<WordRect> {
-    let mut rows: Vec<(f32, f32)> = lines
+/// the shadow past it.
+///
+/// Two lines whose shares would overlap meet halfway through the overlap,
+/// but only above and below each other: a word of the wider line that
+/// stands past the other line's ends keeps all its height, so its marks
+/// are no one else's and still its own. A line with no words has no say.
+/// Lines that do not overlap leave the plate between them to no word, and
+/// on a plate, `plate_top`, the shares stop a hair below its top edge, so
+/// an effect can always find the plate above the words and tell it from
+/// them.
+fn word_regions(lines: &[LineWords], reach: Reach, plate_top: Option<f32>) -> Vec<WordRect> {
+    /// The plate kept clear above the words, in pixels.
+    const PLATE_AIR: f32 = 2.0;
+    let across: Vec<Vec<(f32, f32)>> = lines.iter().map(|line| across_of(line, reach)).collect();
+    let rows: Vec<(f32, f32)> = lines
         .iter()
         .map(|line| match line.ink {
             Some((_, top, _, bottom)) => (
@@ -1516,39 +1529,53 @@ fn word_regions(lines: &[LineWords], reach: Reach) -> Vec<WordRect> {
             None => (line.top, line.bottom),
         })
         .collect();
-    for below in 1..rows.len() {
-        let (upper, lower) = (rows[below - 1], rows[below]);
-        if upper.1 > lower.0 {
-            let meet = (upper.1 + lower.0) / 2.0;
-            rows[below - 1].1 = meet;
-            rows[below].0 = meet;
+    let mut tops: Vec<Vec<f32>> = across
+        .iter()
+        .zip(&rows)
+        .map(|(words, row)| vec![row.0; words.len()])
+        .collect();
+    let mut bottoms: Vec<Vec<f32>> = across
+        .iter()
+        .zip(&rows)
+        .map(|(words, row)| vec![row.1; words.len()])
+        .collect();
+    let span = |words: &[(f32, f32)]| {
+        words
+            .iter()
+            .fold((f32::MAX, f32::MIN), |(left, right), &(start, end)| {
+                (left.min(start), right.max(end))
+            })
+    };
+    let worded: Vec<usize> = (0..lines.len())
+        .filter(|&index| !lines[index].spans.is_empty())
+        .collect();
+    for pair in worded.windows(2) {
+        let (upper, lower) = (pair[0], pair[1]);
+        if rows[upper].1 <= rows[lower].0 {
+            continue;
+        }
+        let meet = (rows[upper].1 + rows[lower].0) / 2.0;
+        let (upper_left, upper_right) = span(&across[upper]);
+        let (lower_left, lower_right) = span(&across[lower]);
+        for (word, &(start, end)) in across[lower].iter().enumerate() {
+            if start < upper_right && end > upper_left {
+                tops[lower][word] = tops[lower][word].max(meet);
+            }
+        }
+        for (word, &(start, end)) in across[upper].iter().enumerate() {
+            if start < lower_right && end > lower_left {
+                bottoms[upper][word] = bottoms[upper][word].min(meet);
+            }
         }
     }
-    let mut regions = Vec::with_capacity(lines.iter().map(|line| line.spans.len()).sum());
-    for (line, &(top, bottom)) in lines.iter().zip(&rows) {
-        // Neighbours by where they sit, not by the order they are read in.
-        let mut by_x: Vec<usize> = (0..line.spans.len()).collect();
-        by_x.sort_by(|&a, &b| line.spans[a].0.total_cmp(&line.spans[b].0));
-        let mut across = vec![(0.0_f32, 0.0_f32); line.spans.len()];
-        for (rank, &index) in by_x.iter().enumerate() {
-            let (left, right) = line.spans[index];
-            // A line of glyphs in their own colours only has no outline or
-            // shadow to reach past: its ends are its advance.
-            let start = match rank.checked_sub(1).map(|before| by_x[before]) {
-                Some(before) => (line.spans[before].1 + left) / 2.0,
-                None => line
-                    .ink
-                    .map_or(left, |(ink, _, _, _)| ink.min(left) - reach.left),
-            };
-            let end = match by_x.get(rank + 1) {
-                Some(&after) => (right + line.spans[after].0) / 2.0,
-                None => line
-                    .ink
-                    .map_or(right, |(_, _, ink, _)| ink.max(right) + reach.right),
-            };
-            across[index] = (start, end.max(start));
-        }
-        for (start, end) in across {
+    let mut regions = Vec::with_capacity(across.iter().map(Vec::len).sum());
+    for (line, words) in across.iter().enumerate() {
+        for (word, &(start, end)) in words.iter().enumerate() {
+            let mut top = tops[line][word];
+            let bottom = bottoms[line][word];
+            if let Some(plate_top) = plate_top {
+                top = top.max(plate_top + PLATE_AIR).min(bottom - 1.0);
+            }
             let (x, y) = (start.floor(), top.floor());
             regions.push(WordRect {
                 x: x as i32,
@@ -1559,6 +1586,35 @@ fn word_regions(lines: &[LineWords], reach: Reach) -> Vec<WordRect> {
         }
     }
     regions
+}
+
+/// `line`'s words across, in reading order: each from halfway to the word
+/// beside it on the left to halfway to the one on its right - neighbours
+/// by where they sit, not by the order they are read in - and the line's
+/// ends out to its ink and what paints past it. A line of glyphs in their
+/// own colours only has no outline or shadow to reach past: its ends are
+/// its advance.
+fn across_of(line: &LineWords, reach: Reach) -> Vec<(f32, f32)> {
+    let mut by_x: Vec<usize> = (0..line.spans.len()).collect();
+    by_x.sort_by(|&a, &b| line.spans[a].0.total_cmp(&line.spans[b].0));
+    let mut across = vec![(0.0_f32, 0.0_f32); line.spans.len()];
+    for (rank, &index) in by_x.iter().enumerate() {
+        let (left, right) = line.spans[index];
+        let start = match rank.checked_sub(1).map(|before| by_x[before]) {
+            Some(before) => (line.spans[before].1 + left) / 2.0,
+            None => line
+                .ink
+                .map_or(left, |(ink, _, _, _)| ink.min(left) - reach.left),
+        };
+        let end = match by_x.get(rank + 1) {
+            Some(&after) => (right + line.spans[after].0) / 2.0,
+            None => line
+                .ink
+                .map_or(right, |(_, _, ink, _)| ink.max(right) + reach.right),
+        };
+        across[index] = (start, end.max(start));
+    }
+    across
 }
 
 /// A separable box blur over premultiplied RGBA, run twice for a soft
@@ -2070,6 +2126,7 @@ fn paint(
             right: (outline + 1.0).max(past_shadow(shadow_offset.0)),
             down: (outline + 1.0).max(past_shadow(shadow_offset.1)),
         },
+        plate.map(|_| (frame_h - outer_h) / 2.0),
     );
     let plate_rect = plate
         .and_then(|_| Rect::from_xywh(outer_left, (frame_h - outer_h) / 2.0, outer_w, outer_h));
@@ -2837,12 +2894,15 @@ mod tests {
             "Mua ngay hôm nay",
             "Giá chỉ 199k, rẻ-quá!\nĐặt ngay",
             "  một   hai  ",
+            "ok \u{200d} nhé",
             "",
         ] {
             let laid = render(&fonts, &style(content), 640, 360).map(|out| out.words.len());
             assert_eq!(laid.unwrap_or(0), word_count(content), "{content:?}");
         }
         assert_eq!(word_count("rẻ-quá"), 2);
+        // A joiner alone after a space shapes into the space: no word.
+        assert_eq!(word_count("ok \u{200d} nhé"), 2);
     }
 
     fn reach(by: f32) -> Reach {
@@ -2864,7 +2924,7 @@ mod tests {
             bottom: 3.0,
             ink: Some((-1.0, -12.0, 31.0, 4.0)),
         };
-        let regions = word_regions(std::slice::from_ref(&line), reach(2.0));
+        let regions = word_regions(std::slice::from_ref(&line), reach(2.0), None);
         let first = WordRect {
             x: -3,
             y: -14,
@@ -2884,7 +2944,7 @@ mod tests {
             spans: vec![(20.0, 30.0), (0.0, 10.0)],
             ..line
         };
-        assert_eq!(word_regions(&[rtl], reach(2.0)), [second, first]);
+        assert_eq!(word_regions(&[rtl], reach(2.0), None), [second, first]);
     }
 
     /// Lines whose shares would overlap meet halfway through the overlap;
@@ -2897,13 +2957,84 @@ mod tests {
             bottom: top + 13.0,
             ink: Some((0.0, top - 2.0, 10.0, top + 14.0)),
         };
-        let close = word_regions(&[line(0.0), line(14.0)], reach(1.0));
+        let close = word_regions(&[line(0.0), line(14.0)], reach(1.0), None);
         // Line one's share would end at 15, line two's begin at 11.
         assert_eq!(close[0].y + close[0].height as i32, 13);
         assert_eq!(close[1].y, 13);
 
-        let far = word_regions(&[line(0.0), line(40.0)], reach(1.0));
+        let far = word_regions(&[line(0.0), line(40.0)], reach(1.0), None);
         assert!(far[0].y + (far[0].height as i32) < far[1].y, "{far:?}");
+    }
+
+    /// Where two lines meet, only the words above and below each other
+    /// are cut: a word of the wider line past the other line's ends keeps
+    /// all its height, and a line with no words cuts nothing.
+    #[test]
+    fn only_words_above_and_below_each_other_meet() {
+        let line = |top: f32, spans: Vec<(f32, f32)>| LineWords {
+            spans,
+            top,
+            bottom: top + 13.0,
+            ink: Some((0.0, top - 2.0, 100.0, top + 14.0)),
+        };
+        // A short upper line over the left of a long lower one.
+        let upper = LineWords {
+            ink: Some((0.0, -2.0, 20.0, 14.0)),
+            ..line(0.0, vec![(0.0, 20.0)])
+        };
+        let lower = line(14.0, vec![(0.0, 20.0), (60.0, 100.0)]);
+        let regions = word_regions(&[upper, lower], reach(1.0), None);
+        assert_eq!(regions[1].y, 13, "under the upper line: cut at the meet");
+        assert_eq!(regions[2].y, 11, "past its end: the whole height");
+
+        // An empty line between two lines that would overlap has no say.
+        let empty = LineWords {
+            spans: Vec::new(),
+            top: 7.0,
+            bottom: 20.0,
+            ink: None,
+        };
+        let a = line(0.0, vec![(0.0, 10.0)]);
+        let b = line(14.0, vec![(0.0, 10.0)]);
+        let with_empty = word_regions(&[a.clone(), empty, b.clone()], reach(1.0), None);
+        let without = word_regions(&[a, b], reach(1.0), None);
+        assert_eq!(with_empty, without);
+    }
+
+    /// On a plate, the shares stop a hair below its top edge, so an effect
+    /// reading up from a word always finds the plate before the canvas.
+    #[test]
+    fn shares_leave_the_plate_a_hair_above_the_words() {
+        let line = LineWords {
+            spans: vec![(0.0, 10.0)],
+            top: 0.0,
+            bottom: 13.0,
+            ink: Some((0.0, -4.0, 10.0, 14.0)),
+        };
+        let free = word_regions(std::slice::from_ref(&line), reach(1.0), None);
+        let plated = word_regions(&[line], reach(1.0), Some(-1.0));
+        assert_eq!(free[0].y, -5);
+        assert_eq!(plated[0].y, 1, "two pixels below the plate's top at -1");
+        // A title with no padding: the words still leave the plate's edge.
+        let fonts = Fonts::new();
+        let mut tight = style("ẪN ỐC");
+        tight.background = "#202020".to_owned();
+        tight.background_padding_y = 0.0;
+        tight.background_padding_x = 0.0;
+        let frame = render_frame(&fonts, &tight, 640, 360).expect("renders");
+        let top_of_plate = (0..frame.height as i32)
+            .find(|&y| {
+                (0..frame.width as i32).any(|x| {
+                    let at = (y as usize * frame.width as usize + x as usize) * 4;
+                    frame.rgba[at..at + 3] == [0x20, 0x20, 0x20] && frame.rgba[at + 3] == 255
+                })
+            })
+            .expect("a plate");
+        assert!(
+            frame.words.iter().all(|word| word.y > top_of_plate),
+            "{top_of_plate} {:?}",
+            frame.words
+        );
     }
 
     fn opaque_pixels(png: &[u8]) -> usize {

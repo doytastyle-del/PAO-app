@@ -19,7 +19,7 @@ use crate::model::{AppliedFilter, TextStyle};
 pub const WORD_HIGHLIGHT: &str = "concat.word-highlight";
 
 /// The package that brings a title's words in as they are said.
-pub const WORD_REVEAL: &str = "concat.word-reveal";
+pub const WORD_REVEAL: &str = "concat.word-appear";
 
 /// `#ffd60a`, packed as a colour knob holds it: red in the top byte, alpha
 /// in the bottom.
@@ -104,6 +104,17 @@ fn colours(style: &TextStyle) -> ([f64; 3], Option<[f64; 3]>) {
     (fill, plate)
 }
 
+/// Every colour the title's letters are drawn in: its own and each of
+/// its words styled apart in a colour of their own.
+fn letter_colours(style: &TextStyle, fill: [f64; 3]) -> Vec<[f64; 3]> {
+    std::iter::once(fill)
+        .chain(style.runs.iter().filter_map(|run| {
+            let [r, g, b, _] = rgba(run.style.color.as_deref()?)?;
+            Some([r, g, b])
+        }))
+        .collect()
+}
+
 /// The first of `candidates` that `fits`, by how well it fits: the first
 /// that fits fully, else the one that comes closest.
 fn first_fitting(candidates: &[f64], fits: impl Fn([f64; 3]) -> f64) -> f64 {
@@ -122,27 +133,40 @@ fn first_fitting(candidates: &[f64], fits: impl Fn([f64; 3]) -> f64) -> f64 {
 
 /// Which of a letter's paint is its fill, as the package's knobs say it:
 /// `ink` 0 the light fill inside a darker outline or over the shadow, 1 the
-/// dark fill inside a lighter outline, 2 the whole word; `split` and
-/// `soft` where between the two lightnesses the package draws the line,
-/// halfway between the fill's and the outline's.
-fn ink(style: &TextStyle, fill: [f64; 3]) -> (f64, f64, f64) {
-    let fill = lightness(fill);
+/// dark fill inside a lighter outline, 2 the whole word; `measure` 0 by
+/// the brightest channel, 1 by luminance, whichever sets the fill and the
+/// outline further apart (a blue fill and a black outline, a red fill and
+/// a white one); `split` and `soft` where between the two the package
+/// draws the line, halfway between the fill's and the outline's.
+fn ink(style: &TextStyle, fill: [f64; 3]) -> [f64; 4] {
     let edge = if style.stroke_width > 0.0 {
-        Some(rgba(&style.stroke_color).map_or(0.0, |[r, g, b, _]| lightness([r, g, b])))
+        Some(rgba(&style.stroke_color).map_or([0.0; 3], |[r, g, b, _]| [r, g, b]))
     } else if style.shadow {
         // The shadow is black.
-        Some(0.0)
+        Some([0.0; 3])
     } else {
         None
     };
-    match edge {
-        Some(edge) if (fill - edge).abs() >= 0.08 => (
-            if fill > edge { 0.0 } else { 1.0 },
-            (fill + edge) / 2.0,
-            ((fill - edge).abs() / 4.0).max(0.02),
-        ),
-        _ => (2.0, SPLIT, SOFT),
+    let Some(edge) = edge else {
+        return [2.0, 0.0, SPLIT, SOFT];
+    };
+    let by_channel = (lightness(fill), lightness(edge));
+    let by_luma = (luma(fill), luma(edge));
+    let ((fill, edge), measure) =
+        if (by_luma.0 - by_luma.1).abs() > (by_channel.0 - by_channel.1).abs() {
+            (by_luma, 1.0)
+        } else {
+            (by_channel, 0.0)
+        };
+    if (fill - edge).abs() < 0.08 {
+        return [2.0, 0.0, SPLIT, SOFT];
     }
+    [
+        if fill > edge { 0.0 } else { 1.0 },
+        measure,
+        (fill + edge) / 2.0,
+        ((fill - edge).abs() / 4.0).max(0.02),
+    ]
 }
 
 /// The knobs a highlight that repaints the lit word's letters takes on
@@ -150,16 +174,21 @@ fn ink(style: &TextStyle, fill: [f64; 3]) -> (f64, f64, f64) {
 /// that reads against the plate; and which paint of a letter is its fill.
 pub fn highlight_knobs(style: &TextStyle) -> Vec<(&'static str, f64)> {
     let (fill, plate) = colours(style);
+    let letters = letter_colours(style, fill);
     let color = first_fitting(&HIGHLIGHTS, |candidate| {
-        let apart = distance(candidate, fill) - APART;
+        let apart = letters
+            .iter()
+            .map(|letter| distance(candidate, *letter) - APART)
+            .fold(f64::MAX, f64::min);
         let against = plate.map_or(0.0, |plate| (luma(candidate) - luma(plate)).abs() - AGAINST);
         apart.min(against)
     });
-    let (ink, split, soft) = ink(style, fill);
+    let [ink, measure, split, soft] = ink(style, fill);
     vec![
         ("color", color),
         ("backing", 0.0),
         ("ink", ink),
+        ("measure", measure),
         ("split", split),
         ("soft", soft),
     ]
@@ -175,11 +204,12 @@ pub fn box_knobs(style: &TextStyle) -> Vec<(&'static str, f64)> {
         let apart = plate.map_or(0.0, |plate| distance(candidate, plate) - APART);
         against.min(apart)
     });
-    let (ink, split, soft) = ink(style, fill);
+    let [ink, measure, split, soft] = ink(style, fill);
     vec![
         ("color", 0.0),
         ("backing", backing),
         ("ink", ink),
+        ("measure", measure),
         ("split", split),
         ("soft", soft),
     ]
@@ -294,17 +324,52 @@ mod tests {
         assert_eq!(knob(&knobs, "color"), 0.0, "the letters keep their colour");
     }
 
-    /// White letters outlined in a lighter red are told from the outline:
-    /// the split sits between the two lightnesses, not at a fixed band.
+    /// White letters outlined in red are told from the outline: the split
+    /// sits between the two as the chosen measure reads them, not at a
+    /// fixed band; a fill and an outline as light as each other are one.
     #[test]
     fn letters_outlined_in_a_colour_close_to_theirs_are_still_told_apart() {
         let knobs = highlight_knobs(&look("#ffffff", 0.004, "#c8102e", false, ""));
         let split = knob(&knobs, "split");
-        assert_eq!(knob(&knobs, "ink"), 0.0);
-        assert!(split > 0.784 && split < 1.0, "{split}");
-        // A fill and an outline as light as each other: the whole word.
+        let outline = [200.0 / 255.0, 16.0 / 255.0, 46.0 / 255.0];
+        let (low, high) = if knob(&knobs, "measure") == 1.0 {
+            (luma(outline), 1.0)
+        } else {
+            (lightness(outline), 1.0)
+        };
+        assert_eq!(knob(&knobs, "ink"), 0.0, "the lighter fill");
+        assert!(split > low && split < high, "{split} not in {low}..{high}");
         let same = highlight_knobs(&look("#ffffff", 0.004, "#fafafa", false, ""));
         assert_eq!(knob(&same, "ink"), 2.0);
+    }
+
+    /// A red fill in a white outline reads the same by its brightest
+    /// channel, so luminance tells them apart; a blue fill in a black
+    /// outline is told apart by the brightest channel.
+    #[test]
+    fn the_measure_that_parts_fill_and_outline_furthest_is_chosen() {
+        let red = highlight_knobs(&look("#e53935", 0.004, "#ffffff", false, ""));
+        assert_eq!(knob(&red, "measure"), 1.0, "luminance");
+        assert_eq!(knob(&red, "ink"), 1.0, "the darker fill, by luminance");
+        let blue = highlight_knobs(&look("#1e3cff", 0.004, "#000000", false, ""));
+        assert_eq!(knob(&blue, "measure"), 0.0, "the brightest channel");
+        assert_eq!(knob(&blue, "ink"), 0.0);
+    }
+
+    /// A word styled apart in yellow keeps the highlight off yellow.
+    #[test]
+    fn a_word_styled_apart_keeps_the_highlight_off_its_colour() {
+        let mut styled = look("#ffffff", 0.004, "#000000", true, "");
+        styled.runs.push(crate::model::TextRun {
+            start: 0,
+            end: 3,
+            style: crate::model::RunStyle {
+                color: Some("#ffd60a".to_owned()),
+                ..Default::default()
+            },
+        });
+        let knobs = highlight_knobs(&styled);
+        assert_ne!(knob(&knobs, "color"), YELLOW);
     }
 
     fn applied(knobs: Vec<(&'static str, f64)>) -> AppliedFilter {

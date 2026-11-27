@@ -15,9 +15,12 @@ struct Params { word: f32, pace: f32, fade: f32, dim: f32 }
 /// What is around the words above `uv`: the first pixel straight up that
 /// is no word's - the plate, where the title has one, or the clear canvas.
 fn around(uv: vec2<f32>) -> vec4<f32> {
-    let up = texel().y;
+    // Two rows a step: a 4K title's tallest stack of lines in reach, and
+    // the plate a title keeps above its words (two rows at the least, see
+    // concat_text::word_regions) never stepped over.
+    let up = 2.0 * texel().y;
     var y = uv.y;
-    for (var i = 0; i < 1024; i++) {
+    for (var i = 0; i < 2048; i++) {
         y -= up;
         if (y < 0.0) {
             break;

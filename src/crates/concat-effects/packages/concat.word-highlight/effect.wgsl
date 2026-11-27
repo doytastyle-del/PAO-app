@@ -11,7 +11,7 @@
 // shadow only when asked. A `backing` with any alpha puts a box behind the
 // lit word. Worked in the display encoding, where the swatches were picked.
 
-struct Params { color: vec4<f32>, backing: vec4<f32>, mode: f32, ink: f32, split: f32, soft: f32, word: f32, pace: f32 }
+struct Params { color: vec4<f32>, backing: vec4<f32>, mode: f32, ink: f32, measure: f32, split: f32, soft: f32, word: f32, pace: f32 }
 
 /// The number of the word the reading is on: `word`, carried on at `pace`
 /// words a second since the clip began. A word's turn starts the moment
@@ -24,9 +24,12 @@ fn reading() -> f32 {
 /// is no word's - the plate, where the title has one, or the clear canvas
 /// - so a pixel of the plate can be told from a letter on it.
 fn around(uv: vec2<f32>) -> vec4<f32> {
-    let up = texel().y;
+    // Two rows a step: a 4K title's tallest stack of lines in reach, and
+    // the plate a title keeps above its words (two rows at the least, see
+    // concat_text::word_regions) never stepped over.
+    let up = 2.0 * texel().y;
     var y = uv.y;
-    for (var i = 0; i < 1024; i++) {
+    for (var i = 0; i < 2048; i++) {
         y -= up;
         if (y < 0.0) {
             break;
@@ -57,18 +60,21 @@ fn effect(uv: vec2<f32>) -> vec4<f32> {
     }
     let back = around(uv);
     let plated = back.a > 0.004;
-    // How much of the pixel is letter: its cover over a clear canvas, or
+    // How much of the pixel is letter: all of it over a clear canvas, where
+    // a straight colour is the letter's own however little it covers, or
     // how far it strays from the plate's colour over a plate.
-    var letter = c.a;
+    var letter = select(0.0, 1.0, c.a > 0.002);
     if (plated) {
         letter = smoothstep(0.02, 0.12, length(c.rgb - back.rgb) + abs(c.a - back.a));
     }
-    // Which of a letter's paint takes the colour, by how light it is: the
-    // brightest channel, so a red or a blue fill counts as light against
-    // a black outline as much as a white one does, split where `split`
-    // says - halfway between the title's fill and its outline.
+    // Which of a letter's paint takes the colour, by how light it is -
+    // its brightest channel, which tells a blue fill from a black outline,
+    // or its luminance, which tells a red fill from a white one, as
+    // `measure` says - split where `split` says: halfway between the
+    // title's fill and its outline, as the Captions sheet sets it.
     let soft = max(params.soft, 0.005);
-    let light = smoothstep(params.split - soft, params.split + soft, max(max(c.r, c.g), c.b));
+    let level = select(max(max(c.r, c.g), c.b), luma(c.rgb), params.measure > 0.5);
+    let light = smoothstep(params.split - soft, params.split + soft, level);
     var share = 1.0;
     if (params.ink < 0.5) {
         share = light;
