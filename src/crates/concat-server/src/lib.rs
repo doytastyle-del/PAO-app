@@ -46,6 +46,8 @@ pub mod client;
 pub mod discovery;
 mod hub;
 pub mod json;
+#[cfg(test)]
+mod live_tests;
 pub mod throttle;
 mod token;
 

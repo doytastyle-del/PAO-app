@@ -46,7 +46,13 @@ Choose explicitly with `--mcp window` (fail rather than run on its own) or `--mc
 
 Either way the agent writes files - projects, exports, frames - only under your home folder. Set `CONCAT_MCP_ROOTS` (a path list, `:`-separated, `;` on Windows) to allow other folders in headless mode.
 
-The agent edits projects of its own. To have it edit the project open in the window while you watch, turn on **Let scripts edit the project that's open** under the server's switch in Settings > Automation, and run the agent with `--mcp window` (or `auto`, with the server on). Its edits then land on the timeline as it makes them, in your undo history, and the window saves them as it saves your own; `project_close` leaves that project to you. This is "live mode" ([#337](https://github.com/jub0t/Concat/issues/337)), in beta: an edit that arrives while you are dragging or turning a knob ends that gesture.
+The agent edits projects of its own. To have it edit the project open in the window while you watch, turn on **Let scripts edit the project that's open** under the server's switch in Settings > Automation, and run the agent with `--mcp window` (or `auto`, with the server on). This is "live mode" ([#337](https://github.com/jub0t/Concat/issues/337)):
+
+- `project_open` on that project attaches to it as the window has it, unsaved edits included; nothing is opened twice. Every call naming it then runs in the window: reads see what is on screen, and each edit lands on the timeline as it is made, one step in your undo history (a batch is one step), and marks the project unsaved like your own.
+- The window saves it by itself a moment after each edit, as it does yours. `project_save` saves it as Save (⌘S) does and answers once it is written. `project_close` does not close it: the agent lets go, and the window keeps the project open.
+- `edit_undo` and `edit_redo` take back only the agent's own newest edits. Once you have edited since, the agent's undo is refused rather than undoing your work; you can undo anything it did with ⌘Z.
+- An edit that arrives while you are dragging waits for the drag to end. A call the window cannot get to within ten seconds is refused as `busy`, with nothing changed, so the agent can send it again. Turning the server off or changing its address drops whatever was still on its way, unapplied.
+- Frames and exports of that project are rendered from a copy of it, off the window's thread, and exports take turns with yours.
 
 ## What the agent can do
 
@@ -66,7 +72,7 @@ Tools are named for what they do, and their argument schemas are generated from 
 | Export | `export_start`, `export_status`, `export_wait` (with progress), `export_cancel` |
 | Looking | `preview_frame` (the composited frame as an image), `project_cover` (the project's cover as a PNG), `clips_bounds` (where each title and shape is drawn) |
 
-Edits stay in memory until `project_save`, as in the window. Times are seconds; a keyframe's position is a fraction of its clip (0 to 1); sizes and offsets are fractions of the frame.
+Edits stay in memory until `project_save`, except on the project open in the window in live mode, which the window saves as it goes. Times are seconds; a keyframe's position is a fraction of its clip (0 to 1); sizes and offsets are fractions of the frame.
 
 ## Protocol
 

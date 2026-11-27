@@ -431,6 +431,127 @@ impl Studio {
         }
     }
 
+    /// A script's edit to the project on screen (`crate::live`): applied as
+    /// the person's own are, one step of the window's history, and counted
+    /// as the script's, for its undo. `None` with no project open.
+    pub(crate) fn script_apply(
+        &mut self,
+        command: Command,
+    ) -> Option<Result<concat_host::session::EditorView, String>> {
+        let before = self.session.as_ref()?.project().clone();
+        let revision = self.revision;
+        // Which tab is showing is saved, never recorded as a step.
+        let view_state = command.is_view_state();
+        let applied = self.try_apply(command)?;
+        if applied.is_ok() {
+            // A command that changed nothing records no step either.
+            let recorded = !view_state
+                && self
+                    .session
+                    .as_ref()
+                    .is_some_and(|session| *session.project() != before);
+            self.script_steps.edited(revision, self.revision, recorded);
+            self.note_script_edit();
+        }
+        Some(applied)
+    }
+
+    /// A script's undo: its own newest step taken back, and only that. The
+    /// person's step on top is refused, with why. `None` with no project.
+    pub(crate) fn script_undo(
+        &mut self,
+    ) -> Option<Result<concat_host::session::EditorView, String>> {
+        self.session.as_ref()?;
+        if !self.script_steps.may_undo(self.revision) {
+            return Some(Err(not_the_script_s("undone")));
+        }
+        let revision = self.revision;
+        self.undo();
+        if self.revision != revision {
+            self.script_steps.undone(self.revision);
+            self.note_script_edit();
+        }
+        Some(Ok(self.session.as_ref()?.view()))
+    }
+
+    /// A script's redo, on the terms of [`Studio::script_undo`].
+    pub(crate) fn script_redo(
+        &mut self,
+    ) -> Option<Result<concat_host::session::EditorView, String>> {
+        self.session.as_ref()?;
+        if !self.script_steps.may_redo(self.revision) {
+            return Some(Err(not_the_script_s("redone")));
+        }
+        let revision = self.revision;
+        self.redo();
+        if self.revision != revision {
+            self.script_steps.redone(self.revision);
+            self.note_script_edit();
+        }
+        Some(Ok(self.session.as_ref()?.view()))
+    }
+
+    /// Whether the project has edits not yet written: what the title's
+    /// unsaved mark shows.
+    pub(crate) fn unsaved(&self) -> bool {
+        self.dirty
+    }
+
+    /// Whether the person is in the middle of a drag: a clip, an edge, a
+    /// handle on the stage. A script's edit waits for it to end, since the
+    /// edit would drop the drag's preview from under the pointer.
+    pub(crate) fn dragging(&self) -> bool {
+        !matches!(self.gesture, Gesture::None) || self.echo.is_some()
+    }
+
+    /// The first half of a script's save of the project on screen: the
+    /// document as the window's Save takes it - folder, document, the
+    /// ticket that orders the write and the revision it is of - for the
+    /// script's thread to write. The autosave waiting is not needed now.
+    pub(crate) fn prepare_script_save(
+        &mut self,
+    ) -> Option<(String, serde_json::Value, projects::Ticket, u64)> {
+        let session = self.session.as_mut()?;
+        self.autosave.stop();
+        let (path, document) = session.prepare_save(None);
+        Some((path, document, projects::ticket(), self.revision))
+    }
+
+    /// The second half: how the write of the document taken at `revision`
+    /// went. Saved and unchanged since, the project is marked saved; a
+    /// failure is said, as the window's own Save says it, and the project
+    /// stays marked unsaved for the next edit or Save to try again.
+    pub(crate) fn script_saved(
+        &mut self,
+        folder: &str,
+        revision: u64,
+        written: &Result<(), String>,
+    ) {
+        let ours = self
+            .session
+            .as_ref()
+            .is_some_and(|session| same_folder(session.path(), folder));
+        if !ours {
+            return;
+        }
+        match written {
+            Ok(()) => {
+                log::info!("project: saved {} for a script", self.project_name);
+                if self.revision == revision {
+                    self.dirty = false;
+                }
+                self.notify(&t("studio.projectSaved"), false);
+            }
+            Err(error) => {
+                log::error!(
+                    "project: saving {} for a script failed: {error}; it stays marked unsaved and the next edit or Save tries again",
+                    self.project_name
+                );
+                self.notify(&tf("studio.couldNotSave", &[error]), true);
+            }
+        }
+    }
+
     /// [`Studio::apply`] as one move of an inspector gesture: the same
     /// bookkeeping, but the editor folds it into the gesture's undo step
     /// and the coalescing window stays open for the next move.
@@ -629,4 +750,11 @@ impl Studio {
             .playback
             .set_clips(std::path::PathBuf::from(session.path()), specs);
     }
+}
+
+/// Why a script's undo or redo was refused: the step on top is not its own.
+fn not_the_script_s(what: &str) -> String {
+    format!(
+        "Nothing was {what}: the newest step in the window's history is not one of this script's own - the person has edited since, or the script has none left. Read the project again; the person can undo their own steps in the window."
+    )
 }

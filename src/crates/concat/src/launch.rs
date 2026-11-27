@@ -6,7 +6,7 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-const USAGE: &str = "usage: concat [--project <PROJECT_DIRECTORY> | --software | --mcp [auto|window|headless] | --schema | --version | --smoke | --smoke-export <CLIP> | --whisper-cpu]";
+const USAGE: &str = "usage: concat [--project <PROJECT_DIRECTORY> | --software | --mcp [auto|window|headless] | --schema | --version | --smoke | --smoke-export <CLIP> | --smoke-live | --whisper-cpu]";
 
 /// The flag the window starts its encoder helper with.
 pub const PROBE_ENCODERS: &str = concat_media::encode::apart::FLAG;
@@ -49,6 +49,11 @@ pub enum Launch {
     /// file is written: 0, or 1 with the reason in the log. For CI, where a
     /// launch alone never reaches an export.
     SmokeExport(PathBuf),
+    /// Start as [`Launch::Smoke`] does, then edit a project of the run's
+    /// own through live mode (#337) - a caller on a server of the window's
+    /// own, its edits checked in the window - and exit: 0, or 1 with the
+    /// reason in the log.
+    SmokeLive,
     /// Load whisper's CPU kernels the way the first transcription does,
     /// print the CPU they run on and exit, before logging, the GPU or a
     /// window. For CI on an emulated older CPU: where the kernels are one
@@ -84,6 +89,8 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Launch, String>
         Launch::Schema
     } else if option == "--smoke" {
         Launch::Smoke
+    } else if option == "--smoke-live" {
+        Launch::SmokeLive
     } else if option == "--software" {
         Launch::Software
     } else if option == "--whisper-cpu" {
@@ -169,6 +176,8 @@ mod tests {
         );
         assert!(parse_strs(&["--smoke-export"]).is_err());
         assert!(parse_strs(&["--smoke-export", "clip.mp4", "extra"]).is_err());
+        assert_eq!(parse_strs(&["--smoke-live"]).unwrap(), Launch::SmokeLive);
+        assert!(parse_strs(&["--smoke-live", "extra"]).is_err());
         assert_eq!(parse_strs(&["--software"]).unwrap(), Launch::Software);
         assert_eq!(parse_strs(&["--whisper-cpu"]).unwrap(), Launch::WhisperCpu);
         for args in [

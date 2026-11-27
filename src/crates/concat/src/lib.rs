@@ -68,6 +68,7 @@ mod panes;
 mod prefs;
 mod presets;
 mod smoke_export;
+mod smoke_live;
 mod source;
 mod speed_ramp;
 mod start_watch;
@@ -217,6 +218,16 @@ pub fn smoke_export(clip: std::path::PathBuf) -> Result<(), slint::PlatformError
     start(None, Smoke::Export(clip))
 }
 
+/// Starts the way [`run`] does and then drives live mode (#337) end to
+/// end: a project open in the window, edited, undone and saved by a caller
+/// on a server of the window's own, its effects looked at in the window
+/// after each step; the process exits 0 when every step held and 1 with
+/// the reason in the log. For CI, where no test without a window reaches
+/// the window's side of live mode.
+pub fn smoke_live() -> Result<(), slint::PlatformError> {
+    start(None, Smoke::Live)
+}
+
 /// Which of CI's runs a launch is, if any.
 #[derive(Clone, PartialEq, Eq, Debug)]
 enum Smoke {
@@ -226,6 +237,8 @@ enum Smoke {
     Start,
     /// [`smoke_export`]: a project of this clip, exported.
     Export(std::path::PathBuf),
+    /// [`smoke_live`]: a project edited through live mode.
+    Live,
 }
 
 /// Runs one way out of the open project, in the order that keeps the work
@@ -3031,6 +3044,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     // held for the loop's life.
     let _smoke_export = match smoke {
         Smoke::Export(clip) => Some(smoke_export::drive(clip)),
+        Smoke::Live => Some(smoke_live::drive()),
         Smoke::No | Smoke::Start => None,
     };
 
@@ -3224,6 +3238,9 @@ fn stop_exports() {
     let mut held = None;
     Shell::with(|shell, _| {
         let mut studio = shell.studio.borrow_mut();
+        // A caller of the server waiting on the window - which is no
+        // longer turning its loop - is let go before the stop waits on it.
+        studio.host.server_lease.end();
         held = Some((studio.host.exporter.clone(), studio.host.server.take()));
     });
     let Some((exporter, server)) = held else {

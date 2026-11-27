@@ -31,6 +31,7 @@
 #[cfg(feature = "schema")]
 mod contract;
 mod job;
+pub mod live;
 pub mod message;
 #[cfg(test)]
 mod project_close_tests;
@@ -238,10 +239,14 @@ impl OpenProjects {
 /// stays here; the window only lends its session. Every method names the
 /// project it was asked about, and answers [`ErrorCode::NotOpen`] when, by
 /// the time the window gets to it, the window has moved on to another
-/// project or the switch has been turned off.
+/// project, the switch has been turned off, or the window or the server is
+/// going away.
 ///
 /// The methods block until the window has answered, so they are called
-/// from the API's thread and never from the window's.
+/// from the API's thread and never from the window's. [`live`] is how a
+/// window carries them across: a request runs once or never, a stopped
+/// server applies nothing, and the wait is bounded - a request the window
+/// did not get to in time is [`ErrorCode::Busy`], with nothing changed.
 pub trait WindowLink: Send + Sync {
     /// Whether the window lets scripts edit its project just now - the
     /// switch on its Automation page.
@@ -260,13 +265,17 @@ pub trait WindowLink: Send + Sync {
     /// Sets the frame and rate of the timeline on screen, as an edit.
     fn set_video(&self, path: &str, video: VideoSettings) -> Result<EditorView, ApiError>;
 
-    /// Steps the window's history back one edit.
+    /// Steps the window's history back one edit - the caller's own, the
+    /// window may insist: an undo that would take back the person's work is
+    /// [`ErrorCode::Refused`].
     fn undo(&self, path: &str) -> Result<EditorView, ApiError>;
 
-    /// Steps the window's history forward one edit.
+    /// Steps the window's history forward one edit, on the same terms as
+    /// [`WindowLink::undo`].
     fn redo(&self, path: &str) -> Result<EditorView, ApiError>;
 
-    /// Saves the project as the window's own save does.
+    /// Saves the project as the window's own Save does, and returns once
+    /// the document is written: an error is the write's.
     fn save(&self, path: &str) -> Result<(), ApiError>;
 }
 
@@ -320,6 +329,9 @@ pub struct Api {
     reversers: Arc<concat_host::Reversers>,
     /// The window this API is embedded in, when it lends its project.
     window: Option<Arc<dyn WindowLink>>,
+    /// Whether this API edits the window's project and nothing else; see
+    /// [`Api::live_only`].
+    live_only: bool,
 }
 
 /// A way to stop the jobs of one [`Api`] from any thread, without waiting
@@ -389,6 +401,7 @@ impl Api {
             speech: Arc::new(concat_speech::Speech::new()),
             reversers: Arc::new(concat_host::Reversers::new()),
             window: None,
+            live_only: false,
         }
     }
 
@@ -437,6 +450,25 @@ impl Api {
         self.exporter = exporter;
     }
 
+    /// Takes an embedder's speech model in place of its own: one model
+    /// loaded in the process, and one transcription at a time across a
+    /// window and this API.
+    pub fn share_transcriber(&mut self, transcriber: Arc<concat_speech::Transcriber>) {
+        self.transcriber = transcriber;
+    }
+
+    /// Takes an embedder's reading-aloud model in place of its own, on the
+    /// terms of [`Api::share_transcriber`].
+    pub fn share_speech(&mut self, speech: Arc<concat_speech::Speech>) {
+        self.speech = speech;
+    }
+
+    /// Takes an embedder's slot for reversed copies in place of its own, so
+    /// one reverse at a time holds across a window and this API.
+    pub fn share_reversers(&mut self, reversers: Arc<concat_host::Reversers>) {
+        self.reversers = reversers;
+    }
+
     /// Takes an embedder's register of open projects in place of its own,
     /// so a folder the window has open is refused here, and the other way
     /// round.
@@ -451,6 +483,30 @@ impl Api {
     pub fn share_window(&mut self, window: Arc<dyn WindowLink>) {
         self.window = Some(window);
         self.add_capability("project.live");
+    }
+
+    /// Confines this API to the window's project: from here on it creates,
+    /// opens and instantiates nothing of its own - each is refused - so a
+    /// request naming any other project finds it not open. For a server
+    /// made for one caller that is to work on what is on screen and
+    /// nothing else - an assistant inside the window - and that so never
+    /// holds a project the window's own server, or the window, might want.
+    pub fn live_only(&mut self) {
+        self.live_only = true;
+        self.add_capability("project.liveOnly");
+    }
+
+    /// The refusal for a project a live-only API will not take on.
+    fn not_the_window_s(&self, path: &str) -> Result<(), ApiError> {
+        if !self.live_only {
+            return Ok(());
+        }
+        Err(ApiError::new(
+            ErrorCode::Refused,
+            format!(
+                "{path} is not the project open in the window, and this server edits only that one"
+            ),
+        ))
     }
 
     /// The window, when `path` is the project it has open and lets
@@ -733,6 +789,7 @@ impl Api {
         name: &str,
         video: VideoSettings,
     ) -> Result<EditorView, ApiError> {
+        self.not_the_window_s(location)?;
         self.writable(location)?;
         let info = projects::create(
             location,
@@ -753,10 +810,13 @@ impl Api {
         if let Some(session) = self.sessions.get(&key) {
             return Ok(session.view());
         }
-        // The window's, lent: nothing to claim, the window keeps it.
+        // The window's, lent: nothing to claim, the window keeps it, and
+        // the caller is attached to it - every later call naming it runs
+        // in the window - until it says `project.close`.
         if let Some(window) = self.live(path) {
             return window.view(path);
         }
+        self.not_the_window_s(path)?;
         let info = projects::open(path).map_err(ApiError::failed)?;
         self.adopt(info)
     }
@@ -764,6 +824,7 @@ impl Api {
     /// Opens a session on a project the host just described and puts it at
     /// the front of the recents list.
     fn adopt(&mut self, info: ProjectInfo) -> Result<EditorView, ApiError> {
+        self.not_the_window_s(&info.path)?;
         if let Err(refusal) = self.open.claim(&info.path, Holder::Api) {
             // A window holding it is the case an agent meets: say how to
             // go through that window instead of around it.
@@ -798,14 +859,16 @@ impl Api {
     }
 
     /// [`Request::ProjectClose`].
+    ///
+    /// The project open in the window is not closed: the window keeps it,
+    /// unsaved edits and all, and the caller is only let go of it. With
+    /// `save` it is saved first, as the window's Save does.
     pub fn close(&mut self, path: &str, save: bool) -> Result<(), ApiError> {
-        if self.live(path).is_some() {
-            return Err(ApiError::new(
-                ErrorCode::Refused,
-                format!(
-                    "{path} is open in the window, which keeps it and saves it as it goes: leave it open, or close it there"
-                ),
-            ));
+        if let Some(window) = self.live(path) {
+            if save {
+                window.save(path)?;
+            }
+            return Ok(());
         }
         if save {
             self.save(path, None)?;
@@ -893,6 +956,7 @@ impl Api {
         name: &str,
         fills: Vec<Fill>,
     ) -> Result<EditorView, ApiError> {
+        self.not_the_window_s(location)?;
         self.writable(location)?;
         // Every file is probed before anything is made, so a bad path
         // refuses the whole request rather than leaving a folder behind.
@@ -1158,11 +1222,11 @@ impl Api {
         let pixels = match cover {
             Some(Cover::Picture { path: file }) => picture_cover(&file, width, height)?,
             Some(Cover::Frame { time }) => {
-                self.pixels(path, time.min(length), Some((width, height)))?
+                self.pixels_of(&session, time.min(length), Some((width, height)))?
                     .2
             }
             None => {
-                self.pixels(path, early_frame(length), Some((width, height)))?
+                self.pixels_of(&session, early_frame(length), Some((width, height)))?
                     .2
             }
         };
@@ -1200,13 +1264,24 @@ impl Api {
         size: Option<(u32, u32)>,
     ) -> Result<(u32, u32, Vec<u8>), ApiError> {
         let session = self.session(path)?;
+        self.pixels_of(&session, time, size)
+    }
+
+    /// [`Api::pixels`] of a session in hand: one read of the window's
+    /// project serves the whole frame, its titles included.
+    fn pixels_of(
+        &self,
+        session: &Session,
+        time: f64,
+        size: Option<(u32, u32)>,
+    ) -> Result<(u32, u32, Vec<u8>), ApiError> {
         let settings = session.settings();
         let (width, height) = size.unwrap_or((settings.width, settings.height));
         let (width, height) = checked_size(width, height)?;
         let mut clips = session.flattened_clips();
         // Painted at the timeline's size in memory, whatever size this
         // frame is: the compositor scales them as it scales any picture.
-        clips.extend(self.title_pictures(path)?);
+        clips.extend(self.title_pictures_in(session)?);
         let pixels = self
             .monitor
             .frame(
@@ -1649,11 +1724,10 @@ impl Api {
     fn replace(&mut self, path: &str, clip_id: &str, file: &str) -> Result<EditorView, ApiError> {
         let (start, covered) = {
             let session = self.session(path)?;
-            let clip = session
-                .project()
-                .active()
-                .clip(clip_id)
-                .ok_or_else(|| ApiError::invalid(format!("no clip {clip_id} on the timeline")))?;
+            let clip =
+                session.project().active().clip(clip_id).ok_or_else(|| {
+                    ApiError::invalid(format!("no clip {clip_id} on the timeline"))
+                })?;
             (clip.source_start, clip.duration * clip.speed)
         };
         let summary = media::probe(file).map_err(ApiError::failed)?;
@@ -1833,7 +1907,9 @@ impl Api {
     /// The open project at `path`, read-only: for an embedder that shows it
     /// as well as editing it through requests - the phone app's preview,
     /// which draws and plays the edit this API holds, so the two never open
-    /// the folder twice. An error when it is not open here.
+    /// the folder twice. An error when it is not open here: the window's
+    /// project, lent to requests in live mode, is never handed out, since
+    /// it lives on the window's thread.
     pub fn open_session(&self, path: &str) -> Result<&Session, ApiError> {
         self.sessions
             .get(&key_of(path))
@@ -1849,7 +1925,12 @@ impl Api {
     /// paints that one. Add them to [`Session::flattened_clips`], which
     /// leaves them out.
     pub fn title_pictures(&self, path: &str) -> Result<Vec<ExportClip>, ApiError> {
-        let session = self.session(path)?;
+        self.title_pictures_in(self.open_session(path)?)
+    }
+
+    /// [`Api::title_pictures`] of a session in hand: one of this API's own,
+    /// or a copy of the window's.
+    fn title_pictures_in(&self, session: &Session) -> Result<Vec<ExportClip>, ApiError> {
         let settings = session.settings();
         let (width, height) = checked_size(settings.width, settings.height)?;
         Ok(self
@@ -3152,6 +3233,15 @@ mod tests {
     struct WindowStandIn {
         session: Mutex<Session>,
         live: AtomicBool,
+        /// The window closing, or the server it lends through stopping:
+        /// every call is [`live::gone`] from then on.
+        gone: AtomicBool,
+        /// How many copies of the session were taken to read from.
+        snapshots: std::sync::atomic::AtomicUsize,
+        /// How many edits reached the session.
+        edits: std::sync::atomic::AtomicUsize,
+        /// How many saves the window was asked for.
+        saves: std::sync::atomic::AtomicUsize,
     }
 
     impl WindowStandIn {
@@ -3162,6 +3252,10 @@ mod tests {
             Arc::new(WindowStandIn {
                 session: Mutex::new(Session::open_info(&info).expect("opens")),
                 live: AtomicBool::new(live),
+                gone: AtomicBool::new(false),
+                snapshots: Default::default(),
+                edits: Default::default(),
+                saves: Default::default(),
             })
         }
 
@@ -3180,11 +3274,18 @@ mod tests {
             path: &str,
             body: impl FnOnce(&mut Session) -> Result<T, ApiError>,
         ) -> Result<T, ApiError> {
+            if self.gone.load(Ordering::SeqCst) {
+                return Err(live::gone());
+            }
             let mut session = self.session();
             if key_of(session.path()) != key_of(path) {
                 return Err(not_open(path));
             }
             body(&mut session)
+        }
+
+        fn count(counter: &std::sync::atomic::AtomicUsize) -> usize {
+            counter.load(Ordering::SeqCst)
         }
     }
 
@@ -3196,10 +3297,16 @@ mod tests {
             self.with(path, |session| Ok(session.view()))
         }
         fn snapshot(&self, path: &str) -> Result<Session, ApiError> {
-            self.with(path, |session| Ok(session.snapshot()))
+            self.with(path, |session| {
+                self.snapshots.fetch_add(1, Ordering::SeqCst);
+                Ok(session.snapshot())
+            })
         }
         fn apply(&self, path: &str, command: Command) -> Result<EditorView, ApiError> {
-            self.with(path, |session| session.apply(command).map_err(refused))
+            self.with(path, |session| {
+                self.edits.fetch_add(1, Ordering::SeqCst);
+                session.apply(command).map_err(refused)
+            })
         }
         fn set_video(&self, path: &str, video: VideoSettings) -> Result<EditorView, ApiError> {
             self.with(path, |session| session.set_video(video).map_err(refused))
@@ -3211,7 +3318,10 @@ mod tests {
             self.with(path, |session| Ok(session.redo()))
         }
         fn save(&self, path: &str) -> Result<(), ApiError> {
-            self.with(path, |session| session.save(None).map_err(ApiError::failed))
+            self.with(path, |session| {
+                self.saves.fetch_add(1, Ordering::SeqCst);
+                session.save(None).map_err(ApiError::failed)
+            })
         }
     }
 
@@ -3352,12 +3462,20 @@ mod tests {
         }));
         assert_eq!(renamed.code, ErrorCode::Refused, "a rename is the window's");
 
-        let closed = err(api.dispatch(Request::ProjectClose {
+        // A close lets the caller go and leaves the project to the
+        // window, saved first when asked.
+        ok(api.dispatch(add_track(&path)));
+        ok(api.dispatch(Request::ProjectClose {
             path: path.clone(),
             save: true,
         }));
-        assert_eq!(closed.code, ErrorCode::Refused, "and so is a close");
         assert_eq!(open.holder(&path), Some(Holder::Window));
+        assert_eq!(WindowStandIn::count(&window.saves), 2);
+        let saved = projects::read_document(&path)
+            .expect("reads")
+            .expect("saved");
+        assert_eq!(saved, window.session().document(), "saved as it closed");
+        assert!(window.session().can_undo(), "and still open in the window");
     }
 
     #[test]
@@ -3403,5 +3521,397 @@ mod tests {
         assert!(!api.version().capabilities.contains(&live()));
         handed_to_window(&mut api, &scratch, "Version", false);
         assert!(api.version().capabilities.contains(&live()));
+    }
+
+    /// A still placed on the window's timeline through `api`: the clip.
+    fn a_still_on_the_window_s_timeline(api: &mut Api, path: &str) -> concat_project::model::Clip {
+        let added = view(ok(api.dispatch(Request::EditApply {
+            path: path.to_owned(),
+            command: Box::new(Command::AddMedia {
+                item: still("/nowhere/still.png"),
+            }),
+        })));
+        let placed = view(ok(api.dispatch(Request::EditApply {
+            path: path.to_owned(),
+            command: Box::new(Command::AddClipAtFirstFree {
+                media_id: added.created_id.expect("minted"),
+                start: 0.0,
+            }),
+        })));
+        (*placed.project.active().clips[0]).clone()
+    }
+
+    #[test]
+    fn project_open_attaches_without_claiming_and_close_lets_go() {
+        let (mut api, scratch, _events) = api();
+        let (path, open, window) = handed_to_window(&mut api, &scratch, "Attach", true);
+        // An edit the window has not saved yet.
+        window
+            .session()
+            .apply(Command::AddTrack { bottom: false })
+            .expect("the person's edit");
+
+        let opened = view(ok(api.dispatch(Request::ProjectOpen { path: path.clone() })));
+        assert_eq!(
+            opened.project,
+            window.session().project().clone(),
+            "the project as the window has it, unsaved edits included"
+        );
+        assert!(opened.can_undo, "with the window's history");
+        assert_eq!(open.holder(&path), Some(Holder::Window), "nothing claimed");
+        assert!(api.sessions.is_empty(), "and no session of the API's own");
+
+        ok(api.dispatch(Request::ProjectClose {
+            path: path.clone(),
+            save: false,
+        }));
+        assert_eq!(
+            open.holder(&path),
+            Some(Holder::Window),
+            "still the window's"
+        );
+        assert!(
+            window.session().can_undo(),
+            "its unsaved edit kept, not dropped"
+        );
+        assert_eq!(WindowStandIn::count(&window.saves), 0);
+        ok(api.dispatch(Request::ProjectOpen { path }));
+    }
+
+    #[test]
+    fn a_batch_is_one_undo_step_in_the_window() {
+        let (mut api, scratch, _events) = api();
+        let (path, _open, window) = handed_to_window(&mut api, &scratch, "Batch", true);
+        let before = window.tracks();
+        ok(api.dispatch(Request::EditApply {
+            path: path.clone(),
+            command: Box::new(Command::Batch {
+                commands: vec![
+                    Command::AddTrack { bottom: false },
+                    Command::AddTrack { bottom: true },
+                ],
+            }),
+        }));
+        assert_eq!(window.tracks(), before + 2);
+        assert_eq!(WindowStandIn::count(&window.edits), 1, "one call, one edit");
+        ok(api.dispatch(Request::EditUndo { path }));
+        assert_eq!(window.tracks(), before, "one undo takes both back");
+        assert!(!window.session().can_undo());
+    }
+
+    #[test]
+    fn import_freeze_replace_captions_go_through_the_window() {
+        let (mut api, scratch, _events) = api();
+        let (path, _open, window) = handed_to_window(&mut api, &scratch, "Through", true);
+        // A frame of the window's project, written to bring back in below.
+        let frame = scratch.path().join("frame.png");
+        let frame = frame.to_string_lossy().into_owned();
+        ok(api.dispatch(Request::PreviewFrame {
+            path: path.clone(),
+            time: 0.0,
+            output: Some(frame.clone()),
+            width: Some(32),
+            height: Some(18),
+        }));
+        let clip = a_still_on_the_window_s_timeline(&mut api, &path);
+        let edits = || WindowStandIn::count(&window.edits);
+        assert_eq!(edits(), 2);
+
+        ok(api.dispatch(Request::CaptionsPlace {
+            path: path.clone(),
+            clip_id: clip.id.clone(),
+            segments: vec![CaptionSegment {
+                start: 0.0,
+                end: 1.0,
+                text: "hello".to_owned(),
+            }],
+            placement: None,
+            size: None,
+        }));
+        assert_eq!(edits(), 3, "captions");
+        ok(api.dispatch(Request::ClipsFreeze {
+            path: path.clone(),
+            clip_id: clip.id.clone(),
+            time: clip.duration / 2.0,
+            duration: None,
+        }));
+        assert_eq!(edits(), 4, "a freeze");
+
+        ok(api.dispatch(Request::MediaImport {
+            path: path.clone(),
+            file: frame.clone(),
+        }));
+        assert_eq!(edits(), 5, "an import");
+        ok(api.dispatch(Request::ClipsReplace {
+            path: path.clone(),
+            clip_id: clip.id.clone(),
+            file: frame,
+        }));
+        assert_eq!(edits(), 6, "a replace");
+        assert!(api.sessions.is_empty());
+        let session = window.session();
+        assert!(
+            session.project().media.len() >= 2,
+            "the import is the window's"
+        );
+        assert!(
+            session
+                .project()
+                .active()
+                .clips
+                .iter()
+                .any(|clip| clip.kind == concat_project::model::ClipKind::Text),
+            "and so are the captions"
+        );
+    }
+
+    #[test]
+    fn no_request_naming_the_live_project_answers_not_open() {
+        let (mut api, scratch, _events) = api();
+        let (path, _open, window) = handed_to_window(&mut api, &scratch, "Every", true);
+        let clip = a_still_on_the_window_s_timeline(&mut api, &path);
+        let file = |name: &str| scratch.path().join(name).to_string_lossy().into_owned();
+        let video = window.session().video();
+        let requests = vec![
+            Request::ProjectOpen { path: path.clone() },
+            Request::ProjectGet { path: path.clone() },
+            Request::ProjectDocument { path: path.clone() },
+            Request::ProjectSave {
+                path: path.clone(),
+                name: None,
+            },
+            Request::ProjectSetVideo {
+                path: path.clone(),
+                video,
+            },
+            add_track(&path),
+            Request::EditUndo { path: path.clone() },
+            Request::EditRedo { path: path.clone() },
+            Request::MediaImport {
+                path: path.clone(),
+                file: file("missing.mp4"),
+            },
+            Request::ClipsBounds { path: path.clone() },
+            Request::ProjectCover {
+                path: path.clone(),
+                output: file("cover.png"),
+                width: Some(32),
+                height: Some(18),
+            },
+            Request::TemplateSave {
+                path: path.clone(),
+                name: "From the window".to_owned(),
+            },
+            Request::CaptionsPlace {
+                path: path.clone(),
+                clip_id: clip.id.clone(),
+                segments: vec![CaptionSegment {
+                    start: 0.0,
+                    end: 1.0,
+                    text: "hi".to_owned(),
+                }],
+                placement: None,
+                size: None,
+            },
+            Request::MediaPeaks {
+                path: Some(path.clone()),
+                file: file("missing.wav"),
+                stream: None,
+                per_second: None,
+            },
+            Request::ClipsFreeze {
+                path: path.clone(),
+                clip_id: clip.id.clone(),
+                time: clip.duration / 2.0,
+                duration: None,
+            },
+            Request::ClipsReplace {
+                path: path.clone(),
+                clip_id: clip.id.clone(),
+                file: file("missing.mp4"),
+            },
+            Request::ClipsReverse {
+                path: path.clone(),
+                clip_id: clip.id.clone(),
+            },
+            Request::ClipsUseReversed {
+                path: path.clone(),
+                clip_id: clip.id.clone(),
+                file: file("missing.mp4"),
+                source_start: 0.0,
+                covered: 1.0,
+            },
+            Request::PreviewFrame {
+                path: path.clone(),
+                time: 0.0,
+                output: None,
+                width: Some(16),
+                height: Some(9),
+            },
+            Request::ExportRun {
+                path: path.clone(),
+                spec: ExportSpec {
+                    output: file("missing/out.mp4"),
+                    ..ExportSpec::default()
+                },
+            },
+            Request::ProjectClose {
+                path: path.clone(),
+                save: false,
+            },
+        ];
+        for request in requests {
+            let asked = format!("{request:?}");
+            if let Response::Error(error) = api.dispatch(request) {
+                assert_ne!(error.code, ErrorCode::NotOpen, "{asked}: {error}");
+            }
+        }
+        // Whatever an export left running, finished before the scratch goes.
+        api.stopper().cancel_all();
+        api.finish();
+    }
+
+    #[test]
+    fn a_read_takes_one_snapshot() {
+        let (mut api, scratch, _events) = api();
+        let (path, _open, window) = handed_to_window(&mut api, &scratch, "Once", true);
+        let taken = || WindowStandIn::count(&window.snapshots);
+        ok(api.dispatch(Request::PreviewFrame {
+            path: path.clone(),
+            time: 0.0,
+            output: None,
+            width: Some(16),
+            height: Some(9),
+        }));
+        assert_eq!(taken(), 1, "a frame and its titles from one copy");
+        let cover = scratch.path().join("cover.png");
+        ok(api.dispatch(Request::ProjectCover {
+            path: path.clone(),
+            output: cover.to_string_lossy().into_owned(),
+            width: Some(16),
+            height: Some(9),
+        }));
+        assert_eq!(taken(), 2, "and the cover");
+        ok(api.dispatch(Request::ProjectDocument { path: path.clone() }));
+        assert_eq!(taken(), 3);
+        ok(api.dispatch(Request::ClipsBounds { path }));
+        assert_eq!(taken(), 4);
+    }
+
+    #[test]
+    fn open_session_never_lends_the_window_s_session() {
+        let (mut api, scratch, _events) = api();
+        let (path, _open, window) = handed_to_window(&mut api, &scratch, "Mine", true);
+        let code = |error: Option<ApiError>| error.map(|error| error.code);
+        assert_eq!(
+            code(api.open_session(&path).err()),
+            Some(ErrorCode::NotOpen)
+        );
+        assert_eq!(
+            code(api.title_pictures(&path).err()),
+            Some(ErrorCode::NotOpen)
+        );
+        assert_eq!(
+            WindowStandIn::count(&window.snapshots),
+            0,
+            "nothing asked of it"
+        );
+    }
+
+    #[test]
+    fn a_live_only_api_refuses_other_projects() {
+        let (mut api, scratch, _events) = api();
+        let other = project(&mut api, &scratch, "Other");
+        ok(api.dispatch(Request::ProjectClose {
+            path: other.clone(),
+            save: false,
+        }));
+        let (path, open, window) = handed_to_window(&mut api, &scratch, "Screen", true);
+        api.live_only();
+        assert!(
+            api.version()
+                .capabilities
+                .contains(&"project.liveOnly".to_owned())
+        );
+
+        let refused = err(api.dispatch(Request::ProjectOpen {
+            path: other.clone(),
+        }));
+        assert_eq!(refused.code, ErrorCode::Refused, "{refused}");
+        assert_eq!(open.holder(&other), None, "nothing claimed");
+        let location = scratch.path().to_string_lossy().into_owned();
+        let refused = err(api.dispatch(Request::ProjectCreate {
+            location: location.clone(),
+            name: "Fresh".to_owned(),
+            video: None,
+        }));
+        assert_eq!(refused.code, ErrorCode::Refused);
+        assert!(!scratch.path().join("Fresh").exists(), "and nothing made");
+        let refused = err(api.dispatch(Request::TemplateInstantiate {
+            template: "anything".to_owned(),
+            location,
+            name: "From a template".to_owned(),
+            fills: Vec::new(),
+        }));
+        assert_eq!(refused.code, ErrorCode::Refused);
+
+        ok(api.dispatch(Request::ProjectOpen { path: path.clone() }));
+        ok(api.dispatch(add_track(&path)));
+        assert_eq!(
+            WindowStandIn::count(&window.edits),
+            1,
+            "the window's still works"
+        );
+    }
+
+    #[test]
+    fn export_of_the_live_project_is_busy_while_the_window_exports() {
+        let (mut api, scratch, _events) = api();
+        let (path, _open, _window) = handed_to_window(&mut api, &scratch, "Slot", true);
+        let windows = Exporter::new();
+        api.share_exporter(windows.clone());
+        a_still_on_the_window_s_timeline(&mut api, &path);
+        let _exporting = windows.begin().expect("the window's own export");
+        let busy = err(api.dispatch(Request::ExportRun {
+            path,
+            spec: ExportSpec {
+                output: scratch
+                    .path()
+                    .join("out.mp4")
+                    .to_string_lossy()
+                    .into_owned(),
+                ..ExportSpec::default()
+            },
+        }));
+        assert_eq!(busy.code, ErrorCode::Busy, "{busy}");
+    }
+
+    #[test]
+    fn a_window_that_is_gone_answers_at_once_with_a_code() {
+        let (mut api, scratch, _events) = api();
+        let (path, open, window) = handed_to_window(&mut api, &scratch, "Gone", true);
+        window.gone.store(true, Ordering::SeqCst);
+        for request in [
+            add_track(&path),
+            Request::ProjectOpen { path: path.clone() },
+            Request::ProjectGet { path: path.clone() },
+            Request::PreviewFrame {
+                path: path.clone(),
+                time: 0.0,
+                output: None,
+                width: Some(16),
+                height: Some(9),
+            },
+            Request::ProjectSave {
+                path: path.clone(),
+                name: None,
+            },
+        ] {
+            let refused = err(api.dispatch(request));
+            assert_eq!(refused.code, ErrorCode::NotOpen, "{refused}");
+            assert!(refused.message.contains("nothing was changed"), "{refused}");
+        }
+        assert_eq!(open.holder(&path), Some(Holder::Window));
+        assert!(!window.session().can_undo());
     }
 }

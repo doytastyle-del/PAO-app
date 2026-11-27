@@ -67,6 +67,20 @@ pub struct Host {
     /// Whether scripts may edit the project on screen: the Automation
     /// page's second switch, read by the server's thread at every call.
     pub live: Arc<AtomicBool>,
+    /// `server`'s hold on the window ([`concat_api::live::Lease`]): ended
+    /// before that server is stopped or replaced, and when the window
+    /// goes, so a request of its still on its way never runs and its
+    /// caller is not kept waiting.
+    pub server_lease: concat_api::live::Lease,
+}
+
+impl Drop for Host {
+    fn drop(&mut self) {
+        // Before the server is dropped, which waits for its thread: a
+        // caller of it waiting on the window, whose loop has ended, is
+        // let go at once rather than at its patience.
+        self.server_lease.end();
+    }
 }
 
 impl Host {
@@ -98,6 +112,7 @@ impl Host {
             server: None,
             open_projects: concat_api::OpenProjects::default(),
             live: Arc::new(AtomicBool::new(false)),
+            server_lease: concat_api::live::Lease::new(),
         };
         // Every effect's pipeline, compiled while the window opens rather
         // than at the first frame each effect draws.

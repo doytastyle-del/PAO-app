@@ -193,7 +193,7 @@ pub fn catalogue() -> Vec<Tool> {
         method(
             "project_open",
             "Open a project",
-            "Opens a project folder so it can be read and edited. Opening one already open returns it as it stands, unsaved edits included. The project open in the Concat window is refused, unless the window lets scripts edit it (Settings > Automation, and `project.live` among `version`'s capabilities): then every call naming it runs in the window, where the person watches each edit land and can undo it. Returns the project summary.",
+            "Opens a project folder so it can be read and edited. Opening one already open returns it as it stands, unsaved edits included. The project open in the Concat window is refused, unless the window lets scripts edit it (Settings > Automation, and `project.live` among `version`'s capabilities): then this attaches to it as the window has it, unsaved edits included, and every call naming it runs in the window, where the person watches each edit land and can undo it. A call that arrives while the person is dragging something waits for the drag to end; one the window cannot get to within seconds is refused as busy, with nothing changed, and is safe to send again. Returns the project summary.",
             "project.open",
             Summary,
         )
@@ -201,7 +201,7 @@ pub fn catalogue() -> Vec<Tool> {
         method(
             "project_save",
             "Save a project",
-            "Writes an open project's document to its folder; edits are only in memory until this is called. `name` renames the project as it saves. The project open in the window saves itself as it is edited, and is renamed there, not here.",
+            "Writes an open project's document to its folder; edits are only in memory until this is called. `name` renames the project as it saves. The project open in the window is saved as the window's Save saves it, and returns once it is written; the window also saves it by itself a moment after each edit, and it is renamed there, not here.",
             "project.save",
             Raw,
         )
@@ -209,7 +209,7 @@ pub fn catalogue() -> Vec<Tool> {
         method(
             "project_close",
             "Close a project",
-            "Closes an open project. With `save: true` it is saved first; otherwise unsaved edits are dropped. The project open in the window is the window's to close: leave it open.",
+            "Closes an open project. With `save: true` it is saved first; otherwise unsaved edits are dropped. The project open in the window is not closed: this only lets go of it, and the window keeps it open with every edit (saved first with `save: true`).",
             "project.close",
             Raw,
         )
@@ -264,14 +264,14 @@ pub fn catalogue() -> Vec<Tool> {
         method(
             "edit_undo",
             "Undo",
-            "Steps an open project's history back one edit (a batch is one edit).",
+            "Steps an open project's history back one edit (a batch is one edit). On the project open in the window, it takes back only this agent's own newest edit: once the person has edited since, it is refused, and the person undoes their own steps in the window.",
             "edit.undo",
             Summary,
         ),
         method(
             "edit_redo",
             "Redo",
-            "Steps an open project's history forward one edit.",
+            "Steps an open project's history forward one edit; on the project open in the window, only an edit of this agent's own that it undid.",
             "edit.redo",
             Summary,
         ),

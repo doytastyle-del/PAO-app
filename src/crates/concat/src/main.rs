@@ -122,6 +122,9 @@ fn main() -> Result<(), slint::PlatformError> {
         Launch::SmokeExport(clip) => concat::smoke_export(clip).inspect_err(|error| {
             log::error!("smoke: could not start: {error}");
         }),
+        Launch::SmokeLive => concat::smoke_live().inspect_err(|error| {
+            log::error!("smoke: could not start: {error}");
+        }),
         // Answered above, before the log was opened.
         Launch::Version
         | Launch::Schema

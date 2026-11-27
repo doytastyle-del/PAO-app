@@ -14,8 +14,9 @@
 //!   runs. Found through the listing the window writes
 //!   (`concat_server::discovery`) or named by `CONCAT_API_ADDRESS` and
 //!   `CONCAT_API_TOKEN`. Goes through the window's register of open
-//!   projects, so the project on screen cannot be opened here and saved
-//!   over, and through its one export slot.
+//!   projects, so the project on screen is never opened behind the
+//!   window's back and saved over - in live mode a request naming it runs
+//!   in the window, in its undo history - and through its one export slot.
 //! - [`Headless`]: an [`Api`] in this process, writing under the user's
 //!   home (or `CONCAT_MCP_ROOTS`). Nothing to start first, and nothing
 //!   shared with a window: a project open in the window can be opened here

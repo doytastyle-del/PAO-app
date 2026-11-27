@@ -964,14 +964,21 @@ impl SettingsPane {
         // call or an export the old server was in the middle of is
         // cancelled and finished off the event loop, not waited for on it.
         if let Some(server) = studio.host.server.take() {
+            // First: a request of its queued for the window is never run.
+            studio.host.server_lease.end();
             server.stop_detached();
         }
+        studio.host.server_lease = concat_api::live::Lease::new();
         self.server_error.clear();
         let exporter = studio.host.exporter.clone();
         let open_projects = studio.host.open_projects.clone();
         let dirs = studio.host.dirs.clone();
         let live = studio.host.live.clone();
         live.store(studio.prefs.server.live, Ordering::Relaxed);
+        let lease = studio.host.server_lease.clone();
+        let transcriber = Arc::clone(&studio.host.transcriber);
+        let speech = Arc::clone(&studio.host.speech);
+        let reversers = Arc::clone(&studio.host.reversers);
         let prefs = &studio.prefs.server;
         if !prefs.enabled {
             return Ok(());
@@ -1006,7 +1013,12 @@ impl SettingsPane {
                     let mut api = concat_api::Api::new(events)?;
                     api.share_exporter(exporter);
                     api.share_open_projects(open_projects);
-                    api.share_window(Arc::new(crate::live::Live::new(live)));
+                    // The models and the reverse slot the window has, not
+                    // a second copy of each.
+                    api.share_transcriber(transcriber);
+                    api.share_speech(speech);
+                    api.share_reversers(reversers);
+                    api.share_window(Arc::new(crate::live::Live::new(live, lease)));
                     Ok(api)
                 })
             });

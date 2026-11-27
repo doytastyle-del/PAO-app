@@ -1445,6 +1445,8 @@ name = "concat-server"
 version = "0.2.12"
 dependencies = [
  "concat-api",
+ "concat-host",
+ "concat-project",
  "getrandom 0.3.4",
  "prost",
  "protox",

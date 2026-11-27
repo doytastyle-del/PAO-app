@@ -1126,6 +1126,9 @@ pub struct Studio {
     /// How many edits scripts have made to the project on screen since it
     /// opened; see [`Studio::note_script_edit`].
     pub script_edits: u32,
+    /// Which steps of the history are a script's own; see
+    /// [`crate::live::AgentSteps`].
+    pub(crate) script_steps: crate::live::AgentSteps,
     pub toast: ToastState,
 
     // ── the launch screen ──
@@ -3166,6 +3169,7 @@ impl Studio {
             menu_token: 0,
             activity_burst: None,
             script_edits: 0,
+            script_steps: Default::default(),
             toast: ToastState::default(),
             on_start: true,
             start,
