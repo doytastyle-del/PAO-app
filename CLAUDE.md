@@ -4,6 +4,17 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Concat is a local-first video editor (a CapCut alternative): a Rust engine with a GPU compositor, a Slint UI, and the same edit API exposed over JSON-RPC, gRPC and MCP.
 
+## This checkout is PAO, a fork
+
+Branch `vi-capcut` builds **PAO**, a personal fork of Concat (upstream `origin` = `jub0t/Concat`). What differs, and must stay so:
+
+- **Name and icon.** Everything a user sees says PAO (`assets/icons/pao_*`, window title, locales). Internal names stay Concat's on purpose: crates, the `concat` binary, `concat.json`, the MCP server name, `CONCAT_*` env vars, the `app.concat.editor` config folder. That keeps projects, settings and models shared and upstream merges small. Never re-brand internal identifiers.
+- **No requests to Concat's servers.** `concat_host::updates::CHECKS` and `concat_host::sounds::ONLINE` are `false`; `models::sources_for` never lists Concat's mirror; the launch screen links nowhere outside the app. After any upstream merge, grep for `jub0t`, `concatapp`, `concat.standalones.org` and `api.github.com` and keep new code from reaching them.
+- **Attribution.** PAO stays AGPL-3.0-or-later and keeps Concat's SPDX headers and copyright notices; Settings › Version names Concat.
+- **Additions:** Vietnamese locale and system-language startup, live mode (upstream PR #601 plus hardening), and the Claude assistant pane (`concat-assistant` crate, `panes/assistant*`), which drives the user's own Claude Code CLI on their subscription.
+- **Upstream is behind on purpose.** Upstream replaced its project model with `concat-doc` after our last merge; porting live mode and the assistant onto it is a separate job.
+- `scripts/bundle-pao-macos.sh --install` builds `dist/PAO.app` and copies it to `/Applications`.
+
 ## The Cargo workspace is `src/`, not the repo root
 
 Every `cargo` command runs from `src/`; running from the repo root is the most common way a build fails. The Python scripts (`scripts/locales.py`, `scripts/models.py`) run from the repo root.
