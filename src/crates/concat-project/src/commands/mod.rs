@@ -729,6 +729,28 @@ pub enum Command {
         /// The cut point, in timeline seconds.
         time: f64,
     },
+    /// Keeps only these stretches of one clip's source - the speech of a
+    /// take spoken to camera, say - as clips of their own in its place, in
+    /// order: everything between them goes. Each piece is the whole clip's
+    /// copy cut to its stretch, as a split cuts one, so its look, sound,
+    /// keys, effects and masks carry over; the first keeps the id and the
+    /// way in, the last the way out. `ripple` closes the lane up behind
+    /// every cut, as a rippled delete does, and with linkage on the rest
+    /// of the timeline follows. Spans are seconds of source, as the clip's
+    /// `source_start` counts them, and are merged when they touch; a piece
+    /// shorter than the minimum duration is dropped. Spans that keep the
+    /// whole clip, no spans at all, or an unknown clip change nothing. A
+    /// span outside what the clip shows, or a clip whose speed is a curve,
+    /// is refused.
+    KeepSpans {
+        /// The clip to cut down.
+        clip_id: String,
+        /// The stretches to keep, `[start, end]` in source seconds.
+        spans: Vec<(f64, f64)>,
+        /// Close the lane up behind each cut.
+        #[serde(default)]
+        ripple: bool,
+    },
     /// Copies each named clip whole - its look and sound, keys, effects,
     /// masks, crop and the rest - and lays the copy right after the clip's
     /// own end on its own lane, or in the nearest gap from there. The
@@ -1116,6 +1138,12 @@ pub enum CommandError {
         /// The [`why_not_merge`] sentence, verbatim.
         reason: String,
     },
+    /// [`Command::KeepSpans`] was refused: why, in a sentence.
+    #[error("{reason}")]
+    CannotKeepSpans {
+        /// What was wrong with the spans or the clip.
+        reason: String,
+    },
     /// [`Command::RemoveTrack`] would have deleted the last track.
     #[error("A timeline needs at least one track.")]
     LastTrack,
@@ -1332,6 +1360,7 @@ impl Command {
             }
             Command::TrimClip { delta, .. } => bad([*delta]),
             Command::SplitClips { time, .. } => bad([*time]),
+            Command::KeepSpans { spans, .. } => bad(spans.iter().flat_map(|&(a, b)| [a, b])),
             Command::FreezeFrame { time, duration, .. } => bad([*time]) || bad(*duration),
             Command::ReplaceClipMedia {
                 item,
@@ -1485,6 +1514,7 @@ pub fn apply(
         | Command::MoveClipsToNewTrack { .. }
         | Command::TrimClip { .. }
         | Command::SplitClips { .. }
+        | Command::KeepSpans { .. }
         | Command::DuplicateClips { .. }
         | Command::FreezeFrame { .. }
         | Command::ReplaceClipMedia { .. }

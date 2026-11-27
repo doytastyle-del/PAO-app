@@ -399,6 +399,31 @@ pub enum Request {
         #[serde(default)]
         duration: Option<f64>,
     },
+    /// Cuts the silences out of a video or sound clip - a take spoken to
+    /// camera - one undo step: Silero hears where the clip's sound is
+    /// speech, each stretch is kept with a little air either side, pauses
+    /// shorter than `minSilence` stay in, and the clip becomes the pieces
+    /// kept (`keepSpans`), closed up behind each cut unless `ripple` is
+    /// false. A clip with no speech in it is left whole. Refused for a
+    /// clip with no sound, one whose sound is detached, or one whose speed
+    /// is a curve.
+    #[serde(rename = "clips.cutSilences")]
+    ClipsCutSilences {
+        /// The project folder.
+        path: String,
+        /// The video or sound clip.
+        clip_id: String,
+        /// The shortest pause cut out, in seconds; 0.4 when absent.
+        #[serde(default)]
+        min_silence: Option<f64>,
+        /// Air kept either side of each stretch of speech, in seconds;
+        /// 0.1 when absent.
+        #[serde(default)]
+        pad: Option<f64>,
+        /// Close the lane up behind each cut; true when absent.
+        #[serde(default)]
+        ripple: Option<bool>,
+    },
     /// Points a clip at another file, probed the way an import is: the
     /// clip keeps its place, length, effects and look, and shows the new
     /// file from the same in-point (or from its start, when the new file is

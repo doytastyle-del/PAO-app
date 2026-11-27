@@ -1380,7 +1380,10 @@ impl SettingsPane {
                     .into_iter()
                     .chain(installed(&self.voices))
                     .collect();
-                let megabytes: f32 = on_disk.iter().map(|model| model.megabytes).sum();
+                // Folded from +0: `sum` of nothing is -0.0, which prints "-0".
+                let megabytes = on_disk
+                    .iter()
+                    .fold(0.0_f32, |total, model| total + model.megabytes);
                 tf(
                     "settings.installedMbOnDisk",
                     &[&on_disk.len(), &format!("{megabytes:.0}")],

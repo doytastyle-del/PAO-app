@@ -466,7 +466,8 @@ mod tests {
         // these is worth a look before it ships. 2026-11-24: 190 KB, for the
         // cover, stickers, bounds, new-lane and caption-lane commands; a
         // caption-restyle tool was left to edit_apply rather than carry a
-        // second copy of the title style.
+        // second copy of the title style. 2026-11-27 (PAO): 73 KB a tool,
+        // for the keepSpans command edit_apply now describes.
         let toolbox = crate::tools::Toolbox::new();
         let sizes: Vec<(String, usize)> = toolbox
             .list()
@@ -476,7 +477,7 @@ mod tests {
         let total: usize = sizes.iter().map(|(_, size)| size).sum();
         assert!(total < 190_000, "{total}: {sizes:?}");
         for (name, size) in &sizes {
-            assert!(*size < 72_000, "{name}: {size}");
+            assert!(*size < 73_000, "{name}: {size}");
         }
     }
 

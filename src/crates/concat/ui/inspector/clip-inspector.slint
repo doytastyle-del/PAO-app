@@ -3586,3 +3586,61 @@ export component BeatsPanel inherits VerticalLayout {
         }
     }
 }
+
+/// Audio › Cut silences: the pauses of a take spoken to camera cut out,
+/// the lane closed up behind them, in one undo step. Silero hears where
+/// the clip's sound is speech; a pause shorter than Shortest pause stays
+/// in, and Breathing room is kept either side of each stretch of speech.
+/// The sliders are this panel's own: a take is cut once, not set up.
+export component SilencePanel inherits VerticalLayout {
+    /// Listening, or cutting: the button waits.
+    in property <bool> busy;
+
+    callback cut(min-silence: float, pad: float);
+
+    property <float> min-silence: 0.4;
+    property <float> pad: 0.1;
+
+    Section {
+        SectionHeader {
+            title: I18n.t("silence.title");
+        }
+
+        SectionBody {
+            Param {
+                label: I18n.t("silence.minSilence");
+                value <=> root.min-silence;
+                minimum: 0.2;
+                maximum: 2;
+                step: 0.05;
+                default-value: 0.4;
+                fmt: ParamFormat.seconds2;
+                rail: true;
+                enabled: !root.busy;
+            }
+            Param {
+                label: I18n.t("silence.pad");
+                value <=> root.pad;
+                minimum: 0;
+                maximum: 0.5;
+                step: 0.02;
+                default-value: 0.1;
+                fmt: ParamFormat.seconds2;
+                rail: true;
+                enabled: !root.busy;
+            }
+            HorizontalLayout {
+                padding-left: Theme.pad;
+                padding-right: Theme.pad;
+                padding-top: 6px;
+                Button {
+                    label: root.busy ? I18n.t("silence.listening") : I18n.t("silence.cut");
+                    block: true;
+                    enabled: !root.busy;
+                    clicked => { root.cut(root.min-silence, root.pad); }
+                }
+            }
+            Note { text: I18n.t("silence.note"); }
+        }
+    }
+}

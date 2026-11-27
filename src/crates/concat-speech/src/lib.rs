@@ -27,6 +27,7 @@ pub mod beats;
 pub mod chatterbox;
 #[cfg(feature = "isolate")]
 pub mod isolate;
+pub mod silence;
 pub mod transcribe;
 pub mod tts;
 pub mod vi_text;

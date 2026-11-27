@@ -745,6 +745,13 @@ impl Api {
                 time,
                 duration,
             } => view(self.freeze(&path, &clip_id, time, duration)?),
+            Request::ClipsCutSilences {
+                path,
+                clip_id,
+                min_silence,
+                pad,
+                ripple,
+            } => view(self.cut_silences(&path, &clip_id, min_silence, pad, ripple)?),
             Request::ClipsReplace {
                 path,
                 clip_id,
@@ -1765,6 +1772,74 @@ impl Api {
         )
     }
 
+    /// [`Request::ClipsCutSilences`]: what the window's Cut silences does -
+    /// the stretch of the file the clip shows heard by Silero, what to keep
+    /// worked out by `concat_speech::silence::keep_spans`, and the
+    /// `keepSpans` edit.
+    fn cut_silences(
+        &mut self,
+        path: &str,
+        clip_id: &str,
+        min_silence: Option<f64>,
+        pad: Option<f64>,
+        ripple: Option<bool>,
+    ) -> Result<EditorView, ApiError> {
+        use concat_project::model::ClipKind;
+        use concat_speech::silence;
+        let (min_silence, pad) = (
+            min_silence.unwrap_or(silence::MIN_SILENCE),
+            pad.unwrap_or(silence::PAD),
+        );
+        if !(min_silence.is_finite() && pad.is_finite() && min_silence >= 0.0 && pad >= 0.0) {
+            return Err(ApiError::invalid(
+                "minSilence and pad are seconds, zero or more",
+            ));
+        }
+        let listen = {
+            let session = self.session(path)?;
+            let project = session.project();
+            let clip = project
+                .active()
+                .clip(clip_id)
+                .ok_or_else(|| ApiError::invalid(format!("no clip {clip_id} on the timeline")))?;
+            if !matches!(clip.kind, ClipKind::Video | ClipKind::Audio) {
+                return Err(ApiError::invalid(format!(
+                    "clip {clip_id} has no sound: only a video or sound clip is cut by its speech"
+                )));
+            }
+            let media = project
+                .media_by_id(&clip.media_id)
+                .ok_or_else(|| ApiError::invalid(format!("clip {clip_id} has no file")))?;
+            if !media.has_audio {
+                return Err(ApiError::invalid(format!(
+                    "clip {clip_id}'s file has no sound"
+                )));
+            }
+            silence::Listen {
+                path: media.path.clone().into(),
+                audio_stream: clip.audio_stream,
+                source_start: clip.source_start,
+                window: clip.duration * clip.speed,
+            }
+        };
+        let speech = silence::speech_spans_of(
+            &self.dirs,
+            &listen,
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+        .map_err(|halt| ApiError::failed(halt.to_string()))?;
+        let window = (listen.source_start, listen.source_start + listen.window);
+        let spans = silence::keep_spans(&speech, window, min_silence, pad);
+        self.apply(
+            path,
+            Command::KeepSpans {
+                clip_id: clip_id.to_owned(),
+                spans,
+                ripple: ripple.unwrap_or(true),
+            },
+        )
+    }
+
     /// [`Request::ClipsReplace`].
     fn replace(&mut self, path: &str, clip_id: &str, file: &str) -> Result<EditorView, ApiError> {
         let (start, covered) = {
@@ -2770,6 +2845,89 @@ mod tests {
         assert!(mask.invert && (mask.feather - 0.3).abs() < 1e-12);
         let width = mask.value_at("width", 0.5);
         assert!((width - 0.7).abs() < 1e-12, "the key rides: {width}");
+    }
+
+    /// A take with no speech in it is left whole by Cut silences - the
+    /// detector runs on the clip's own file and hears nothing - and a clip
+    /// with no sound, or one that is not there, is refused.
+    #[test]
+    fn cutting_the_silences_of_a_silent_take_leaves_it_whole() {
+        let (mut api, scratch, _) = api();
+        let path = project(&mut api, &scratch, "Silent");
+        // Ten seconds of digital silence, 16 kHz mono.
+        let wav = scratch.path().join("silence.wav");
+        let samples: u32 = 16_000 * 10;
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&(36 + samples * 2).to_le_bytes());
+        bytes.extend_from_slice(b"WAVEfmt ");
+        for field in [16u32.to_le_bytes(), [1, 0, 1, 0], 16_000u32.to_le_bytes()] {
+            bytes.extend_from_slice(&field);
+        }
+        bytes.extend_from_slice(&32_000u32.to_le_bytes());
+        bytes.extend_from_slice(&[2, 0, 16, 0]);
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&(samples * 2).to_le_bytes());
+        bytes.resize(44 + samples as usize * 2, 0);
+        std::fs::write(&wav, bytes).expect("writes the wav");
+        let mut sound = still(&wav.to_string_lossy());
+        sound.name = "silence.wav".to_owned();
+        sound.kind = MediaKind::Audio;
+        sound.duration = Some(10.0);
+        sound.width = None;
+        sound.height = None;
+        sound.audio_codec = Some("pcm_s16le".to_owned());
+        sound.has_audio = true;
+        let added = view(ok(api.dispatch(Request::EditApply {
+            path: path.clone(),
+            command: Box::new(Command::AddMedia { item: sound }),
+        })));
+        let placed = view(ok(api.dispatch(Request::EditApply {
+            path: path.clone(),
+            command: Box::new(Command::AddClipAtFirstFree {
+                media_id: added.created_id.expect("minted"),
+                start: 0.0,
+            }),
+        })));
+        let clip_id = placed.project.active().clips[0].id.clone();
+        let request: Request = serde_json::from_value(json!({
+            "method": "clips.cutSilences", "path": path, "clipId": clip_id
+        }))
+        .expect("parses");
+        let after = view(ok(api.dispatch(request)));
+        let clips = &after.project.active().clips;
+        assert_eq!(clips.len(), 1, "a take with no speech is not cut away");
+        assert!((clips[0].duration - 10.0).abs() < 1e-9);
+
+        err(api.dispatch(Request::ClipsCutSilences {
+            path: path.clone(),
+            clip_id: "no-such-clip".to_owned(),
+            min_silence: None,
+            pad: None,
+            ripple: None,
+        }));
+        let picture = view(ok(api.dispatch(Request::EditApply {
+            path: path.clone(),
+            command: Box::new(Command::AddMedia {
+                item: still("/nowhere/still.png"),
+            }),
+        })));
+        let still_clip = view(ok(api.dispatch(Request::EditApply {
+            path: path.clone(),
+            command: Box::new(Command::AddClipAtFirstFree {
+                media_id: picture.created_id.expect("minted"),
+                start: 20.0,
+            }),
+        })))
+        .created_id
+        .expect("placed");
+        err(api.dispatch(Request::ClipsCutSilences {
+            path,
+            clip_id: still_clip,
+            min_silence: None,
+            pad: None,
+            ripple: None,
+        }));
     }
 
     /// Heard words go on the timeline as one title each, where they were
