@@ -492,6 +492,10 @@ impl SettingsPane {
             // Read by the server's thread at every call: no restart, and
             // no caller dropped for it.
             SettingsMsg::ServerLiveChanged(on) => {
+                log::info!(
+                    "settings: Let scripts edit the project that's open {}",
+                    on_off(on)
+                );
                 studio.prefs.server.live = on;
                 studio.prefs.save(&studio.host.dirs);
                 studio.host.live.store(on, Ordering::Relaxed);

@@ -26,9 +26,11 @@
 //!   the middle of a drag, is put off for [`RETRY`] and tried again, so a
 //!   drag is never cut short under the pointer; a request still put off at
 //!   the caller's patience is abandoned like any other.
-//! - A script's undo takes back only its own steps ([`AgentSteps`]): once
-//!   the person has edited, the newest step is theirs, and the script is
-//!   refused rather than undoing it.
+//! - A script's undo takes back only steps made through its own server
+//!   ([`AgentSteps`], one per [`Lease`]): once the person - or a caller of
+//!   another server - has edited, the newest step is not this server's,
+//!   and the undo is refused rather than taking it back. Callers sharing
+//!   one server share its steps.
 //!
 //! Reads - a frame, the document, an export - are answered from a copy of
 //! the session taken on the window's thread ([`concat_host::Session::snapshot`])
@@ -108,26 +110,34 @@ impl WindowLink for Live {
     }
 
     fn apply(&self, path: &str, command: Command) -> Result<EditorView, ApiError> {
+        let caller = self.lease.id();
         self.on_window(path, Kind::Change, move |studio| {
-            refusal(studio.script_apply(command))
+            refusal(studio.script_apply(caller, command))
         })
     }
 
     fn set_video(&self, path: &str, video: VideoSettings) -> Result<EditorView, ApiError> {
         // The timeline on screen, as the window's own frame setting picks
         // it, through the same edit and its HDR notice.
+        let caller = self.lease.id();
         self.on_window(path, Kind::Change, move |studio| {
             let timeline_id = session(studio)?.project().active_timeline_id.clone();
-            refusal(studio.script_apply(Command::SetTimelineVideo { timeline_id, video }))
+            refusal(studio.script_apply(caller, Command::SetTimelineVideo { timeline_id, video }))
         })
     }
 
     fn undo(&self, path: &str) -> Result<EditorView, ApiError> {
-        self.on_window(path, Kind::Change, |studio| refusal(studio.script_undo()))
+        let caller = self.lease.id();
+        self.on_window(path, Kind::Change, move |studio| {
+            refusal(studio.script_undo(caller))
+        })
     }
 
     fn redo(&self, path: &str) -> Result<EditorView, ApiError> {
-        self.on_window(path, Kind::Change, |studio| refusal(studio.script_redo()))
+        let caller = self.lease.id();
+        self.on_window(path, Kind::Change, move |studio| {
+            refusal(studio.script_redo(caller))
+        })
     }
 
     fn save(&self, path: &str) -> Result<(), ApiError> {
@@ -266,12 +276,14 @@ fn admit(gate: &Gate, path: &str) -> Admit {
     Admit::Run
 }
 
-/// Which steps at the top of the window's history are a script's own: what
-/// a script's undo and redo may take back, and nothing else.
+/// Which steps at the top of the window's history are one server's own:
+/// what an undo and a redo through that server may take back, and nothing
+/// else. The window keeps one per server, by its lease's id.
 ///
-/// Known only while the window's revision is the one the script's last
-/// step left; any change of the person's - an edit, an undo - moves it on,
-/// and from then on the script may undo nothing until it edits again.
+/// Known only while the window's revision is the one that server's last
+/// step left; any other change - the person's edit or undo, another
+/// server's edit - moves it on, and from then on its callers may undo
+/// nothing until they edit again.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct AgentSteps {
     /// The window's revision as the script's last step left it.
@@ -321,6 +333,13 @@ impl AgentSteps {
         self.undo += 1;
         self.at = Some(after);
     }
+}
+
+/// Whether a script's save of the document taken at revision `written_at`
+/// leaves the window at revision `now` with nothing unsaved: only when it
+/// was written, and nothing has changed since it was taken.
+pub(crate) fn saved_clean(now: u64, written_at: u64, written: &Result<(), String>) -> bool {
+    written.is_ok() && now == written_at
 }
 
 /// The edit layer's no, or a script's undo the window will not take, as
@@ -446,6 +465,29 @@ mod tests {
         steps.edited(0, 1, true);
         steps.edited(5, 6, false);
         assert!(!steps.may_undo(6));
+    }
+
+    #[test]
+    fn one_server_s_undo_never_takes_back_another_s_step() {
+        // The window keeps one count per server.
+        let (mut first, mut second) = (AgentSteps::default(), AgentSteps::default());
+        first.edited(0, 1, true);
+        second.edited(1, 2, true);
+        assert!(!first.may_undo(2), "the newest step is the other server's");
+        assert!(second.may_undo(2));
+        second.undone(3);
+        assert!(!first.may_undo(3), "and under it, it has moved on");
+        assert!(
+            !second.may_undo(3),
+            "the first server's step is not its own"
+        );
+    }
+
+    #[test]
+    fn a_script_s_save_marks_the_project_saved_only_when_nothing_moved() {
+        assert!(saved_clean(7, 7, &Ok(())));
+        assert!(!saved_clean(8, 7, &Ok(())), "an edit landed meanwhile");
+        assert!(!saved_clean(7, 7, &Err("disk full".to_owned())));
     }
 
     #[test]

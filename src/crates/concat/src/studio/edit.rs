@@ -433,11 +433,17 @@ impl Studio {
 
     /// A script's edit to the project on screen (`crate::live`): applied as
     /// the person's own are, one step of the window's history, and counted
-    /// as the script's, for its undo. `None` with no project open.
+    /// as a step of the server `caller` (its lease's id), for that server's
+    /// undo. `None` with no project open.
     pub(crate) fn script_apply(
         &mut self,
+        caller: u64,
         command: Command,
     ) -> Option<Result<concat_host::session::EditorView, String>> {
+        self.session.as_ref()?;
+        // An inspector gesture still open is the person's step, landed
+        // before the script's is counted.
+        self.flush_commit();
         let before = self.session.as_ref()?.project().clone();
         let revision = self.revision;
         // Which tab is showing is saved, never recorded as a step.
@@ -450,44 +456,63 @@ impl Studio {
                     .session
                     .as_ref()
                     .is_some_and(|session| *session.project() != before);
-            self.script_steps.edited(revision, self.revision, recorded);
+            self.script_steps
+                .entry(caller)
+                .or_default()
+                .edited(revision, self.revision, recorded);
             self.note_script_edit();
         }
         Some(applied)
     }
 
-    /// A script's undo: its own newest step taken back, and only that. The
-    /// person's step on top is refused, with why. `None` with no project.
+    /// A script's undo: the newest step of the server `caller`'s taken
+    /// back, and only that. Any other step on top - the person's, another
+    /// server's - is refused, with why; so is an undo that finds nothing
+    /// left to take back (history deeper than the window keeps). `None`
+    /// with no project.
     pub(crate) fn script_undo(
         &mut self,
+        caller: u64,
     ) -> Option<Result<concat_host::session::EditorView, String>> {
         self.session.as_ref()?;
-        if !self.script_steps.may_undo(self.revision) {
+        self.flush_commit();
+        let steps = self.script_steps.entry(caller).or_default();
+        if !steps.may_undo(self.revision) {
             return Some(Err(not_the_script_s("undone")));
         }
         let revision = self.revision;
         self.undo();
-        if self.revision != revision {
-            self.script_steps.undone(self.revision);
-            self.note_script_edit();
+        let steps = self.script_steps.entry(caller).or_default();
+        if self.revision == revision {
+            // Counted, and not there: the count was wrong, and is let go.
+            *steps = Default::default();
+            return Some(Err(nothing_to("undo")));
         }
+        steps.undone(self.revision);
+        self.note_script_edit();
         Some(Ok(self.session.as_ref()?.view()))
     }
 
     /// A script's redo, on the terms of [`Studio::script_undo`].
     pub(crate) fn script_redo(
         &mut self,
+        caller: u64,
     ) -> Option<Result<concat_host::session::EditorView, String>> {
         self.session.as_ref()?;
-        if !self.script_steps.may_redo(self.revision) {
+        self.flush_commit();
+        let steps = self.script_steps.entry(caller).or_default();
+        if !steps.may_redo(self.revision) {
             return Some(Err(not_the_script_s("redone")));
         }
         let revision = self.revision;
         self.redo();
-        if self.revision != revision {
-            self.script_steps.redone(self.revision);
-            self.note_script_edit();
+        let steps = self.script_steps.entry(caller).or_default();
+        if self.revision == revision {
+            *steps = Default::default();
+            return Some(Err(nothing_to("redo")));
         }
+        steps.redone(self.revision);
+        self.note_script_edit();
         Some(Ok(self.session.as_ref()?.view()))
     }
 
@@ -537,7 +562,7 @@ impl Studio {
         match written {
             Ok(()) => {
                 log::info!("project: saved {} for a script", self.project_name);
-                if self.revision == revision {
+                if crate::live::saved_clean(self.revision, revision, written) {
                     self.dirty = false;
                 }
                 self.notify(&t("studio.projectSaved"), false);
@@ -755,6 +780,13 @@ impl Studio {
 /// Why a script's undo or redo was refused: the step on top is not its own.
 fn not_the_script_s(what: &str) -> String {
     format!(
-        "Nothing was {what}: the newest step in the window's history is not one of this script's own - the person has edited since, or the script has none left. Read the project again; the person can undo their own steps in the window."
+        "Nothing was {what}: the newest step in the window's history was not made through this server - the person, or a caller of another server, has edited since, or this server has none left. Read the project again; the person can undo their own steps in the window."
+    )
+}
+
+/// The refusal for an undo or a redo that found nothing to take back.
+fn nothing_to(what: &str) -> String {
+    format!(
+        "There is nothing to {what}: the window's history no longer holds that step. Read the project again."
     )
 }

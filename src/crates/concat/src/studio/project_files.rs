@@ -419,7 +419,11 @@ impl Studio {
         self.host.cutouts.cancel();
         self.host.stabilizers.cancel();
         self.host.enhancers.cancel();
-        self.host.reversers.cancel();
+        // The reverse slot is shared with the API's servers: only a reverse
+        // of the window's own is stopped, never a script's.
+        if !self.reverse_jobs.is_empty() {
+            self.host.reversers.cancel();
+        }
         self.enhance_jobs.clear();
         self.enhance_preview = None;
         self.enhance_previewing = None;

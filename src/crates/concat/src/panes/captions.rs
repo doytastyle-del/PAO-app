@@ -224,7 +224,11 @@ impl CaptionsPane {
                 }
             }
             CaptionsMsg::Cancel => {
-                studio.host.transcriber.cancel();
+                // The transcriber is shared with the API's servers: only a
+                // run of the sheet's own is stopped.
+                if self.running {
+                    studio.host.transcriber.cancel();
+                }
                 self.running = false;
                 self.open = false;
             }

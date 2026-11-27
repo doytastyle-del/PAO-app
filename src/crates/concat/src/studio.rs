@@ -1126,9 +1126,9 @@ pub struct Studio {
     /// How many edits scripts have made to the project on screen since it
     /// opened; see [`Studio::note_script_edit`].
     pub script_edits: u32,
-    /// Which steps of the history are a script's own; see
-    /// [`crate::live::AgentSteps`].
-    pub(crate) script_steps: crate::live::AgentSteps,
+    /// Which steps of the history each server's callers made, by the
+    /// server's lease id; see [`crate::live::AgentSteps`].
+    pub(crate) script_steps: HashMap<u64, crate::live::AgentSteps>,
     pub toast: ToastState,
 
     // ── the launch screen ──

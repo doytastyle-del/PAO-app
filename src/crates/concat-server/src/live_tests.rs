@@ -322,10 +322,12 @@ fn a_stopped_server_runs_no_queued_live_edit() {
     let edit = bench.add_track();
     let caller = std::thread::spawn(move || client.call(&edit));
     // The edit reaches the window, and waits behind whatever holds it.
+    // Seconds allowed, not the patience: a loaded machine is slow to get
+    // a thread going, and a caller that gave up is still refused below.
     let queued = Instant::now();
     while bench.window.seen.load(Ordering::SeqCst) == 0 {
         assert!(
-            queued.elapsed() < QUICK.start,
+            queued.elapsed() < Duration::from_secs(5),
             "the edit reached the window"
         );
         std::thread::sleep(Duration::from_millis(5));
@@ -340,10 +342,16 @@ fn a_stopped_server_runs_no_queued_live_edit() {
         stopping.elapsed()
     );
     let heard = caller.join().expect("the caller");
-    assert!(
-        heard.is_err(),
-        "the caller hears it did not land: {heard:?}"
-    );
+    // The stop waits for the call in flight to be answered before it hangs
+    // up, so the caller hears why: nothing changed - unless it gave up on
+    // a slow machine first, which says the same.
+    match heard {
+        Err(error) => assert!(
+            matches!(error.code, ErrorCode::NotOpen | ErrorCode::Busy),
+            "the caller hears it did not land: {error}"
+        ),
+        Ok(value) => panic!("the edit was answered as landed: {value}"),
+    }
 
     bench.window.hold(false);
     bench.window.settle();

@@ -10,8 +10,10 @@
 //! on loopback with a minted token, listed nowhere, writing only under the
 //! run's folder, and lending the project on screen and nothing else. The
 //! caller, on a thread of its own, attaches to the project, adds a lane,
-//! undoes it, is refused an undo of the person's edit, and saves it; after
-//! each step the window's own state is looked at here, on the event loop.
+//! undoes it, is refused an undo of the person's edit, adds a lane again,
+//! is refused an undo once the person has undone that lane with the
+//! window's own Undo (⌘Z), and saves it; after each step the window's own
+//! state is looked at here, on the event loop.
 //! Status 0 with "smoke: live mode ok" in the log, 1 with the reason. The
 //! run's project is removed from Recents and from the disk at the end.
 
@@ -45,6 +47,11 @@ enum Step {
     Undo,
     /// The person has edited: waiting for the caller's undo to be refused.
     Refuse,
+    /// Waiting for the caller's second lane to land.
+    Again,
+    /// The person undid that lane: waiting for the caller's undo to be
+    /// refused.
+    RefuseAfterUndo,
     /// Waiting for the caller's save and let-go.
     Close,
 }
@@ -55,6 +62,8 @@ enum Heard {
     Edited(Result<Value, ApiError>),
     Undone(Result<Value, ApiError>),
     Refused(Result<Value, ApiError>),
+    EditedAgain(Result<Value, ApiError>),
+    RefusedAfterUndo(Result<Value, ApiError>),
     Closed(Result<Value, ApiError>),
 }
 
@@ -228,6 +237,19 @@ fn caller(
     let _ = tell.send(Heard::Refused(call(Request::EditUndo {
         path: path.clone(),
     })));
+    if wait.recv().is_err() {
+        return;
+    }
+    let _ = tell.send(Heard::EditedAgain(call(Request::EditApply {
+        path: path.clone(),
+        command: Box::new(Command::AddTrack { bottom: false }),
+    })));
+    if wait.recv().is_err() {
+        return;
+    }
+    let _ = tell.send(Heard::RefusedAfterUndo(call(Request::EditUndo {
+        path: path.clone(),
+    })));
     let _ = tell.send(Heard::Closed(call(Request::ProjectClose {
         path,
         save: true,
@@ -285,6 +307,34 @@ fn check(studio: &mut Studio, run: &mut Run, now: Step, heard: Heard) -> Step {
                 fail("the person's edit did not survive the caller's undo");
             }
             log::info!("smoke: a caller's undo was refused the person's edit");
+            let _ = run.go.send(());
+            Step::Again
+        }
+        (Step::Again, Heard::EditedAgain(result)) => {
+            result.unwrap_or_else(|error| fail(&format!("the second lane was refused: {error}")));
+            if tracks(studio) != run.tracks + 2 {
+                fail("the caller's second lane is not on the window's timeline");
+            }
+            // The person presses Undo: the window's own, which takes back
+            // the newest step whoever made it - here the caller's lane.
+            studio.undo();
+            if tracks(studio) != run.tracks + 1 {
+                fail("the person's undo did not take the caller's lane back");
+            }
+            let _ = run.go.send(());
+            Step::RefuseAfterUndo
+        }
+        (Step::RefuseAfterUndo, Heard::RefusedAfterUndo(result)) => {
+            match result {
+                Err(error) if error.code == ErrorCode::Refused => {}
+                other => fail(&format!(
+                    "the caller's undo after the person's undo was not refused: {other:?}"
+                )),
+            }
+            if tracks(studio) != run.tracks + 1 {
+                fail("the caller's undo took back a step after the person's undo");
+            }
+            log::info!("smoke: a caller's undo was refused once the person had undone");
             Step::Close
         }
         (Step::Close, Heard::Closed(result)) => {

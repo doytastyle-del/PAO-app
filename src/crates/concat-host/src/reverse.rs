@@ -112,7 +112,9 @@ impl Reversers {
         self.gate.is_busy()
     }
 
-    /// Asks the running reverse to stop after the frame in hand.
+    /// Asks the running reverse to stop after the frame in hand, whoever
+    /// started it. A caller sharing the slot with another stops its own
+    /// through the flag [`Reversers::reverse_with`] hands it instead.
     pub fn cancel(&self) {
         self.gate.cancel();
     }
@@ -125,6 +127,19 @@ impl Reversers {
         request: &ReverseRequest,
         progress: &mut dyn FnMut(f32),
     ) -> Result<PathBuf, Halt> {
+        self.reverse_with(request, progress, &mut |_| {})
+    }
+
+    /// [`Reversers::reverse`], handing `started` this run's own stop flag
+    /// once it holds the slot: set, it stops this reverse and no other, so
+    /// two callers sharing the slot - a window and the API's server - each
+    /// stop only what they started.
+    pub fn reverse_with(
+        &self,
+        request: &ReverseRequest,
+        progress: &mut dyn FnMut(f32),
+        started: &mut dyn FnMut(Arc<std::sync::atomic::AtomicBool>),
+    ) -> Result<PathBuf, Halt> {
         if request.target.is_file() {
             return Ok(request.target.clone());
         }
@@ -132,6 +147,7 @@ impl Reversers {
             return Err("nothing to reverse".into());
         }
         let job = self.gate.begin("reverse")?;
+        started(job.cancel_handle());
         if let Some(folder) = request.target.parent() {
             std::fs::create_dir_all(folder)
                 .map_err(|error| format!("{}: {error}", folder.display()))?;

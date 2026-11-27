@@ -502,7 +502,11 @@ impl SpeechPane {
             }
             SpeechMsg::Begin => self.run(studio),
             SpeechMsg::Cancel => {
-                studio.host.speech.cancel();
+                // The reading slot is shared with the API's servers: only a
+                // reading of the sheet's own is stopped.
+                if self.running {
+                    studio.host.speech.cancel();
+                }
                 self.running = false;
                 self.open = false;
             }

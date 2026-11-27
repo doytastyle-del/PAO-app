@@ -37,7 +37,7 @@ pub mod message;
 mod project_close_tests;
 pub mod rpc;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -327,6 +327,9 @@ pub struct Api {
     speech: Arc<concat_speech::Speech>,
     /// The one-at-a-time slot reversed copies are written through.
     reversers: Arc<concat_host::Reversers>,
+    /// Each running reverse's own stop flag, by job, once the slot has
+    /// handed it one; `None` for a job cancelled before it began.
+    reverse_stops: ReverseStops,
     /// The window this API is embedded in, when it lends its project.
     window: Option<Arc<dyn WindowLink>>,
     /// Whether this API edits the window's project and nothing else; see
@@ -400,6 +403,7 @@ impl Api {
             transcriber: Arc::new(concat_speech::Transcriber::new()),
             speech: Arc::new(concat_speech::Speech::new()),
             reversers: Arc::new(concat_host::Reversers::new()),
+            reverse_stops: ReverseStops::default(),
             window: None,
             live_only: false,
         }
@@ -479,10 +483,10 @@ impl Api {
     /// Takes the way to the window's open project: a request naming it is
     /// run there while [`WindowLink::live`] says so, and refused as before
     /// while it does not. Pairs with [`Api::share_open_projects`], whose
-    /// register says which project that is.
+    /// register says which project that is. [`Api::version`] names the
+    /// `project.live` capability while the window lends it, and only then.
     pub fn share_window(&mut self, window: Arc<dyn WindowLink>) {
         self.window = Some(window);
-        self.add_capability("project.live");
     }
 
     /// Confines this API to the window's project: from here on it creates,
@@ -491,6 +495,9 @@ impl Api {
     /// made for one caller that is to work on what is on screen and
     /// nothing else - an assistant inside the window - and that so never
     /// holds a project the window's own server, or the window, might want.
+    /// The speech models and the templates are the app's, not the
+    /// project's: downloading or removing a model and saving a template are
+    /// refused too; listing either is not.
     pub fn live_only(&mut self) {
         self.live_only = true;
         self.add_capability("project.liveOnly");
@@ -506,6 +513,19 @@ impl Api {
             format!(
                 "{path} is not the project open in the window, and this server edits only that one"
             ),
+        ))
+    }
+
+    /// The refusal for a change to the app's own things - its speech
+    /// models, its templates - which a live-only API leaves to the person;
+    /// `where_` says where the person makes it.
+    fn the_app_s(&self, where_: &str) -> Result<(), ApiError> {
+        if !self.live_only {
+            return Ok(());
+        }
+        Err(ApiError::new(
+            ErrorCode::Refused,
+            format!("this server edits the project open in the window and nothing else: {where_}"),
         ))
     }
 
@@ -689,7 +709,7 @@ impl Api {
                 per_second,
             } => {
                 let project = match path.as_deref() {
-                    Some(path) => Some(self.session(path)?.path().to_owned()),
+                    Some(path) => Some(self.folder_of(path)?),
                     None => None,
                 };
                 Ok(Reply::Peaks(peaks(
@@ -776,6 +796,11 @@ impl Api {
                 if self.monitor.has_gpu() {
                     capabilities.push("gpu".to_owned());
                 }
+                // Asked at every call, as the switch is read at every call:
+                // a caller is told what it would get now.
+                if self.window.as_ref().is_some_and(|window| window.live()) {
+                    capabilities.push("project.live".to_owned());
+                }
                 capabilities
             },
         }
@@ -810,9 +835,10 @@ impl Api {
         if let Some(session) = self.sessions.get(&key) {
             return Ok(session.view());
         }
-        // The window's, lent: nothing to claim, the window keeps it, and
-        // the caller is attached to it - every later call naming it runs
-        // in the window - until it says `project.close`.
+        // The window's, lent: nothing to claim and nothing to remember.
+        // Every call naming it runs in the window while it is lent, before
+        // an open as after a `project.close`; this only answers with it as
+        // the window has it.
         if let Some(window) = self.live(path) {
             return window.view(path);
         }
@@ -860,9 +886,12 @@ impl Api {
 
     /// [`Request::ProjectClose`].
     ///
-    /// The project open in the window is not closed: the window keeps it,
-    /// unsaved edits and all, and the caller is only let go of it. With
-    /// `save` it is saved first, as the window's Save does.
+    /// The project open in the window, lent, is not closed and nothing is
+    /// let go: the window keeps it, unsaved edits and all, and every later
+    /// call naming it still runs in the window - the API serves every
+    /// connection alike and knows no caller to let go of. With `save` it is
+    /// saved first, as the window's Save does; otherwise this does nothing.
+    /// Turning the window's switch off is what stops scripts editing it.
     pub fn close(&mut self, path: &str, save: bool) -> Result<(), ApiError> {
         if let Some(window) = self.live(path) {
             if save {
@@ -982,6 +1011,7 @@ impl Api {
         path: &str,
         name: &str,
     ) -> Result<concat_host::templates::TemplateInfo, ApiError> {
+        self.the_app_s("templates are saved from the window's File menu")?;
         let session = self.session(path)?;
         templates::save(
             &self.dirs.config,
@@ -1134,19 +1164,26 @@ impl Api {
                 "could not start the export: {why:?}"
             )));
         }
-        self.jobs.running.push((started.job.clone(), ticket));
+        self.jobs.start(started.job.clone(), "export", ticket);
         Ok(started)
     }
 
-    /// [`Request::ExportCancel`].
-    pub fn cancel(&mut self, job: &str) -> Result<(), ApiError> {
+    /// The refusal for a cancel naming no running job of `kind`.
+    fn no_such_job(&mut self, job: &str, kind: &str) -> Result<(), ApiError> {
         self.jobs.reap(&self.book);
-        if !self.jobs.running.iter().any(|(name, _)| name == job) {
-            return Err(ApiError::new(
-                ErrorCode::NotFound,
-                format!("no job {job} is running"),
-            ));
+        if self.jobs.runs(job, kind) {
+            return Ok(());
         }
+        Err(ApiError::new(
+            ErrorCode::NotFound,
+            format!("no {kind} {job} is running"),
+        ))
+    }
+
+    /// [`Request::ExportCancel`]. The export slot may be the window's as
+    /// well; only a job of this API's that is an export reaches it.
+    pub fn cancel(&mut self, job: &str) -> Result<(), ApiError> {
+        self.no_such_job(job, "export")?;
         // Whichever phase it is in: the analysis ahead of the render, or
         // the render itself.
         self.cutouts.cancel();
@@ -1304,6 +1341,15 @@ impl Api {
 
     /// The session to read `path` from: the API's own, or a copy of the
     /// window's when it lends it.
+    /// The folder of the open project at `path`, for a request that needs
+    /// no more of it: the window's, lent, without a copy of its session.
+    fn folder_of(&self, path: &str) -> Result<String, ApiError> {
+        if self.live(path).is_some() {
+            return Ok(key_of(path));
+        }
+        Ok(self.session(path)?.path().to_owned())
+    }
+
     fn session(&self, path: &str) -> Result<Held<'_>, ApiError> {
         if let Some(window) = self.live(path) {
             return Ok(Held::Window(Box::new(window.snapshot(path)?)));
@@ -1522,12 +1568,13 @@ impl Api {
                 "could not start the {label}: {why:?}"
             )));
         }
-        self.jobs.running.push((started.job.clone(), ticket));
+        self.jobs.start(started.job.clone(), label, ticket);
         Ok(started)
     }
 
     /// [`Request::ModelsDownload`].
     fn download_model(&mut self, kind: &str, id: String) -> Result<Started, ApiError> {
+        self.the_app_s("speech models are downloaded in Settings")?;
         let speech = match kind {
             "transcriber" => false,
             "speech" => true,
@@ -1578,6 +1625,7 @@ impl Api {
 
     /// [`Request::ModelsDelete`].
     fn delete_model(&mut self, kind: &str, id: &str) -> Result<(), ApiError> {
+        self.the_app_s("speech models are removed in Settings")?;
         match kind {
             "transcriber" => self.transcriber.delete_model(&self.dirs, id),
             "speech" => self.speech.delete_model(&self.dirs, id),
@@ -1602,7 +1650,7 @@ impl Api {
         if text.trim().is_empty() {
             return Err(ApiError::invalid("there is no text to read"));
         }
-        let project = self.session(path)?.path().to_owned();
+        let project = self.folder_of(path)?;
         let request = concat_speech::tts::SpeakRequest {
             model_id: model,
             voice,
@@ -1654,15 +1702,11 @@ impl Api {
         })
     }
 
-    /// [`Request::SpeechCancel`].
+    /// [`Request::SpeechCancel`]. The reading slot may be the window's as
+    /// well: only a reading of this API's reaches it, and while one runs
+    /// the slot is its.
     fn cancel_reading(&mut self, job: &str) -> Result<(), ApiError> {
-        self.jobs.reap(&self.book);
-        if !self.jobs.running.iter().any(|(name, _)| name == job) {
-            return Err(ApiError::new(
-                ErrorCode::NotFound,
-                format!("no job {job} is running"),
-            ));
-        }
+        self.no_such_job(job, "reading")?;
         self.speech.cancel();
         Ok(())
     }
@@ -1804,6 +1848,8 @@ impl Api {
         let clip_id = clip_id.to_owned();
         let events = Arc::clone(&self.events);
         let reversers = Arc::clone(&self.reversers);
+        let stops = Arc::clone(&self.reverse_stops);
+        lock_stops(&stops).remove(&job);
         self.background(started, "reverse", move || {
             let mut last = -1.0f32;
             let mut progress = |fraction: f32| {
@@ -1817,7 +1863,18 @@ impl Api {
                     });
                 }
             };
-            match reversers.reverse(&request, &mut progress) {
+            // The slot's stop flag for this run, kept where a cancel finds
+            // it; a cancel that came first is carried out at once.
+            let mut started = |stop: Arc<std::sync::atomic::AtomicBool>| {
+                let mut stops = lock_stops(&stops);
+                if stops.get(&job).is_some_and(Option::is_none) {
+                    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                stops.insert(job.clone(), Some(stop));
+            };
+            let reversed = reversers.reverse_with(&request, &mut progress, &mut started);
+            lock_stops(&stops).remove(&job);
+            match reversed {
                 Ok(file) => Event::ReverseDone {
                     job,
                     path: project_path,
@@ -1878,29 +1935,28 @@ impl Api {
         )
     }
 
-    /// [`Request::ReverseCancel`].
+    /// [`Request::ReverseCancel`]: the job's own stop flag, which the slot
+    /// handed it as it began, so a reverse of the window's sharing the slot
+    /// is never the one stopped. A job that has not begun yet is told as it
+    /// does.
     fn cancel_reverse(&mut self, job: &str) -> Result<(), ApiError> {
-        self.jobs.reap(&self.book);
-        if !self.jobs.running.iter().any(|(name, _)| name == job) {
-            return Err(ApiError::new(
-                ErrorCode::NotFound,
-                format!("no job {job} is running"),
-            ));
+        self.no_such_job(job, "reverse")?;
+        let mut stops = lock_stops(&self.reverse_stops);
+        match stops.get(job) {
+            Some(Some(stop)) => stop.store(true, std::sync::atomic::Ordering::Relaxed),
+            _ => {
+                stops.insert(job.to_owned(), None);
+            }
         }
-        self.reversers.cancel();
         Ok(())
     }
 
-    /// [`Request::CaptionsCancel`].
+    /// [`Request::CaptionsCancel`]: this API's transcription, run in this
+    /// process through the slot - never the window's captions, which run
+    /// in a worker of their own.
     fn cancel_transcription(&mut self, job: &str) -> Result<(), ApiError> {
-        self.jobs.reap(&self.book);
-        if !self.jobs.running.iter().any(|(name, _)| name == job) {
-            return Err(ApiError::new(
-                ErrorCode::NotFound,
-                format!("no job {job} is running"),
-            ));
-        }
-        self.transcriber.cancel();
+        self.no_such_job(job, "transcription")?;
+        self.transcriber.cancel_in_process();
         Ok(())
     }
 
@@ -2045,6 +2101,10 @@ fn halt_error(halt: Halt, cancelled: &str) -> ApiError {
 struct Jobs {
     minted: u64,
     running: Vec<(String, concat_host::jobs::sched::Ticket)>,
+    /// What each running job is - "export", "reverse", "transcription",
+    /// "reading", "model download" - so a cancel of one kind never reaches
+    /// a slot this API shares with a window on behalf of a job of another.
+    kinds: HashMap<String, &'static str>,
 }
 
 impl Jobs {
@@ -2054,13 +2114,32 @@ impl Jobs {
         format!("j{}", self.minted)
     }
 
+    /// A job begun: its name, its kind and its ticket.
+    fn start(
+        &mut self,
+        name: String,
+        kind: &'static str,
+        ticket: concat_host::jobs::sched::Ticket,
+    ) {
+        self.kinds.insert(name.clone(), kind);
+        self.running.push((name, ticket));
+    }
+
+    /// Whether `name` is a job of this API's, of `kind`, still running.
+    fn runs(&self, name: &str, kind: &str) -> bool {
+        self.kinds.get(name) == Some(&kind)
+            && self.running.iter().any(|(running, _)| running == name)
+    }
+
     /// Forgets the jobs that have ended. One that ended without its last
     /// event - a panic in the render - is booked as failed.
     fn reap(&mut self, book: &job::Book) {
+        let kinds = &mut self.kinds;
         self.running.retain(|(name, ticket)| {
             let ended = ticket.is_finished();
             if ended {
                 book.abandon(name);
+                kinds.remove(name);
             }
             !ended
         });
@@ -2071,7 +2150,19 @@ impl Jobs {
         for (_, ticket) in self.running.drain(..) {
             while ticket.wait(std::time::Duration::from_secs(60)).is_none() {}
         }
+        self.kinds.clear();
     }
+}
+
+/// [`Api::reverse_stops`].
+type ReverseStops = Arc<Mutex<HashMap<String, Option<Arc<std::sync::atomic::AtomicBool>>>>>;
+
+fn lock_stops(
+    stops: &ReverseStops,
+) -> std::sync::MutexGuard<'_, HashMap<String, Option<Arc<std::sync::atomic::AtomicBool>>>> {
+    stops
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Where an export is drawn.
@@ -3515,12 +3606,19 @@ mod tests {
     }
 
     #[test]
-    fn a_window_that_lends_its_project_says_so_in_the_version() {
+    fn a_window_says_it_lends_its_project_in_the_version_only_while_it_does() {
         let (mut api, scratch, _events) = api();
         let live = || "project.live".to_owned();
         assert!(!api.version().capabilities.contains(&live()));
-        handed_to_window(&mut api, &scratch, "Version", false);
+        let (_path, _open, window) = handed_to_window(&mut api, &scratch, "Version", false);
+        assert!(
+            !api.version().capabilities.contains(&live()),
+            "a window whose switch is off lends nothing"
+        );
+        window.live.store(true, Ordering::SeqCst);
         assert!(api.version().capabilities.contains(&live()));
+        window.live.store(false, Ordering::SeqCst);
+        assert!(!api.version().capabilities.contains(&live()));
     }
 
     /// A still placed on the window's timeline through `api`: the clip.
@@ -3794,8 +3892,20 @@ mod tests {
         assert_eq!(taken(), 2, "and the cover");
         ok(api.dispatch(Request::ProjectDocument { path: path.clone() }));
         assert_eq!(taken(), 3);
-        ok(api.dispatch(Request::ClipsBounds { path }));
+        ok(api.dispatch(Request::ClipsBounds { path: path.clone() }));
         assert_eq!(taken(), 4);
+        // A request that needs only the project's folder takes no copy.
+        let _ = api.dispatch(Request::MediaPeaks {
+            path: Some(path),
+            file: scratch
+                .path()
+                .join("none.wav")
+                .to_string_lossy()
+                .into_owned(),
+            stream: None,
+            per_second: None,
+        });
+        assert_eq!(taken(), 4, "the folder needs no copy of the session");
     }
 
     #[test]
@@ -3862,6 +3972,36 @@ mod tests {
             1,
             "the window's still works"
         );
+    }
+
+    #[test]
+    fn a_live_only_api_leaves_the_speech_models_and_templates_alone() {
+        let (mut api, scratch, _events) = api();
+        let (path, _open, _window) = handed_to_window(&mut api, &scratch, "Screen", true);
+        api.live_only();
+        let refused = err(api.dispatch(Request::TemplateSave {
+            path,
+            name: "Mine".to_owned(),
+        }));
+        assert_eq!(refused.code, ErrorCode::Refused, "{refused}");
+        assert!(
+            templates::list(&api.dirs().config).is_empty(),
+            "and nothing saved"
+        );
+        for kind in ["transcriber", "speech"] {
+            let refused = err(api.dispatch(Request::ModelsDownload {
+                kind: kind.to_owned(),
+                id: "anything".to_owned(),
+            }));
+            assert_eq!(refused.code, ErrorCode::Refused, "{refused}");
+            let refused = err(api.dispatch(Request::ModelsDelete {
+                kind: kind.to_owned(),
+                id: "anything".to_owned(),
+            }));
+            assert_eq!(refused.code, ErrorCode::Refused, "{refused}");
+        }
+        assert_eq!(api.running(), 0, "no download was started");
+        ok(api.dispatch(Request::ModelsList));
     }
 
     #[test]

@@ -24,7 +24,7 @@
 //!   gets to it, or puts it off, and never blocks on the caller.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
@@ -62,9 +62,16 @@ impl Patience {
 
 /// Whether one server may still reach the window: held while it runs, and
 /// ended - for good - before it is stopped or restarted, and when the
-/// window closes. Cheap to clone; every clone is the same lease.
+/// window closes. Cheap to clone; every clone is the same lease, with the
+/// same [`Lease::id`].
 #[derive(Clone, Debug)]
-pub struct Lease(Arc<AtomicBool>);
+pub struct Lease {
+    held: Arc<AtomicBool>,
+    id: u64,
+}
+
+/// The next lease's id.
+static NEXT_LEASE: AtomicU64 = AtomicU64::new(1);
 
 impl Default for Lease {
     fn default() -> Lease {
@@ -75,17 +82,27 @@ impl Default for Lease {
 impl Lease {
     /// A lease that is held.
     pub fn new() -> Lease {
-        Lease(Arc::new(AtomicBool::new(true)))
+        Lease {
+            held: Arc::new(AtomicBool::new(true)),
+            id: NEXT_LEASE.fetch_add(1, Ordering::Relaxed),
+        }
     }
 
     /// Ends the lease: no errand under it starts from now on.
     pub fn end(&self) {
-        self.0.store(false, Ordering::SeqCst);
+        self.held.store(false, Ordering::SeqCst);
     }
 
     /// Whether the lease is still held.
     pub fn held(&self) -> bool {
-        self.0.load(Ordering::SeqCst)
+        self.held.load(Ordering::SeqCst)
+    }
+
+    /// Which server this is, unique in the process: what the window files
+    /// a caller's own steps under, so one server's undo never takes back
+    /// another's.
+    pub fn id(&self) -> u64 {
+        self.id
     }
 }
 
