@@ -52,6 +52,8 @@ use concat_host::AppDirs;
 use concat_project::model::{TextAlign, TextStyle};
 use serde::Deserialize;
 
+use crate::i18n::t;
+
 /// One look a title can be given.
 pub struct TextPreset {
     /// Stable for ever; "default" is the plain title.
@@ -110,6 +112,28 @@ impl TextPreset {
             Shelf::Vietnamese
         } else {
             Shelf::Languages
+        }
+    }
+
+    /// The writing it is made for, as the interface's language names it:
+    /// each one the shipped presets are made for by its name there, and
+    /// any other - a person's own preset's - as its file gives it.
+    pub fn writing(&self) -> String {
+        match self.language.to_ascii_lowercase().as_str() {
+            "arabic" => t("mediaPane.arabic"),
+            "bengali" => t("mediaPane.bengali"),
+            "chinese" => t("mediaPane.chinese"),
+            "cyrillic" => t("mediaPane.cyrillic"),
+            "greek" => t("mediaPane.greek"),
+            "hebrew" => t("mediaPane.hebrew"),
+            "hindi" => t("mediaPane.hindi"),
+            "japanese" => t("mediaPane.japanese"),
+            "korean" => t("mediaPane.korean"),
+            "persian" => t("mediaPane.persian"),
+            "thai" => t("mediaPane.thai"),
+            "urdu" => t("mediaPane.urdu"),
+            "vietnamese" => t("mediaPane.vietnamese"),
+            _ => self.language.clone(),
         }
     }
 }
@@ -645,6 +669,51 @@ mod tests {
         ]
         .map(|name| format!("concat.{name}"));
         assert_eq!(lacking, expected);
+    }
+
+    /// Every writing a shipped preset is made for has its own name in a
+    /// Vietnamese window, where the caption style list shows it beside
+    /// the preset, and reads in an English one as the files write it. A
+    /// writing nothing ships - a person's own preset's - reads as its file
+    /// gives it in either.
+    #[test]
+    fn every_shipped_writing_is_named_in_the_interface_s_language() {
+        let _language = crate::i18n::language_lock();
+        let root =
+            std::env::temp_dir().join(format!("concat-preset-writing-{}", std::process::id()));
+        let dirs = AppDirs::under(&root);
+        let shipped: Vec<TextPreset> = builtin()
+            .into_iter()
+            .filter(|preset| preset.language != "Latin")
+            .collect();
+        let (_, own) =
+            parse("id = \"own\"\nname = \"Own\"\nlanguage = \"Tengwar\"", None).expect("parses");
+        crate::i18n::select("vi", &dirs);
+        let vietnamese: Vec<String> = shipped.iter().map(TextPreset::writing).collect();
+        let own_in_vietnamese = own.writing();
+        crate::i18n::select(crate::i18n::ENGLISH, &dirs);
+        for (preset, writing) in shipped.iter().zip(&vietnamese) {
+            assert_ne!(
+                writing, &preset.language,
+                "{}: {} has no Vietnamese name",
+                preset.id, preset.language
+            );
+            assert_eq!(
+                preset.writing(),
+                preset.language,
+                "{} in English",
+                preset.id
+            );
+        }
+        let japanese = shipped
+            .iter()
+            .position(|preset| preset.id == "concat.japanese");
+        assert_eq!(
+            japanese.map(|at| vietnamese[at].as_str()),
+            Some("Tiếng Nhật")
+        );
+        assert_eq!(own_in_vietnamese, "Tengwar");
+        assert_eq!(own.writing(), "Tengwar");
     }
 
     #[test]

@@ -2074,7 +2074,8 @@ impl Studio {
         sync(&models.caption_languages, self.captions.language_rows(self));
         let captions = self.captions.data(self);
         // The captions' style picker: the presets its search lets through,
-        // by name or by the writing they are for, and the one picked.
+        // by name or by the writing they are for - as its row names it or
+        // as the file does - and the one picked.
         let query = self.captions.style_query.trim().to_lowercase();
         sync(
             &models.caption_styles,
@@ -2084,6 +2085,7 @@ impl Studio {
                     query.is_empty()
                         || preset.name.to_lowercase().contains(&query)
                         || preset.language.to_lowercase().contains(&query)
+                        || preset.writing().to_lowercase().contains(&query)
                 })
                 .map(preset_card)
                 .collect(),
@@ -3027,6 +3029,7 @@ pub(crate) fn preset_card(preset: &TextPreset) -> TextPresetData {
         id: preset.id.as_str().into(),
         name: preset.name.as_str().into(),
         language: preset.language.as_str().into(),
+        writing: preset.writing().into(),
         sample: preset.sample.as_str().into(),
         family: preset.style.font_family.trim_matches('"').into(),
         weight: preset.style.font_weight.round() as i32,
