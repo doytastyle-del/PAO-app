@@ -329,11 +329,12 @@ fn fill(text: &str, args: &[&dyn Display]) -> String {
     out
 }
 
-/// A timeline's stored name as the window shows it. The names a timeline
-/// is given unasked - "Timeline", "Timeline 2" - read in the interface's
-/// language; a name somebody typed reads as typed. The document keeps the
-/// English, so the next timeline's number, and a window in another
-/// language, read it as before.
+/// A timeline's stored name as the window shows it. Names of the shape a
+/// timeline is given unasked - "Timeline", "Timeline 2" - read in the
+/// interface's language; any other name reads as it was typed. The
+/// document keeps the English, so the next timeline's number, and a window
+/// in another language, read it as before. [`stored_timeline_name`] is the
+/// way back.
 pub fn timeline_name(name: &str) -> String {
     if name == "Timeline" {
         return t("studio.timelineUnnumbered");
@@ -344,6 +345,28 @@ pub fn timeline_name(name: &str) -> String {
         }
         _ => name.to_owned(),
     }
+}
+
+/// What a timeline name typed in the window is stored as: the window's
+/// own words for a name given unasked - "Dòng thời gian 2" in a Vietnamese
+/// window - go back to the English the document keeps, "Timeline 2", so
+/// the next timeline is numbered after it as one named in English is; any
+/// other name is stored as typed. The way back from [`timeline_name`].
+pub fn stored_timeline_name(typed: &str) -> String {
+    if typed == t("studio.timelineUnnumbered") {
+        return "Timeline".to_owned();
+    }
+    let numbered = t("studio.timelineNumber");
+    if let Some((prefix, suffix)) = numbered.split_once("{0}")
+        && let Some(number) = typed
+            .strip_prefix(prefix)
+            .and_then(|rest| rest.strip_suffix(suffix))
+        && !number.is_empty()
+        && number.bytes().all(|b| b.is_ascii_digit())
+    {
+        return format!("Timeline {number}");
+    }
+    typed.to_owned()
 }
 
 /// A locale file's name for its language and its strings. `None` for a
@@ -423,6 +446,43 @@ mod tests {
             ]
         );
         assert_eq!(timeline_name("Timeline 3"), "Timeline 3");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A name typed in the window's own words for one given unasked is
+    /// stored in the English the document keeps, so the next timeline is
+    /// numbered after it; in English, and for any other name, as typed.
+    #[test]
+    fn a_timeline_name_typed_in_the_window_s_words_is_stored_in_english() {
+        let _language = language();
+        let root =
+            std::env::temp_dir().join(format!("concat-timeline-stored-{}", std::process::id()));
+        let dirs = concat_host::AppDirs::under(&root);
+        select("vi", &dirs);
+        let stored: Vec<String> = [
+            "Dòng thời gian 3",
+            "Dòng thời gian",
+            "Dòng thời gian x",
+            "Bản dựng TikTok",
+            "Timeline 4",
+        ]
+        .into_iter()
+        .map(stored_timeline_name)
+        .collect();
+        select(ENGLISH, &dirs);
+        assert_eq!(
+            stored,
+            [
+                "Timeline 3",
+                "Timeline",
+                "Dòng thời gian x",
+                "Bản dựng TikTok",
+                "Timeline 4"
+            ]
+        );
+        for typed in ["Timeline 5", "Timeline", "Cut A"] {
+            assert_eq!(stored_timeline_name(typed), typed);
+        }
         let _ = std::fs::remove_dir_all(root);
     }
 

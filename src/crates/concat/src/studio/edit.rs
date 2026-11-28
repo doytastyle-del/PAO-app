@@ -618,7 +618,7 @@ impl Studio {
     /// the change is never a surprise, and says where it is set back.
     fn tell_of_hdr(&mut self, before: model::ColorSpace, after: model::ColorSpace) {
         if before.is_sdr() && after.is_hdr() {
-            let name = self.timeline().name.clone();
+            let name = crate::i18n::timeline_name(&self.timeline().name);
             self.notify(&tf("studio.timelineNowHdr", &[&name]), false);
         }
     }
