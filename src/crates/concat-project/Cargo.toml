@@ -14,6 +14,9 @@ concat-core.workspace = true
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json.workspace = true
 thiserror.workspace = true
+# A title's words as its layout numbers them, so a word effect's keys follow
+# the words when a caption is corrected (see word_look::layout_words).
+unicode-linebreak = "0.1"
 schemars = { workspace = true, optional = true }
 
 [features]

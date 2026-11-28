@@ -343,11 +343,11 @@ Chọn theo thứ tự: giá trị riêng cho người Việt trước, rồi đ
 - Hiệu ứng đi theo `CaptionCue.effects` của `PlaceCaptions` (cả bảng Phụ đề lẫn `captions_add` của Trợ lý), không thêm vào `AddTextClip` (40 chỗ tạo). Câu bị cắt ngắn vì chạm câu sau thì keyframe giữ đúng thời điểm (`rewindow_keys`).
 - `concat-cli check` từ chối mọi gói `concat.*` (kể cả `concat.duotone`) vì tên dành cho gói đi kèm app; bản chép sang `pao.*` báo `ok`. Fixture của gói đi kèm do test `concat-effects` và `concat-render` kiểm.
 - `progress_keys` cho số key bằng số từ cộng một: mốc cuối ở cuối câu, để lượt của chữ cuối kéo tới hết câu.
+- Sửa chữ của phụ đề sau khi đặt (sửa chính tả, thêm hoặc bớt từ): mốc từng chữ đi theo chữ nó đánh dấu (`word_look::renumber_words`, khớp chữ cũ/mới theo LCS, ở lệnh `UpdateClip` nên đúng cho mọi đường sửa: bảng Chữ, Trợ lý, API).
 - Gói hiện dần mang id `concat.word-appear` (id cũ `concat.word-reveal` là của một gói upstream đã gỡ từ 0.2.5).
 - **Giới hạn đã biết** (đợt soát lỗi xác nhận, chưa sửa vì hiếm gặp):
   - Chữ bị lật ngang: hiệu ứng đọc bản đồ chữ chưa lật, nên chữ sáng bị lệch.
   - Đọc theo nhịp (`pace` > 0, khi tự áp gói không qua bảng Phụ đề) bắt đầu lại ở nửa sau của clip bị cắt và trong đoạn chuyển cảnh. Phụ đề do bảng Phụ đề đặt dùng keyframe nên không bị.
-  - Sửa chữ của phụ đề sau khi đặt (thêm hoặc bớt từ) làm số thứ tự lệch đi. Khi đó cần chạy lại phụ đề.
   - Tiêu đề có nền, rất nhiều dòng, xuất 4K: vòng dò nền dò tối đa 4096 dòng.
 
 **Mô tả.**

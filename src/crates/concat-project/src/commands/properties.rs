@@ -71,6 +71,7 @@ pub(super) fn apply(
             if let Some(filters) = patch.filters {
                 applied |= assign(&mut clip.filters, filters);
             }
+            let effects_patched = patch.video_effects.is_some();
             if let Some(effects) = patch.video_effects {
                 applied |= assign(&mut clip.video_effects, effects);
             }
@@ -82,7 +83,17 @@ pub(super) fn apply(
                 if let Some(style) = &text {
                     applied |= assign(&mut clip.name, first_line(&style.content));
                 }
+                // A caption's words corrected: its word effects' keys follow
+                // the words they marked, unless the patch sets the effects.
+                let was = clip.text.as_ref().map(|style| style.content.clone());
                 applied |= assign(&mut clip.text, text);
+                if !effects_patched
+                    && let (Some(was), Some(now)) = (was, clip.text.as_ref())
+                    && was != now.content
+                {
+                    let now = now.content.clone();
+                    crate::word_look::renumber_words(&mut clip.video_effects, &was, &now);
+                }
             }
             if let Some(shape) = patch.shape
                 && clip.kind == crate::model::ClipKind::Shape

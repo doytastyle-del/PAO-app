@@ -682,4 +682,25 @@ mod tests {
         }
         assert_eq!(clip.video_effects[0].keys["word"].len(), 3, "the keys stay");
     }
+
+    /// The document numbers a title's words as its layout does, so the
+    /// keys a corrected caption's words carry move to the right words.
+    #[test]
+    fn the_document_numbers_words_as_the_layout_does() {
+        for content in [
+            "Mua ngay hôm nay",
+            "Giá chỉ 199k, rẻ-quá!\nĐặt ngay",
+            "Mua ngay ! Giá chỉ 199k",
+            "«\u{a0}Bonjour\u{a0}» dit-il",
+            "ok \u{200d} nhé",
+            "  một   hai  ",
+            "",
+        ] {
+            assert_eq!(
+                concat_project::word_look::layout_words(content).len(),
+                concat_text::word_count(content),
+                "{content:?}"
+            );
+        }
+    }
 }

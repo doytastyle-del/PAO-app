@@ -13,7 +13,7 @@
 //! again when its lane's look changes, so a highlight that suited white
 //! letters does not vanish into the yellow plate they are restyled onto.
 
-use crate::model::{AppliedFilter, TextStyle};
+use crate::model::{AppliedFilter, ParamKey, TextStyle};
 
 /// The package that lights a title's words as they are said.
 pub const WORD_HIGHLIGHT: &str = "concat.word-highlight";
@@ -252,6 +252,175 @@ pub fn resuit(effects: &mut [AppliedFilter], was: &TextStyle, now: &TextStyle) -
     changed
 }
 
+/// Line separators other than the newline: a title breaks its lines at
+/// these too (concat-text's `MANDATORY`).
+const MANDATORY: &[char] = &['\u{b}', '\u{c}', '\r', '\u{85}', '\u{2028}', '\u{2029}'];
+
+/// A character that belongs with the one before it and has no glyph of its
+/// own after a space: a combining mark, a joiner, a variation selector, an
+/// emoji's skin tone or tag - concat-text's `joins`, by Unicode blocks.
+fn joins(ch: char) -> bool {
+    matches!(ch as u32,
+        0x0300..=0x036F
+            | 0x0483..=0x0489
+            | 0x064B..=0x065F
+            | 0x0670
+            | 0x1AB0..=0x1AFF
+            | 0x1DC0..=0x1DFF
+            | 0x200C..=0x200D
+            | 0x20D0..=0x20FF
+            | 0xFE00..=0xFE0F
+            | 0xFE20..=0xFE2F
+            | 0x1F3FB..=0x1F3FF
+            | 0xE0020..=0xE007F
+            | 0xE0100..=0xE01EF)
+}
+
+/// A title's words in the order its layout numbers them for a word effect:
+/// the stretches between the places a line may break, less their spaces,
+/// line by line - concat-text's numbering, which a test in concat-host
+/// holds this to.
+pub fn layout_words(content: &str) -> Vec<&str> {
+    let mut words = Vec::new();
+    for line in content.split(|c: char| c == '\n' || MANDATORY.contains(&c)) {
+        let mut start = 0;
+        for (at, _) in unicode_linebreak::linebreaks(line) {
+            let word = line[start..at].trim();
+            if !word.is_empty() && !word.chars().all(joins) {
+                words.push(word);
+            }
+            start = at;
+        }
+    }
+    words
+}
+
+/// Which of `old`'s words each became in `new`, by index: the longest run
+/// of words the two share in order, case and the punctuation around a word
+/// aside, and, between two shared words, words that stand one for one - a
+/// word corrected in place - paired off in order. A word with no partner
+/// was taken out.
+fn align(old: &[&str], new: &[&str]) -> Vec<Option<usize>> {
+    let plain = |word: &str| {
+        word.trim_matches(|c: char| !c.is_alphanumeric())
+            .to_lowercase()
+    };
+    let a: Vec<String> = old.iter().map(|word| plain(word)).collect();
+    let b: Vec<String> = new.iter().map(|word| plain(word)).collect();
+    let (n, m) = (a.len(), b.len());
+    let mut common = vec![vec![0_u32; m + 1]; n + 1];
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            common[i][j] = if a[i] == b[j] {
+                common[i + 1][j + 1] + 1
+            } else {
+                common[i + 1][j].max(common[i][j + 1])
+            };
+        }
+    }
+    let mut pairs = Vec::new();
+    let (mut i, mut j) = (0, 0);
+    while i < n && j < m {
+        if a[i] == b[j] {
+            pairs.push((i, j));
+            i += 1;
+            j += 1;
+        } else if common[i + 1][j] >= common[i][j + 1] {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    let mut mapping = vec![None; n];
+    let (mut from_old, mut from_new) = (0, 0);
+    for &(i, j) in pairs.iter().chain(std::iter::once(&(n, m))) {
+        // The words between two shared ones: corrected one for one when
+        // as many stand on each side.
+        if i - from_old == j - from_new {
+            for (offset, slot) in mapping[from_old..i].iter_mut().enumerate() {
+                *slot = Some(from_new + offset);
+            }
+        }
+        if i < n {
+            mapping[i] = Some(j);
+        }
+        (from_old, from_new) = (i + 1, j + 1);
+    }
+    mapping
+}
+
+/// The reading `value` - a word's number, a fraction of the way to the
+/// next, or one past the last word - moved to where the words went: None
+/// for a word taken out, whose turn goes to the word before it.
+fn moved(value: f64, mapping: &[Option<usize>], words_before: f64, words_now: f64) -> Option<f64> {
+    if value >= words_before + 1.0 - 1e-9 {
+        return Some(value - words_before + words_now);
+    }
+    if value < 1.0 {
+        return Some(value);
+    }
+    let word = value.floor();
+    let number = |word: f64| -> Option<f64> {
+        if word >= words_before + 1.0 {
+            Some(words_now + 1.0)
+        } else {
+            mapping
+                .get(word as usize - 1)
+                .copied()
+                .flatten()
+                .map(|index| index as f64 + 1.0)
+        }
+    };
+    let here = number(word)?;
+    let part = value - word;
+    if part < 1e-9 {
+        return Some(here);
+    }
+    let next = number(word + 1.0).unwrap_or(here + 1.0);
+    Some(here + part * (next - here))
+}
+
+/// The word effects among `effects` keyed word by word, renumbered for a
+/// title whose words went from `was` to `now`: each key moves to the word
+/// it marked, so a corrected caption is still lit as it is said. A word put
+/// in between takes a share of its neighbours' time; a word taken out loses
+/// its key and its turn goes to the word before it. True when any changed.
+pub fn renumber_words(effects: &mut [AppliedFilter], was: &str, now: &str) -> bool {
+    let (old, new) = (layout_words(was), layout_words(now));
+    if old == new {
+        return false;
+    }
+    let mapping = align(&old, &new);
+    let (before, after) = (old.len() as f64, new.len() as f64);
+    let mut changed = false;
+    for link in effects
+        .iter_mut()
+        .filter(|link| link.id == WORD_HIGHLIGHT || link.id == WORD_REVEAL)
+    {
+        let Some(run) = link.keys.get("word") else {
+            continue;
+        };
+        let renumbered: Vec<ParamKey> = run
+            .iter()
+            .filter_map(|key| {
+                Some(ParamKey {
+                    value: moved(key.value, &mapping, before, after)?,
+                    ..*key
+                })
+            })
+            .collect();
+        if renumbered != *run {
+            changed = true;
+            if renumbered.is_empty() {
+                link.keys.remove("word");
+            } else {
+                link.keys.insert("word".to_owned(), renumbered);
+            }
+        }
+    }
+    changed
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -370,6 +539,145 @@ mod tests {
         });
         let knobs = highlight_knobs(&styled);
         assert_ne!(knob(&knobs, "color"), YELLOW);
+    }
+
+    fn keyed(values: &[f64]) -> AppliedFilter {
+        let run: Vec<ParamKey> = values
+            .iter()
+            .enumerate()
+            .map(|(index, &value)| ParamKey {
+                at: index as f64 / values.len() as f64,
+                value,
+                ease: Default::default(),
+            })
+            .collect();
+        AppliedFilter {
+            id: WORD_HIGHLIGHT.to_owned(),
+            params: Default::default(),
+            enabled: true,
+            keys: std::collections::BTreeMap::from([("word".to_owned(), run)]),
+        }
+    }
+
+    fn values(link: &AppliedFilter) -> Vec<f64> {
+        link.keys["word"].iter().map(|key| key.value).collect()
+    }
+
+    /// A word corrected in place keeps every key where it was.
+    #[test]
+    fn a_word_corrected_in_place_keeps_the_keys() {
+        let mut effects = vec![keyed(&[1.0, 2.0, 3.0, 4.0])];
+        assert!(!renumber_words(
+            &mut effects,
+            "Mua ngai hôm",
+            "Mua ngay hôm"
+        ));
+        assert_eq!(values(&effects[0]), [1.0, 2.0, 3.0, 4.0]);
+    }
+
+    /// A word put in moves the words after it on by one and takes a share
+    /// of its neighbours' time; a word taken out loses its key.
+    #[test]
+    fn words_put_in_or_taken_out_move_the_keys_after_them() {
+        let mut put_in = vec![keyed(&[1.0, 2.0, 3.0, 4.0])];
+        assert!(renumber_words(
+            &mut put_in,
+            "Mua ngay hôm",
+            "Mua ngay ngay hôm"
+        ));
+        assert_eq!(values(&put_in[0]), [1.0, 2.0, 4.0, 5.0]);
+
+        let mut taken_out = vec![keyed(&[1.0, 2.0, 3.0, 4.0])];
+        assert!(renumber_words(&mut taken_out, "Mua à ngay", "Mua ngay"));
+        assert_eq!(values(&taken_out[0]), [1.0, 2.0, 3.0]);
+        assert_eq!(
+            taken_out[0].keys["word"].len(),
+            3,
+            "the taken-out word's key is gone"
+        );
+    }
+
+    /// A reading between two words stays between where they went; effects
+    /// that are not word effects, or have no word keys, are left alone.
+    #[test]
+    fn a_reading_between_words_follows_them_and_other_effects_are_left() {
+        let mut effects = vec![keyed(&[1.5])];
+        renumber_words(&mut effects, "a b", "x a b");
+        assert_eq!(values(&effects[0]), [2.5]);
+
+        let mut warm = keyed(&[1.0, 2.0]);
+        warm.id = "concat.warm".to_owned();
+        let mut others = vec![
+            warm.clone(),
+            applied(highlight_knobs(&TextStyle::default())),
+        ];
+        assert!(!renumber_words(&mut others, "a b", "a c d"));
+        assert_eq!(others[0], warm);
+    }
+
+    /// Words are numbered as a title lays them out: a hyphen breaks one,
+    /// "!" after a space stays with the word before.
+    #[test]
+    fn words_are_numbered_as_the_layout_numbers_them() {
+        assert_eq!(layout_words("rẻ-quá nhé"), ["rẻ-", "quá", "nhé"]);
+        assert_eq!(layout_words("Mua ngay ! Giá"), ["Mua", "ngay !", "Giá"]);
+        assert_eq!(layout_words("một\nhai  ba"), ["một", "hai", "ba"]);
+    }
+
+    /// A caption corrected through the document's own edit keeps its word
+    /// keys on the words they marked; an edit that sets the effects itself
+    /// is taken as it says.
+    #[test]
+    fn a_caption_corrected_by_an_edit_keeps_its_keys_on_its_words() {
+        use crate::Command;
+        use crate::commands::ClipPatch;
+        let mut editor = crate::Editor::new();
+        let style = |words: &str| TextStyle {
+            content: words.to_owned(),
+            ..TextStyle::default()
+        };
+        let clip = editor
+            .apply(Command::AddTextClip {
+                track_id: None,
+                above: true,
+                start: 0.0,
+                style: Some(style("Mua ngay hôm")),
+                duration: Some(3.0),
+                offset_y: None,
+            })
+            .expect("a title")
+            .created_id
+            .expect("its id");
+        let patch = |text: Option<&str>, effects: Option<Vec<AppliedFilter>>| Command::UpdateClip {
+            clip_id: clip.clone(),
+            patch: ClipPatch {
+                text: text.map(|words| Some(style(words))),
+                video_effects: effects,
+                ..ClipPatch::default()
+            },
+        };
+        editor
+            .apply(patch(None, Some(vec![keyed(&[1.0, 2.0, 3.0, 4.0])])))
+            .expect("keyed");
+        editor
+            .apply(patch(Some("Mua ngay ngay hôm"), None))
+            .expect("corrected");
+        let keys = |editor: &crate::Editor| {
+            values(
+                &editor
+                    .project()
+                    .active()
+                    .clip(&clip)
+                    .expect("the clip")
+                    .video_effects[0],
+            )
+        };
+        assert_eq!(keys(&editor), [1.0, 2.0, 4.0, 5.0]);
+
+        editor
+            .apply(patch(Some("Mua"), Some(vec![keyed(&[1.0, 2.0])])))
+            .expect("set outright");
+        assert_eq!(keys(&editor), [1.0, 2.0], "the edit's own effects, as sent");
     }
 
     fn applied(knobs: Vec<(&'static str, f64)>) -> AppliedFilter {
