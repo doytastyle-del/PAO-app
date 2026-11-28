@@ -359,6 +359,41 @@ component LaneChip inherits Rectangle {
     }
 }
 
+/// A round chip over the monitor's corner that puts something over the
+/// picture and takes it off again - the TikTok / Reels safe zones - lit in
+/// the accent while it is on, the way a tray's switch is.
+component MonitorChip inherits Rectangle {
+    in property <Glyph> glyph;
+    in property <string> label;
+    in property <bool> checked;
+
+    callback clicked();
+
+    width: 34px;
+    height: 34px;
+    border-radius: 17px;
+    background: touch.pressed ? Theme.field-active : Theme.raised;
+    border-width: 1px;
+    border-color: root.checked ? Theme.accent : Theme.line-strong;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-action-default => { root.clicked(); }
+
+    Icon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        glyph: root.glyph;
+        size: 16px;
+        tint: root.checked ? Theme.accent : Theme.fg;
+    }
+
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
 /// Whether a sheet is up in the phone editor, and a way to ask it down:
 /// Android's Back, which the window hears, closes it before it leaves the
 /// project - with Effects open, Back saved and went back to the projects.
@@ -600,6 +635,8 @@ export component PhoneEditor inherits Rectangle {
             frame-rate: Editor.frame-rate;
             ratio-index: Editor.ratio-index;
             quality-index: Editor.quality-index;
+            safe-zones: Editor.safe-zones;
+            safe-zones-shown: Editor.safe-zones-shown;
             playhead: Editor.playhead;
             duration: Editor.preview-duration;
             playhead-free: Editor.playhead-free;
@@ -631,6 +668,20 @@ export component PhoneEditor inherits Rectangle {
             }
             stage-dragged(x, y, snap) => { Editor.stage-dragged(x, y, snap); }
             stage-released => { Editor.stage-released(); }
+        }
+
+        // The TikTok / Reels safe zones, shown or put away. On the monitor
+        // itself, in its top corner beside a 9:16 picture: the transport
+        // under it is measured to the pixel for a 360px screen and has no
+        // room for a fourth button. Only for a 9:16 timeline, the one shape
+        // they are drawn over.
+        if Editor.safe-zones.fits: MonitorChip {
+            x: parent.width - self.width - 16px;
+            y: 8px;
+            glyph: Glyph.safe-zones;
+            label: I18n.t("monitor.safeZones");
+            checked: Editor.safe-zones-shown;
+            clicked => { Editor.safe-zones-changed(!Editor.safe-zones-shown); }
         }
     }
 

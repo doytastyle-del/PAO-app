@@ -326,6 +326,16 @@ fn even(value: u32) -> u32 {
     value & !1
 }
 
+/// Whether a frame of `width` × `height` is the shape `w`:`h`, to within a
+/// hundredth, which covers the pixel or two a frame's even rounding moves
+/// an edge by: 1080 × 1920 and 720 × 1280 are 9:16, and so is a typed
+/// 1088 × 1934; 1080 × 1350 is not.
+pub fn has_shape((width, height): (u32, u32), (w, h): (u32, u32)) -> bool {
+    let across = u64::from(width) * u64::from(h);
+    let down = u64::from(height) * u64::from(w);
+    width > 0 && height > 0 && across.abs_diff(down) * 100 <= across.max(down)
+}
+
 /// The frame rates a project is offered, on the launch sheet and the
 /// project sheet alike, as exact fractions: 29.97 is 30000/1001 and never
 /// anything else - a decimal is for reading, and export must never be

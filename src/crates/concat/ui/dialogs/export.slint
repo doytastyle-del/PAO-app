@@ -6,6 +6,7 @@ import { Theme } from "../theme/theme.slint";
 import { Glyph, Icon } from "../icons.slint";
 import { Button, CopyChip, DialogRow, DialogSection, Field, Progress } from "../primitives/modal.slint";
 import { NumberField } from "../primitives/number-field.slint";
+import { SegmentedControl } from "../primitives/segmented-control.slint";
 import { Select } from "../primitives/select.slint";
 import { Switch } from "../inspector/controls.slint";
 import { PaneScroll } from "../workspace/pane.slint";
@@ -36,6 +37,15 @@ export struct ExportData {
     duration: string,
     /// "8 clips · 3 titles"
     contents: string,
+    /// The preset the rows were set by, by its place on the preset row -
+    /// TikTok / Reels / Shorts, then YouTube 16:9 - or -1 for the person's
+    /// own choices: none picked, or a row changed by hand since.
+    preset: int,
+    /// Whether the timeline is the shape each preset is for: 9:16 for the
+    /// phone apps', 16:9 for YouTube's. A preset for another shape is
+    /// greyed.
+    shorts-fits: bool,
+    youtube-fits: bool,
     resolution: int,
     /// the resolution ladder as this project would come out at each
     /// rung - "1080 × 1920" on a 9:16 edit - with its names, and which
@@ -297,6 +307,7 @@ component DestinationSection inherits DialogSection {
 component OutputSection inherits DialogSection {
     in property <ExportData> data;
 
+    callback preset-changed(index: int);
     callback rate-changed(index: int);
     callback bitrate-changed(mbps: float);
     callback codec-changed(index: int);
@@ -305,11 +316,37 @@ component OutputSection inherits DialogSection {
 
     title: I18n.t("export.output");
 
+    // One press sets every row below the way the app wants its uploads;
+    // the rows stay the person's to change, and one changed by hand
+    // leaves the preset. The names are the apps', in no language's words,
+    // as the codecs' are. The row's width, without a label: the apps'
+    // three names need it.
+    SegmentedControl {
+        // A press lights a segment inside the control, which ends a
+        // plain binding: so it is set again from Rust's word, which
+        // drops the preset when a row is changed by hand.
+        property <int> shown: root.data.preset;
+        current: self.shown;
+        changed shown => { self.current = self.shown; }
+        options: ["TikTok / Reels / Shorts", "YouTube 16:9"];
+        disabled: [!root.data.shorts-fits, !root.data.youtube-fits];
+        changed(index) => { root.preset-changed(index); }
+    }
+
+    // Why the apps' preset is greyed, under it: the export does not
+    // reframe an edit, and those apps fill a phone with 9:16.
+    if !root.data.shorts-fits: Text {
+        text: I18n.t("export.presetNeedsTall");
+        color: Theme.fg-muted;
+        font-size: Theme.fs-prose;
+        wrap: word-wrap;
+    }
+
     DialogRow {
         label: I18n.t("export.resolution");
-        // The timeline's own size, which is the size it exports at: a
-        // 9:16 edit is 1080 × 1920. A fact, not a choice.
-        // https://github.com/jub0t/Concat/issues/109
+        // The size it exports at: the timeline's own - a 9:16 edit is
+        // 1080 × 1920 - or the one a preset asks for. A fact, not a
+        // choice. https://github.com/jub0t/Concat/issues/109
         HorizontalLayout {
             alignment: end;
             Text {
@@ -322,10 +359,19 @@ component OutputSection inherits DialogSection {
         }
     }
 
+    // Each row from here down is set again from Rust's word whenever that
+    // changes, as the preset row is: a pick, a press or a typed figure is
+    // assigned inside the control, which ends a plain binding (#250), and
+    // a preset, or the sheet opening on another timeline, sets the rows
+    // over one changed by hand before. Left alone, that row went on
+    // showing the person's 60 fps, HEVC or 20 Mbps while the file was
+    // written as the preset set it.
     DialogRow {
         label: I18n.t("common.frameRate");
         Select {
-            current: root.data.rate;
+            property <int> shown: root.data.rate;
+            current: self.shown;
+            changed shown => { self.current = self.shown; }
             options: root.data.rates;
             details: root.data.rate-details;
             changed(index) => { root.rate-changed(index); }
@@ -337,7 +383,9 @@ component OutputSection inherits DialogSection {
     if root.data.hdr-timeline && root.data.deep-available: DialogRow {
         label: I18n.t("common.color");
         Select {
-            current: root.data.hdr ? 0 : 1;
+            property <int> shown: root.data.hdr ? 0 : 1;
+            current: self.shown;
+            changed shown => { self.current = self.shown; }
             options: [root.data.hdr-label, "SDR"];
             details: [I18n.t("export.asTheTimeline"), I18n.t("export.toneMapped")];
             changed(index) => { root.hdr-changed(index == 0); }
@@ -351,7 +399,9 @@ component OutputSection inherits DialogSection {
     if !root.data.hdr: DialogRow {
         label: I18n.t("export.codec");
         Select {
-            current: root.data.codec;
+            property <int> shown: root.data.codec;
+            current: self.shown;
+            changed shown => { self.current = self.shown; }
             options: ["H.264", "HEVC", "AV1", "ProRes 4444", "VP9 alpha"];
             details: [
                 root.data.h264-encodable ? I18n.t("export.playsEverywhere") : I18n.t("export.notOnThisDevice"),
@@ -360,7 +410,13 @@ component OutputSection inherits DialogSection {
                 root.data.prores-encodable ? I18n.t("export.keepsTransparencyMov") : I18n.t("export.notOnThisDevice"),
                 root.data.vp9-alpha-encodable ? I18n.t("export.keepsTransparencyWebm") : I18n.t("export.notOnThisDevice"),
             ];
-            changed(index) => { root.codec-changed(index); }
+            // A codec this device cannot write is refused, which changes
+            // nothing in Rust's word: so the choice before is put back
+            // here, from the word Rust has answered with by now.
+            changed(index) => {
+                root.codec-changed(index);
+                self.current = self.shown;
+            }
         }
     }
 
@@ -376,13 +432,18 @@ component OutputSection inherits DialogSection {
     if root.data.hdr: DialogRow {
         label: I18n.t("export.codec");
         Select {
-            current: root.data.codec - 1;
+            property <int> shown: root.data.codec - 1;
+            current: self.shown;
+            changed shown => { self.current = self.shown; }
             options: ["HEVC", "AV1"];
             details: [
                 root.data.hevc-encodable ? I18n.t("export.halfTheSize") : I18n.t("export.notOnThisDevice"),
                 root.data.av1-encodable ? I18n.t("export.smallest") : I18n.t("export.notOnThisDevice"),
             ];
-            changed(index) => { root.codec-changed(index + 1); }
+            changed(index) => {
+                root.codec-changed(index + 1);
+                self.current = self.shown;
+            }
         }
     }
 
@@ -395,8 +456,10 @@ component OutputSection inherits DialogSection {
         HorizontalLayout {
             alignment: end;
             NumberField {
+                property <float> shown: root.data.target;
+                value: self.shown;
+                changed shown => { self.value = self.shown; }
                 width: 120px;
-                value: root.data.target;
                 minimum: 0.5;
                 maximum: 400;
                 step: 0.5;
@@ -418,7 +481,9 @@ component OutputSection inherits DialogSection {
             VerticalLayout {
                 alignment: center;
                 Switch {
-                    checked: root.data.ten-bit;
+                    property <bool> shown: root.data.ten-bit;
+                    checked: self.shown;
+                    changed shown => { self.checked = self.shown; }
                     toggled(on) => { root.ten-bit-changed(on); }
                 }
             }
@@ -602,6 +667,7 @@ export component ExportDialog inherits Rectangle {
     callback closed();
     callback name-edited(name: string);
     callback browse();
+    callback preset-changed(index: int);
     callback rate-changed(index: int);
     callback codec-changed(index: int);
     callback ten-bit-changed(on: bool);
@@ -739,6 +805,7 @@ export component ExportDialog inherits Rectangle {
                         if !root.running: OutputSection {
                             data: root.data;
                             bitrate-changed(mbps) => { root.bitrate-changed(mbps); }
+                            preset-changed(index) => { root.preset-changed(index); }
                             rate-changed(index) => { root.rate-changed(index); }
                             codec-changed(index) => { root.codec-changed(index); }
                             ten-bit-changed(on) => { root.ten-bit-changed(on); }
@@ -779,6 +846,7 @@ export component ExportDialog inherits Rectangle {
                                 first: true;
                                 data: root.data;
                                 bitrate-changed(mbps) => { root.bitrate-changed(mbps); }
+                                preset-changed(index) => { root.preset-changed(index); }
                                 rate-changed(index) => { root.rate-changed(index); }
                                 codec-changed(index) => { root.codec-changed(index); }
                                 ten-bit-changed(on) => { root.ten-bit-changed(on); }
@@ -814,6 +882,7 @@ export component ExportDialog inherits Rectangle {
                                 first: true;
                                 data: root.data;
                                 bitrate-changed(mbps) => { root.bitrate-changed(mbps); }
+                                preset-changed(index) => { root.preset-changed(index); }
                                 rate-changed(index) => { root.rate-changed(index); }
                                 codec-changed(index) => { root.codec-changed(index); }
                                 ten-bit-changed(on) => { root.ten-bit-changed(on); }

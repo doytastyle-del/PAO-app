@@ -15,6 +15,11 @@
 //! The stage's gestures - pressing, dragging and releasing a picture on
 //! the monitor - are not here: one [`crate::studio::Gesture`] spans the
 //! stage and the lanes, so they live with the timeline's.
+//!
+//! What is here besides the frame is where TikTok's and Instagram Reels'
+//! own buttons and words cover a 9:16 frame on a phone ([`safe_zones`]),
+//! which the stage draws over the picture while the monitor's button has
+//! them shown.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -26,6 +31,7 @@ use crate::host::{spawn_detached, spawn_frame};
 use crate::i18n::{t, tf};
 use crate::panes::Msg;
 use crate::studio::Studio;
+use crate::ui::{StageAreaData, StageSafeZonesData};
 
 /// Everything that can happen to the monitor.
 pub enum MonitorMsg {
@@ -39,6 +45,8 @@ pub enum MonitorMsg {
     Refine,
     /// The quality picker: 0 full, 1 half, 2 quarter.
     QualityChanged(i32),
+    /// The TikTok / Reels safe zones shown over a 9:16 frame, or put away.
+    SafeZonesChanged(bool),
     /// A project opened: the monitor starts clean and may complain again.
     Opened,
     /// The project closed: nothing to show.
@@ -60,6 +68,7 @@ impl std::fmt::Debug for MonitorMsg {
                 }
             ),
             Self::QualityChanged(index) => write!(f, "QualityChanged({index})"),
+            Self::SafeZonesChanged(on) => write!(f, "SafeZonesChanged({on})"),
             Self::Opened => write!(f, "Opened"),
             Self::Closed => write!(f, "Closed"),
         }
@@ -242,6 +251,12 @@ impl MonitorPane {
                 let id = studio.project().active_timeline_id.clone();
                 self.quality.insert(id, (index.max(0) as usize).min(2));
                 self.request(studio, Lane::Main);
+            }
+            // Drawn by the stage over whatever frame is up, never into one:
+            // nothing new is asked of the engine.
+            MonitorMsg::SafeZonesChanged(on) => {
+                studio.prefs.safe_zones = on;
+                studio.prefs.save(&studio.host.dirs);
             }
             MonitorMsg::Opened => self.failed = false,
             MonitorMsg::Closed => self.image = slint::Image::default(),
@@ -439,6 +454,63 @@ impl MonitorPane {
     }
 }
 
+// Where TikTok's and Instagram Reels' own interface lies over a 9:16 video,
+// in fractions of the frame, at the 1080 × 1920 both apps play an upload
+// at. Where the two apps differ the larger is taken, since one video is
+// most often posted to both, and each is rounded out a little: the apps
+// move their buttons from one version to the next and from one phone's
+// shape to another, so this is a margin to keep the words and the product
+// inside, not a tracing of any one screen.
+
+/// The bar across the top: the phone's clock and, under it, TikTok's tabs
+/// and search or Reels' title and camera. 192 pixels.
+const SAFE_TOP: f32 = 0.10;
+/// The band across the foot: a TikTok Shop product link stacked over the
+/// name, the description and the sound's ticker. 480 pixels.
+const SAFE_FOOT: f32 = 0.25;
+/// The column of buttons down the right edge - the profile, like, comment,
+/// save and share, and the sound's disc - with the counts under them. 151
+/// pixels.
+const SAFE_RIGHT: f32 = 0.14;
+/// How far down the frame that column begins: the profile picture at its
+/// head sits a little under the middle. 768 pixels.
+const SAFE_COLUMN_TOP: f32 = 0.40;
+/// The margin down the left edge, which no button covers but a phone's
+/// rounded corner and the description's indent eat into. 65 pixels.
+const SAFE_LEFT: f32 = 0.06;
+
+/// Where TikTok's and Reels' own buttons and words cover a frame of
+/// `size`, as the stage draws them over the picture: the bar across the
+/// top, the column of buttons down the right and the band across the
+/// foot, three areas that never overlap so each washes the picture once,
+/// and the area none of them covers, less the margin down the left edge.
+/// All in fractions of the frame, so they fit the stage at any zoom.
+///
+/// Only for a 9:16 frame, the shape both apps fill a phone's screen with:
+/// any other they show smaller, with bars around it, and their buttons land
+/// somewhere else on the picture. For one of those `fits` is false and
+/// every area is empty.
+pub fn safe_zones(size: (u32, u32)) -> StageSafeZonesData {
+    if !crate::studio::has_shape(size, (9, 16)) {
+        return StageSafeZonesData::default();
+    }
+    let area = |x: f32, y: f32, right: f32, bottom: f32| StageAreaData {
+        x,
+        y,
+        w: right - x,
+        h: bottom - y,
+    };
+    let foot = 1.0 - SAFE_FOOT;
+    let column = 1.0 - SAFE_RIGHT;
+    StageSafeZonesData {
+        fits: true,
+        top: area(0.0, 0.0, 1.0, SAFE_TOP),
+        actions: area(column, SAFE_COLUMN_TOP, 1.0, foot),
+        caption: area(0.0, foot, 1.0, 1.0),
+        safe: area(SAFE_LEFT, SAFE_TOP, column, foot),
+    }
+}
+
 /// The name of the project's file a frame's error is about, when that file
 /// is no longer on disk. Matched on the paths the project holds rather than
 /// on the decoder's wording, so it holds whatever words the chain is in;
@@ -534,5 +606,80 @@ mod tests {
         assert_eq!(pane.quality_of(&project), 2);
         project.active_timeline_id = "b".to_owned();
         assert_eq!(pane.quality_of(&project), 1, "another timeline has its own");
+    }
+
+    /// Over a 9:16 frame the apps' bar across the top, column down the
+    /// right and band across the foot are where a phone shows them, each
+    /// washing the picture once, and the safe area is what they leave less
+    /// a margin down the left: 864 × 1248 of a 1080 × 1920 upload. Every
+    /// size of 9:16 has the same zones, and no other shape has any.
+    #[test]
+    fn the_safe_zones_are_where_the_apps_cover_a_tall_frame() {
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-5;
+        let right = |area: &StageAreaData| area.x + area.w;
+        let bottom = |area: &StageAreaData| area.y + area.h;
+        let pixels = |fraction: f32, side: f32| (fraction * side).round() as u32;
+
+        let zones = safe_zones((1080, 1920));
+        assert!(zones.fits);
+        let StageSafeZonesData {
+            top,
+            actions,
+            caption,
+            safe,
+            ..
+        } = zones.clone();
+
+        // The bar and the band run the whole width, against the top and
+        // the foot; the column stands against the right edge, from a
+        // little under the middle down to the band.
+        assert_eq!((top.x, top.y, top.w), (0.0, 0.0, 1.0));
+        assert_eq!((caption.x, caption.w), (0.0, 1.0));
+        assert!(near(bottom(&caption), 1.0));
+        assert!(near(right(&actions), 1.0));
+        assert!(actions.y > 0.35 && actions.y < 0.5, "{}", actions.y);
+        assert!(near(bottom(&actions), caption.y));
+        assert_eq!(pixels(top.h, 1920.0), 192, "the top bar");
+        assert_eq!(pixels(caption.h, 1920.0), 480, "the caption band");
+        assert_eq!(pixels(actions.w, 1080.0), 151, "the button column");
+
+        // The safe area meets the bar, the band and the column, and keeps
+        // off the left edge.
+        assert!(near(safe.y, bottom(&top)));
+        assert!(near(bottom(&safe), caption.y));
+        assert!(near(right(&safe), actions.x));
+        assert_eq!(pixels(safe.x, 1080.0), 65, "the left margin");
+        assert_eq!(
+            (pixels(safe.w, 1080.0), pixels(safe.h, 1920.0)),
+            (864, 1248)
+        );
+
+        // No two areas share any of the picture.
+        let apart = |a: &StageAreaData, b: &StageAreaData| {
+            right(a) <= b.x + 1e-5
+                || right(b) <= a.x + 1e-5
+                || bottom(a) <= b.y + 1e-5
+                || bottom(b) <= a.y + 1e-5
+        };
+        let areas = [top, actions, caption, safe];
+        for (index, a) in areas.iter().enumerate() {
+            for b in &areas[index + 1..] {
+                assert!(apart(a, b), "{a:?} and {b:?}");
+            }
+        }
+
+        for size in [(720, 1280), (2160, 3840), (1088, 1934)] {
+            assert_eq!(safe_zones(size), zones, "{size:?}");
+        }
+        for size in [
+            (1920, 1080),
+            (1080, 1080),
+            (1080, 1350),
+            (1080, 1440),
+            (0, 0),
+        ] {
+            assert_eq!(safe_zones(size), StageSafeZonesData::default(), "{size:?}");
+            assert!(!safe_zones(size).fits);
+        }
     }
 }

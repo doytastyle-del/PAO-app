@@ -210,6 +210,8 @@ export component Seat inherits Rectangle {
             frame-rate: Editor.frame-rate;
             ratio-index: Editor.ratio-index;
             quality-index: Editor.quality-index;
+            safe-zones: Editor.safe-zones;
+            safe-zones-shown: Editor.safe-zones-shown;
             // A library file on the monitor has its transport: the readout,
             // the play button and the timecode run through the source.
             playhead: SourcePreview.open ? SourcePreview.time : Editor.playhead;
@@ -247,6 +249,7 @@ export component Seat inherits Rectangle {
             source-closed => { SourcePreview.closed(); }
             ratio-changed(index) => { Editor.ratio-changed(index); }
             quality-changed(index) => { Editor.quality-changed(index); }
+            safe-zones-changed(on) => { Editor.safe-zones-changed(on); }
             stage-pressed(x, y, additive) => {
                 Editor.blur();
                 Editor.stage-pressed(x, y, additive);

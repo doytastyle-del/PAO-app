@@ -716,3 +716,28 @@ export struct StageGuideData {
     /// height (horizontal).
     at: float,
 }
+
+/// A rectangle of the frame: its top-left corner and its size, in
+/// fractions of the frame's width and height.
+export struct StageAreaData {
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+}
+
+/// Where TikTok's and Instagram Reels' own buttons and words cover a 9:16
+/// frame on a phone, as the stage draws them over the picture while the
+/// monitor's button has the safe zones shown: the bar across the top, the
+/// column of buttons down the right, the band across the foot, and the area
+/// none of them covers. Fractions of the frame, like a StageItemData's; see
+/// `safe_zones` in panes/monitor.rs.
+export struct StageSafeZonesData {
+    /// The frame is 9:16, the one shape both apps fill a phone with. Any
+    /// other has no zones, and the monitor offers none.
+    fits: bool,
+    top: StageAreaData,
+    actions: StageAreaData,
+    caption: StageAreaData,
+    safe: StageAreaData,
+}

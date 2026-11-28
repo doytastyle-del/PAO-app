@@ -1802,6 +1802,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     editor.on_quality_changed(on_window!(|state, index: i32| {
         state.handle(Msg::Monitor(MonitorMsg::QualityChanged(index)));
     }));
+    editor.on_safe_zones_changed(on_window!(|state, on: bool| {
+        state.handle(Msg::Monitor(MonitorMsg::SafeZonesChanged(on)));
+    }));
     editor.on_play_toggled(on_window!(|state| {
         state.play_toggle();
     }));
@@ -2431,6 +2434,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     }));
     app.on_export_name_edited(on_window!(|state, name: SharedString| {
         state.handle(Msg::Export(ExportMsg::NameEdited(name.to_string())));
+    }));
+    app.on_export_preset_changed(on_window!(|state, index: i32| {
+        state.handle(Msg::Export(ExportMsg::PresetChanged(index)));
     }));
     app.on_export_rate_changed(on_window!(|state, index: i32| {
         state.handle(Msg::Export(ExportMsg::RateChanged(index)));
