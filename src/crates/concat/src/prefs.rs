@@ -465,11 +465,19 @@ pub struct AssistantPrefs {
 }
 
 impl Preferences {
-    /// The remembered parent folder, if it is still a directory.
+    /// The remembered parent folder, if it is still a directory - unless it
+    /// is the folder upstream Concat makes its projects in, `Concat` on the
+    /// desktop: a settings file Concat.app shares, or one an earlier build
+    /// wrote, would otherwise send every new PAO project there. The file is
+    /// left as it is, since Concat.app writes it back whenever it makes a
+    /// project; PAO's own default, `PAO` on the desktop, is used instead.
     pub fn project_location(&self) -> Option<&str> {
+        let desktop = dirs::desktop_dir();
+        let home = dirs::home_dir();
         self.last_project_location
             .as_deref()
             .filter(|location| std::path::Path::new(location).is_dir())
+            .filter(|location| !concat_default(location, desktop.as_deref(), home.as_deref()))
     }
 
     /// Where the project at `project` exports to until the sheet is told
@@ -810,6 +818,22 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     file.sync_all()
 }
 
+/// Whether `location` is where upstream Concat makes new projects: a
+/// folder named `Concat` on the desktop, in the home's Desktop or, as on an
+/// iPhone, in its Documents.
+fn concat_default(location: &str, desktop: Option<&Path>, home: Option<&Path>) -> bool {
+    let path = Path::new(location);
+    if path.file_name().and_then(|name| name.to_str()) != Some("Concat") {
+        return false;
+    }
+    path.parent().is_some_and(|parent| {
+        desktop == Some(parent)
+            || home.is_some_and(|home| {
+                parent == home.join("Desktop") || parent == home.join("Documents")
+            })
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -902,6 +926,46 @@ mod tests {
             .count();
         assert_eq!(leftovers, 0);
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Concat's own new-project folder, `Concat` on the desktop, is never
+    /// offered for a PAO project; a folder of that name anywhere else, or
+    /// any other folder, is.
+    #[test]
+    fn concat_s_new_project_folder_is_passed_over() {
+        let desktop = Path::new("/Users/me/Desktop");
+        let home = Path::new("/Users/me");
+        assert!(concat_default(
+            "/Users/me/Desktop/Concat",
+            Some(desktop),
+            Some(home)
+        ));
+        assert!(concat_default("/Users/me/Desktop/Concat", None, Some(home)));
+        assert!(concat_default(
+            "/Users/me/Documents/Concat",
+            None,
+            Some(home)
+        ));
+        assert!(concat_default(
+            "/Users/me/OneDrive/Desktop/Concat",
+            Some(Path::new("/Users/me/OneDrive/Desktop")),
+            Some(home)
+        ));
+        assert!(!concat_default(
+            "/Users/me/Desktop/PAO",
+            Some(desktop),
+            Some(home)
+        ));
+        assert!(!concat_default(
+            "/Users/me/Films/Concat",
+            Some(desktop),
+            Some(home)
+        ));
+        assert!(!concat_default(
+            "/Users/me/Desktop/Concat videos",
+            Some(desktop),
+            Some(home)
+        ));
     }
 
     #[test]
