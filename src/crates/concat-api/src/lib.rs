@@ -50,17 +50,19 @@ pub use concat_host::AppDirs;
 use concat_host::cutout::{self, AnalyseRequest, Cutouts};
 use concat_host::export::{self, Exporter};
 use concat_host::preview::{FrameSpec, Monitor};
+use concat_host::read_aloud::{self, Line};
 use concat_host::session::EditorView;
 use concat_host::stabilize::{StabilizeRequest, Stabilizers};
 use concat_host::templates::{self, SlotFill};
 use concat_host::{ProjectInfo, Session, Titles, lock, media, projects};
 use concat_project::Command;
-use concat_project::model::{Cover, VideoSettings};
+use concat_project::commands::FileCue;
+use concat_project::model::{Cover, MediaOrigin, VideoSettings};
 
 pub use message::{
     API_VERSION, ApiError, CaptionSegment, ClipBounds, Dirs, Done, ErrorCode, Event, ExportSpec,
     Fill, JobState, JobStatus, ModelInfo, ModelsInfo, PackageInfo, ParamInfo, PeaksInfo, Picture,
-    Reply, Request, Response, ShapeCard, Started, VersionInfo, VoiceItem, Written,
+    ReadPlaced, Reply, Request, Response, ShapeCard, Started, VersionInfo, VoiceItem, Written,
 };
 
 /// The export sheet's middle quality, and what an export gets when the
@@ -330,6 +332,9 @@ pub struct Api {
     /// Each running reverse's own stop flag, by job, once the slot has
     /// handed it one; `None` for a job cancelled before it began.
     reverse_stops: ReverseStops,
+    /// What finished readings left to land in sessions of this API's own;
+    /// see [`Api::land`].
+    landings: Landings,
     /// The window this API is embedded in, when it lends its project.
     window: Option<Arc<dyn WindowLink>>,
     /// Whether this API edits the window's project and nothing else; see
@@ -404,6 +409,7 @@ impl Api {
             speech: Arc::new(concat_speech::Speech::new()),
             reversers: Arc::new(concat_host::Reversers::new()),
             reverse_stops: ReverseStops::default(),
+            landings: Landings::default(),
             window: None,
             live_only: false,
         }
@@ -611,6 +617,7 @@ impl Api {
     /// it begins reports through the sink from then on.
     pub fn dispatch(&mut self, request: Request) -> Response {
         self.jobs.reap(&self.book);
+        self.land();
         self.run(request).into()
     }
 
@@ -734,6 +741,31 @@ impl Api {
                 speed,
             } => Ok(Reply::Started(
                 self.speak(&path, text, model, voice, speed)?,
+            )),
+            Request::SpeechReadTitles {
+                path,
+                clip_ids,
+                track_id,
+                model,
+                voice,
+                speed,
+            } => Ok(Reply::Started(self.read_titles(
+                &path,
+                &clip_ids,
+                track_id.as_deref(),
+                model,
+                voice,
+                speed,
+            )?)),
+            Request::SpeechNarrate {
+                path,
+                text,
+                start,
+                model,
+                voice,
+                speed,
+            } => Ok(Reply::Started(
+                self.narrate(&path, &text, start, model, voice, speed)?,
             )),
             Request::SpeechCancel { job } => {
                 self.cancel_reading(&job)?;
@@ -1561,13 +1593,28 @@ impl Api {
         label: &'static str,
         work: impl FnOnce() -> Event + Send + 'static,
     ) -> Result<Started, ApiError> {
+        self.background_stopping(started, label, move |_| work())
+    }
+
+    /// [`Api::background`], `work` handed the job's stop flag, raised by
+    /// [`Request::SpeechCancel`] for a reading and by
+    /// [`Stopper::cancel_all`]: what a job of several steps looks at
+    /// between them.
+    fn background_stopping(
+        &mut self,
+        started: Started,
+        label: &'static str,
+        work: impl FnOnce(&std::sync::atomic::AtomicBool) -> Event + Send + 'static,
+    ) -> Result<Started, ApiError> {
         let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        self.book
-            .start(JobStatus::running(&started.job, &started.path, ""), cancel);
+        self.book.start(
+            JobStatus::running(&started.job, &started.path, ""),
+            Arc::clone(&cancel),
+        );
         let events = Arc::clone(&self.events);
         use concat_host::jobs::sched::{End, Job, Lane};
         let ticket = concat_host::jobs::scheduler().submit_then(
-            Job::infallible(Lane::Background, move |_| events(work())).label(label),
+            Job::infallible(Lane::Background, move |_| events(work(&cancel))).label(label),
             |_| {},
         );
         if let Some(End::Refused(why)) = ticket.end() {
@@ -1710,11 +1757,239 @@ impl Api {
         })
     }
 
+    /// [`Request::SpeechReadTitles`]: the titles named and those on the
+    /// lane named, in timeline order.
+    fn read_titles(
+        &mut self,
+        path: &str,
+        clip_ids: &[String],
+        track_id: Option<&str>,
+        model: Option<String>,
+        voice: Option<i32>,
+        speed: Option<f32>,
+    ) -> Result<Started, ApiError> {
+        let lines = {
+            let session = self.session(path)?;
+            let timeline = session.project().active();
+            if let Some(track) = track_id
+                && timeline.track(track).is_none()
+            {
+                return Err(ApiError::invalid(format!(
+                    "no lane {track} on the timeline"
+                )));
+            }
+            if let Some(missing) = clip_ids.iter().find(|id| timeline.clip(id).is_none()) {
+                return Err(ApiError::invalid(format!(
+                    "no clip {missing} on the timeline"
+                )));
+            }
+            read_aloud::lines_of(timeline.clips.iter().map(Arc::as_ref).filter(|clip| {
+                clip_ids.contains(&clip.id) || track_id == Some(clip.track_id.as_str())
+            }))
+        };
+        if lines.is_empty() {
+            return Err(ApiError::invalid(
+                if clip_ids.is_empty() && track_id.is_none() {
+                    "name the titles to read: their clipIds, or the trackId of their lane"
+                } else {
+                    "there are no words to read: none of those clips is a title with words in it"
+                },
+            ));
+        }
+        let reading = self.reading(model, voice, speed)?;
+        self.read_aloud(path, lines, reading)
+    }
+
+    /// [`Request::SpeechNarrate`].
+    fn narrate(
+        &mut self,
+        path: &str,
+        text: &str,
+        start: f64,
+        model: Option<String>,
+        voice: Option<i32>,
+        speed: Option<f32>,
+    ) -> Result<Started, ApiError> {
+        self.folder_of(path)?;
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(ApiError::invalid("there is no text to read"));
+        }
+        if !(start.is_finite() && start >= 0.0) {
+            return Err(ApiError::invalid(format!(
+                "{start} s is not a time on the timeline"
+            )));
+        }
+        let reading = self.reading(model, voice, speed)?;
+        self.read_aloud(path, vec![Line::script(start, text)], reading)
+    }
+
+    /// The voice a reading is read in: the model, voice and pace asked
+    /// for, filled in where they are not - the Vietnamese voice when one is
+    /// downloaded (Piper, which reads most clearly, then Mimic 3), else the
+    /// model in use, still loaded from the last read, else the first
+    /// speech model downloaded; and the model's own voice. Refused, saying
+    /// that no Vietnamese voice is installed and how to get one, when no
+    /// speech model is downloaded at all.
+    fn reading(
+        &self,
+        model: Option<String>,
+        voice: Option<i32>,
+        speed: Option<f32>,
+    ) -> Result<Reading, ApiError> {
+        use concat_speech::tts::{self, Family};
+        let pace = speed.unwrap_or(1.0);
+        if !(0.5..=2.0).contains(&pace) {
+            return Err(ApiError::invalid(format!(
+                "speed {pace} is not a pace from 0.5 to 2"
+            )));
+        }
+        let status = concat_speech::Speech::status(&self.dirs).map_err(ApiError::failed)?;
+        let downloaded: Vec<&str> = status
+            .models
+            .iter()
+            .filter(|model| model.downloaded)
+            .map(|model| model.id.as_str())
+            .collect();
+        let model = match (model, voice) {
+            (Some(model), _) => model,
+            // A voice says its model: a Vietnamese voice its own, any other
+            // the first downloaded model of its family.
+            (None, Some(voice)) => tts::vits_model_of(voice)
+                .or_else(|| {
+                    downloaded
+                        .iter()
+                        .copied()
+                        .find(|id| tts::voice_family(voice) == Some(tts::family_of(id)))
+                })
+                .ok_or_else(|| {
+                    ApiError::invalid(format!(
+                        "no downloaded speech model reads with voice {voice}"
+                    ))
+                })?
+                .to_owned(),
+            // PAO's people sell in Vietnamese: its voice comes first,
+            // whatever language the interface is in.
+            (None, None) => tts::vietnamese_default("vi", &downloaded)
+                .map(|(model, _)| model.to_owned())
+                .or_else(|| {
+                    self.speech
+                        .loaded_model()
+                        .filter(|loaded| downloaded.contains(&loaded.as_str()))
+                })
+                .or_else(|| downloaded.first().map(|model| (*model).to_owned()))
+                .ok_or_else(no_voice)?,
+        };
+        if !downloaded.contains(&model.as_str()) {
+            return Err(if status.models.iter().any(|known| known.id == model) {
+                ApiError::failed(format!(
+                    "the speech model {model} is not downloaded: download it in Settings > Speech"
+                ))
+            } else {
+                ApiError::invalid(format!(
+                    "unknown speech model {model:?}: models.list names them"
+                ))
+            });
+        }
+        let family = tts::family_of(&model);
+        let reads_with = |id: i32| {
+            tts::voice_family(id) == Some(family)
+                && !tts::is_clone(id)
+                && tts::vits_model_of(id).is_none_or(|own| own == model)
+        };
+        let voice = match voice {
+            Some(voice) if reads_with(voice) => voice,
+            Some(voice) => {
+                return Err(ApiError::invalid(format!(
+                    "{model} does not read with voice {voice}: models.list names the voices"
+                )));
+            }
+            None => status
+                .voices
+                .iter()
+                .map(|offered| offered.id)
+                .find(|id| reads_with(*id))
+                .ok_or_else(|| ApiError::failed(format!("{model} has no voice to read with")))?,
+        };
+        Ok(Reading {
+            model,
+            voice,
+            pace,
+            paced: family != Family::Chatterbox,
+        })
+    }
+
+    /// Reads `lines` in `reading` as one job on the scheduler's background
+    /// lane - each read fitted to its line, up to [`read_aloud::MAX_RATE`]
+    /// times the pace by a voice that honours one - and once every one is
+    /// read places them all, their files in the bin, in one undo step: in
+    /// the window, from the job's own thread; in a session of this API's,
+    /// before the next request runs ([`Api::land`]). A reading, as
+    /// [`Request::SpeechCancel`] knows it: stopped there, nothing lands.
+    /// One at a time: the voice is free between a reading's lines, and
+    /// another reading begun there would fail it part-way.
+    fn read_aloud(
+        &mut self,
+        path: &str,
+        lines: Vec<Line>,
+        reading: Reading,
+    ) -> Result<Started, ApiError> {
+        let folder = self.folder_of(path)?;
+        if self.jobs.runs_any("reading") || self.speech.is_busy() {
+            return Err(ApiError::new(
+                ErrorCode::Busy,
+                "a reading is already running: wait for it to end, or cancel it, then ask again",
+            ));
+        }
+        let landing = match self.live(path) {
+            Some(window) => Landing::Window(window, path.to_owned()),
+            None => Landing::Here(Arc::clone(&self.landings), folder.clone()),
+        };
+        let started = Started {
+            job: self.jobs.mint(),
+            path: folder.clone(),
+            output: String::new(),
+        };
+        let job = ReadingJob {
+            job: started.job.clone(),
+            folder,
+            lines,
+            reading,
+            speech: Arc::clone(&self.speech),
+            dirs: self.dirs.clone(),
+            events: Arc::clone(&self.events),
+            landing,
+        };
+        self.background_stopping(started, "reading", move |stop| job.run(stop))
+    }
+
+    /// Lands what finished readings left for sessions of this API's own -
+    /// whose state only this thread may touch - before the request about
+    /// to run, so no request ever finds such a project without them. A
+    /// project closed before its reading ended gets nothing.
+    fn land(&mut self) {
+        let landings = std::mem::take(
+            &mut *self
+                .landings
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        for (folder, command) in landings {
+            if let Some(session) = self.sessions.get_mut(&key_of(&folder)) {
+                // Its numbers were checked on the job's thread, and past
+                // them a placing refuses nothing: every file goes in the
+                // bin, and every clip on a lane, a new one if need be.
+                let _ = session.apply(command);
+            }
+        }
+    }
+
     /// [`Request::SpeechCancel`]. The reading slot may be the window's as
     /// well: only a reading of this API's reaches it, and while one runs
-    /// the slot is its.
+    /// the slot is its. A reading of titles is stopped between them too.
     fn cancel_reading(&mut self, job: &str) -> Result<(), ApiError> {
         self.no_such_job(job, "reading")?;
+        self.book.cancel(job);
         self.speech.cancel();
         Ok(())
     }
@@ -2041,7 +2316,9 @@ impl Api {
     /// which draws and plays the edit this API holds, so the two never open
     /// the folder twice. An error when it is not open here: the window's
     /// project, lent to requests in live mode, is never handed out, since
-    /// it lives on the window's thread.
+    /// it lives on the window's thread. A reading that has ended since the
+    /// last request is not in it yet: its voices land as the next request
+    /// runs.
     pub fn open_session(&self, path: &str) -> Result<&Session, ApiError> {
         self.sessions
             .get(&key_of(path))
@@ -2207,6 +2484,13 @@ impl Jobs {
             && self.running.iter().any(|(running, _)| running == name)
     }
 
+    /// Whether any job of this API's of `kind` is still running.
+    fn runs_any(&self, kind: &str) -> bool {
+        self.running
+            .iter()
+            .any(|(running, _)| self.kinds.get(running) == Some(&kind))
+    }
+
     /// Forgets the jobs that have ended. One that ended without its last
     /// event - a panic in the render - is booked as failed.
     fn reap(&mut self, book: &job::Book) {
@@ -2239,6 +2523,192 @@ fn lock_stops(
     stops
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// What a cancelled reading says.
+const READING_CANCELLED: &str = "The reading was cancelled";
+
+/// Why a reading has nothing to read with: no speech model is downloaded.
+fn no_voice() -> ApiError {
+    ApiError::failed(
+        "no Vietnamese voice is installed: download Vietnamese · Piper (it reads most clearly) or Vietnamese · Mimic 3 (its licence suits videos that sell) in Settings > Speech, then ask again",
+    )
+}
+
+/// The voice a reading is read in; see [`Api::reading`].
+struct Reading {
+    model: String,
+    voice: i32,
+    /// The pace, 1 being the voice's own.
+    pace: f32,
+    /// Whether the model honours a pace: the studio voice reads at its own.
+    paced: bool,
+}
+
+/// What finished readings left for sessions of this API's own, each with
+/// the project folder it is for; see [`Api::land`].
+type Landings = Arc<Mutex<Vec<(String, Command)>>>;
+
+/// Where a reading's edit lands once every line is read.
+enum Landing {
+    /// The project the window lends, through the window, whose link may be
+    /// called from any thread, the job's own included.
+    Window(Arc<dyn WindowLink>, String),
+    /// A session of this API's, which only its thread may touch: left,
+    /// with the project's folder, for [`Api::land`].
+    Here(Landings, String),
+}
+
+impl Landing {
+    fn land(&self, command: Command) -> Result<(), ApiError> {
+        match self {
+            Landing::Window(window, path) => window.apply(path, command).map(drop),
+            Landing::Here(landings, folder) => {
+                landings
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push((folder.clone(), command));
+                Ok(())
+            }
+        }
+    }
+}
+
+/// A reading in flight - titles or a script read aloud, then placed -
+/// with everything its thread needs, owned.
+struct ReadingJob {
+    job: String,
+    /// The project folder, where the reads are written.
+    folder: String,
+    lines: Vec<Line>,
+    reading: Reading,
+    speech: Arc<concat_speech::Speech>,
+    dirs: AppDirs,
+    events: EventSink,
+    landing: Landing,
+}
+
+impl ReadingJob {
+    /// Reads every line, then places them all: the job's last event.
+    fn run(self, stop: &std::sync::atomic::AtomicBool) -> Event {
+        let placed = self.read(stop).and_then(|(reads, files)| {
+            let command = Command::PlaceFiles { files };
+            if command.has_non_finite() {
+                return Err(ApiError::failed(
+                    "a read came back with no length to place it by",
+                ));
+            }
+            if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err(halt_error(Halt::Cancelled, READING_CANCELLED));
+            }
+            self.landing.land(command)?;
+            Ok(reads)
+        });
+        match placed {
+            Ok(reads) => Event::SpeechPlaced {
+                job: self.job,
+                path: self.folder,
+                reads,
+            },
+            Err(error) => Event::SpeechFailed {
+                job: self.job,
+                path: self.folder,
+                error,
+            },
+        }
+    }
+
+    /// Every line read to fit, in order, each a read to report and a file
+    /// to place; stopped, or failed, at the first line that is.
+    fn read(
+        &self,
+        stop: &std::sync::atomic::AtomicBool,
+    ) -> Result<(Vec<ReadPlaced>, Vec<FileCue>), ApiError> {
+        let count = self.lines.len() as f32;
+        let max_rate = if self.reading.paced {
+            read_aloud::MAX_RATE
+        } else {
+            1.0
+        };
+        let mut reads = Vec::with_capacity(self.lines.len());
+        let mut files = Vec::with_capacity(self.lines.len());
+        for (done, line) in self.lines.iter().enumerate() {
+            if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err(halt_error(Halt::Cancelled, READING_CANCELLED));
+            }
+            let through = done as f32 / count;
+            let read = read_aloud::read_to_fit(line, max_rate, |rate| {
+                let request = concat_speech::tts::SpeakRequest {
+                    model_id: self.reading.model.clone(),
+                    voice: self.reading.voice,
+                    reference: None,
+                    text: line.text.clone(),
+                    speed: self.reading.pace * rate,
+                    project: self.folder.clone(),
+                };
+                let progress = self.progress(through, count, rate > 1.0);
+                let spoken = self.speech.speak(&self.dirs, &request, progress)?;
+                let seconds = spoken.duration;
+                Ok::<_, Halt>((spoken, seconds))
+            })
+            .map_err(|halt| halt_error(halt, READING_CANCELLED))?;
+            let mut item = media::probe(&read.spoken.path)
+                .map_err(ApiError::failed)?
+                .to_new_media();
+            // Shelved in the bin under Generated › Speech, as the window's
+            // reads are.
+            item.origin = Some(MediaOrigin::Speech);
+            reads.push(ReadPlaced {
+                clip_id: line.clip_id.clone(),
+                start: line.start,
+                duration: read.spoken.duration,
+                rate: read.rate,
+                overflow: read.overflow,
+                file: read.spoken.path,
+            });
+            files.push(FileCue {
+                item,
+                start: line.start,
+            });
+        }
+        Ok((reads, files))
+    }
+
+    /// What the read of a line `through` of the way into the reading says
+    /// as it goes: the model loading, and how far the line's first read
+    /// has got. A faster read `again` says nothing, since it would take
+    /// the figure back.
+    fn progress(
+        &self,
+        through: f32,
+        count: f32,
+        again: bool,
+    ) -> impl FnMut(concat_speech::JobStage) + Send + 'static {
+        let (events, job, folder) = (
+            Arc::clone(&self.events),
+            self.job.clone(),
+            self.folder.clone(),
+        );
+        move |stage| {
+            if again {
+                return;
+            }
+            let (stage, fraction) = match stage {
+                concat_speech::JobStage::Reading | concat_speech::JobStage::Loading => {
+                    ("loading", through)
+                }
+                concat_speech::JobStage::Working { done, .. } => {
+                    ("reading", through + done / count)
+                }
+            };
+            events(Event::SpeechProgress {
+                job: job.clone(),
+                path: folder.clone(),
+                stage: stage.to_owned(),
+                fraction,
+            });
+        }
+    }
 }
 
 /// Where an export is drawn.
@@ -2654,6 +3124,19 @@ mod tests {
         }
     }
 
+    /// A sound file `seconds` long, as the probe describes one.
+    fn sound(path: &str, seconds: f64) -> NewMedia {
+        NewMedia {
+            name: path.rsplit('/').next().unwrap_or(path).to_owned(),
+            duration: Some(seconds),
+            kind: MediaKind::Audio,
+            width: None,
+            height: None,
+            has_audio: true,
+            ..still(path)
+        }
+    }
+
     /// A project named `name` under the scratch folder, open.
     fn project(api: &mut Api, scratch: &tempfile::TempDir, name: &str) -> String {
         let location = scratch.path().to_string_lossy().into_owned();
@@ -3008,6 +3491,259 @@ mod tests {
             placement: None,
             size: None,
         }));
+    }
+
+    /// A reading's parameters are its words and where they go; the voice,
+    /// its model and its pace are the API's to choose when left out.
+    #[test]
+    fn a_reading_needs_only_what_to_read_and_the_rest_is_left_to_the_api() {
+        let read = |request: serde_json::Value| -> Request {
+            serde_json::from_value(request).expect("parses")
+        };
+        assert_eq!(
+            read(json!({ "method": "speech.readTitles", "path": "/p", "trackId": "t3" })),
+            Request::SpeechReadTitles {
+                path: "/p".to_owned(),
+                clip_ids: Vec::new(),
+                track_id: Some("t3".to_owned()),
+                model: None,
+                voice: None,
+                speed: None,
+            }
+        );
+        assert_eq!(
+            read(json!({
+                "method": "speech.readTitles", "path": "/p", "clipIds": ["c1", "c4"],
+                "model": "vits-mimic3-vi_VN-vais1000_low", "voice": 3101, "speed": 1.2,
+            })),
+            Request::SpeechReadTitles {
+                path: "/p".to_owned(),
+                clip_ids: vec!["c1".to_owned(), "c4".to_owned()],
+                track_id: None,
+                model: Some("vits-mimic3-vi_VN-vais1000_low".to_owned()),
+                voice: Some(3101),
+                speed: Some(1.2),
+            }
+        );
+        assert_eq!(
+            read(
+                json!({ "method": "speech.narrate", "path": "/p", "text": "Mua ngay", "start": 2.5 })
+            ),
+            Request::SpeechNarrate {
+                path: "/p".to_owned(),
+                text: "Mua ngay".to_owned(),
+                start: 2.5,
+                model: None,
+                voice: None,
+                speed: None,
+            }
+        );
+        for incomplete in [
+            json!({ "method": "speech.narrate", "path": "/p", "text": "Mua ngay" }),
+            json!({ "method": "speech.narrate", "path": "/p", "start": 0.0 }),
+            json!({ "method": "speech.readTitles", "clipIds": ["c1"] }),
+        ] {
+            assert!(
+                serde_json::from_value::<Request>(incomplete.clone()).is_err(),
+                "{incomplete}"
+            );
+        }
+    }
+
+    /// A reading names what it reads and is refused, before any job
+    /// starts, for what it cannot read; with no speech model on the
+    /// machine, it says no Vietnamese voice is installed.
+    #[test]
+    fn a_reading_is_refused_for_what_it_cannot_read_and_for_want_of_a_voice() {
+        let (mut api, scratch, _) = api();
+        let path = project(&mut api, &scratch, "Spoken");
+        let title = view(ok(api.dispatch(Request::EditApply {
+            path: path.clone(),
+            command: Box::new(Command::AddTextClip {
+                track_id: None,
+                above: true,
+                start: 1.0,
+                style: Some(concat_project::model::TextStyle {
+                    content: "Giá chỉ 199k".to_owned(),
+                    ..Default::default()
+                }),
+                duration: Some(2.0),
+                offset_y: None,
+            }),
+        })));
+        let title_id = title.created_id.expect("minted");
+        let lane = title
+            .project
+            .active()
+            .clip(&title_id)
+            .expect("placed")
+            .track_id
+            .clone();
+        let added = view(ok(api.dispatch(Request::EditApply {
+            path: path.clone(),
+            command: Box::new(Command::AddMedia {
+                item: still("/nowhere/still.png"),
+            }),
+        })));
+        let still_id = view(ok(api.dispatch(Request::EditApply {
+            path: path.clone(),
+            command: Box::new(Command::AddClipAtFirstFree {
+                media_id: added.created_id.expect("minted"),
+                start: 0.0,
+            }),
+        })))
+        .created_id
+        .expect("minted");
+        let refusal = |api: &mut Api, request: serde_json::Value| {
+            let request: Request = serde_json::from_value(request).expect("parses");
+            err(api.dispatch(request))
+        };
+        for (request, why) in [
+            (
+                json!({ "method": "speech.readTitles", "path": path }),
+                "name the titles",
+            ),
+            (
+                json!({ "method": "speech.readTitles", "path": path, "clipIds": ["c404"] }),
+                "no clip c404",
+            ),
+            (
+                json!({ "method": "speech.readTitles", "path": path, "trackId": "t404" }),
+                "no lane t404",
+            ),
+            (
+                json!({ "method": "speech.readTitles", "path": path, "clipIds": [still_id] }),
+                "no words to read",
+            ),
+            (
+                json!({ "method": "speech.readTitles", "path": path, "clipIds": [title_id], "speed": 3.0 }),
+                "not a pace",
+            ),
+            (
+                json!({ "method": "speech.readTitles", "path": path, "clipIds": [title_id], "model": "nope" }),
+                "unknown speech model",
+            ),
+            (
+                json!({ "method": "speech.narrate", "path": path, "text": "  ", "start": 1.0 }),
+                "no text to read",
+            ),
+            (
+                json!({ "method": "speech.narrate", "path": path, "text": "Mua ngay", "start": -1.0 }),
+                "not a time",
+            ),
+        ] {
+            let refused = refusal(&mut api, request);
+            assert_eq!(refused.code, ErrorCode::Invalid, "{refused}");
+            assert!(refused.message.contains(why), "{refused}");
+        }
+        for request in [
+            json!({ "method": "speech.readTitles", "path": path, "clipIds": [title_id] }),
+            json!({ "method": "speech.readTitles", "path": path, "trackId": lane }),
+            json!({ "method": "speech.narrate", "path": path, "text": "Giảm 50% hôm nay", "start": 0.5 }),
+        ] {
+            let refused = refusal(&mut api, request);
+            assert_eq!(refused.code, ErrorCode::Failed, "{refused}");
+            assert!(
+                refused.message.contains("no Vietnamese voice is installed")
+                    && refused.message.contains("Settings > Speech"),
+                "{refused}"
+            );
+        }
+        let closed = refusal(
+            &mut api,
+            json!({ "method": "speech.narrate", "path": scratch.path().join("Elsewhere"), "text": "hi", "start": 0.0 }),
+        );
+        assert_eq!(closed.code, ErrorCode::NotOpen, "{closed}");
+        assert_eq!(api.running(), 0, "no reading was started");
+    }
+
+    /// One reading at a time: another asked for while one runs is busy,
+    /// and nothing more begins.
+    #[test]
+    fn a_reading_asked_for_while_one_runs_is_busy() {
+        let (mut api, scratch, _) = api();
+        let path = project(&mut api, &scratch, "Twice");
+        let job = api.jobs.mint();
+        let begun = Started {
+            job: job.clone(),
+            path: path.clone(),
+            output: String::new(),
+        };
+        // A reading that goes on until it is stopped.
+        api.background_stopping(begun, "reading", {
+            let (job, path) = (job.clone(), path.clone());
+            move |stop| {
+                while !stop.load(Ordering::Relaxed) {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                Event::SpeechFailed {
+                    job,
+                    path,
+                    error: halt_error(Halt::Cancelled, READING_CANCELLED),
+                }
+            }
+        })
+        .expect("begun");
+        let reading = Reading {
+            model: "vits-piper-vi_VN-vais1000-medium-int8".to_owned(),
+            voice: 3100,
+            pace: 1.0,
+            paced: true,
+        };
+        let busy = api
+            .read_aloud(&path, vec![Line::script(0.0, "Mua ngay")], reading)
+            .expect_err("busy");
+        assert_eq!(busy.code, ErrorCode::Busy, "{busy}");
+        assert_eq!(api.running(), 1, "nothing more began");
+        ok(api.dispatch(Request::SpeechCancel { job }));
+        api.finish();
+        assert_eq!(api.running(), 0);
+    }
+
+    /// What a reading leaves for a project of the API's own lands before
+    /// the next request runs, its files and clips one undo step; a project
+    /// closed before then has nowhere for it to land.
+    #[test]
+    fn a_reading_lands_before_the_next_request_as_one_undo_step() {
+        let (mut api, scratch, _) = api();
+        let path = project(&mut api, &scratch, "Voiced");
+        let reads = |files: &[(&str, f64)]| Command::PlaceFiles {
+            files: files
+                .iter()
+                .map(|(file, start)| FileCue {
+                    item: sound(file, 1.5),
+                    start: *start,
+                })
+                .collect(),
+        };
+        Landing::Here(Arc::clone(&api.landings), path.clone())
+            .land(reads(&[("/voice/one.wav", 1.0), ("/voice/two.wav", 3.0)]))
+            .expect("left to land");
+        let landed = view(ok(api.dispatch(Request::ProjectGet { path: path.clone() })));
+        assert_eq!(landed.project.media.len(), 2);
+        let clips = &landed.project.active().clips;
+        let starts: Vec<f64> = clips.iter().map(|clip| clip.start).collect();
+        assert_eq!(starts, [1.0, 3.0]);
+        assert!(
+            clips
+                .iter()
+                .all(|clip| clip.kind == concat_project::model::ClipKind::Audio)
+        );
+        let undone = view(ok(api.dispatch(Request::EditUndo { path: path.clone() })));
+        assert!(
+            undone.project.media.is_empty() && undone.project.active().clips.is_empty(),
+            "one undo takes the files and the clips back"
+        );
+
+        ok(api.dispatch(Request::ProjectClose {
+            path: path.clone(),
+            save: false,
+        }));
+        Landing::Here(Arc::clone(&api.landings), path.clone())
+            .land(reads(&[("/voice/late.wav", 0.0)]))
+            .expect("left to land");
+        let reopened = view(ok(api.dispatch(Request::ProjectOpen { path })));
+        assert!(reopened.project.media.is_empty(), "nowhere to land");
     }
 
     /// Freeze splits a picture and holds it in one undo step; reverse and
@@ -3922,6 +4658,37 @@ mod tests {
         );
     }
 
+    /// A reading of the project the window lends is asked of the window's
+    /// session, and lands through the window, in its history, as one edit.
+    #[test]
+    fn a_reading_of_the_window_s_project_lands_through_the_window() {
+        let (mut api, scratch, _events) = api();
+        let (path, _open, window) = handed_to_window(&mut api, &scratch, "Read here", true);
+        let refused = err(api.dispatch(Request::SpeechNarrate {
+            path: path.clone(),
+            text: "Xin chào".to_owned(),
+            start: 0.0,
+            model: None,
+            voice: None,
+            speed: None,
+        }));
+        assert_eq!(refused.code, ErrorCode::Failed, "{refused}");
+        assert!(refused.message.contains("no Vietnamese voice"), "{refused}");
+        Landing::Window(Arc::clone(&window) as Arc<dyn WindowLink>, path)
+            .land(Command::PlaceFiles {
+                files: vec![FileCue {
+                    item: sound("/voice/one.wav", 1.5),
+                    start: 2.0,
+                }],
+            })
+            .expect("landed");
+        assert_eq!(WindowStandIn::count(&window.edits), 1, "one edit");
+        let session = window.session();
+        assert_eq!(session.project().media.len(), 1);
+        assert_eq!(session.project().active().clips[0].start, 2.0);
+        assert!(session.can_undo());
+    }
+
     #[test]
     fn no_request_naming_the_live_project_answers_not_open() {
         let (mut api, scratch, _events) = api();
@@ -3969,6 +4736,22 @@ mod tests {
                 }],
                 placement: None,
                 size: None,
+            },
+            Request::SpeechReadTitles {
+                path: path.clone(),
+                clip_ids: vec![clip.id.clone()],
+                track_id: None,
+                model: None,
+                voice: None,
+                speed: None,
+            },
+            Request::SpeechNarrate {
+                path: path.clone(),
+                text: "Xin chào".to_owned(),
+                start: 0.0,
+                model: None,
+                voice: None,
+                speed: None,
             },
             Request::MediaPeaks {
                 path: Some(path.clone()),

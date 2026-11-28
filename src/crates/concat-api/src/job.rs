@@ -129,6 +129,11 @@ impl Book {
                 status.output = file.clone();
                 status.fraction = 1.0;
             }
+            Event::SpeechPlaced { reads, .. } => {
+                status.state = JobState::Done;
+                status.reads = reads.clone();
+                status.fraction = 1.0;
+            }
             Event::SpeechProgress {
                 stage, fraction, ..
             } => {
@@ -190,6 +195,14 @@ impl Book {
     /// How many jobs are running: begun and not yet finished.
     pub(crate) fn running(&self) -> usize {
         self.inner().running.len()
+    }
+
+    /// Raises `job`'s stop flag while it runs: what a job of several steps
+    /// looks at between them, beside the slot each step waits on.
+    pub(crate) fn cancel(&self, job: &str) {
+        if let Some(flag) = self.inner().running.get(job) {
+            flag.store(true, Ordering::Relaxed);
+        }
     }
 
     /// Raises every running job's stop flag. How many there were.
@@ -282,6 +295,33 @@ mod tests {
         });
         assert_eq!(book.running(), 0);
         assert_eq!(book.status("j1").expect("known").state, JobState::Cancelled);
+    }
+
+    #[test]
+    fn one_job_is_stopped_alone_and_a_reading_keeps_what_it_placed() {
+        let book = Book::default();
+        let reading = begun(&book, "j1");
+        let export = begun(&book, "j2");
+        book.cancel("j1");
+        assert!(reading.load(Ordering::Relaxed));
+        assert!(!export.load(Ordering::Relaxed), "the other runs on");
+        let read = crate::message::ReadPlaced {
+            clip_id: Some("c4".to_owned()),
+            start: 2.0,
+            duration: 1.5,
+            rate: 1.2,
+            overflow: 0.0,
+            file: "/p/audio/speech.wav".to_owned(),
+        };
+        book.record(&Event::SpeechPlaced {
+            job: "j1".to_owned(),
+            path: "/p".to_owned(),
+            reads: vec![read.clone()],
+        });
+        let done = book.status("j1").expect("known");
+        assert_eq!(done.state, JobState::Done);
+        assert_eq!(done.reads, [read]);
+        assert_eq!(book.running(), 1, "only the export is left");
     }
 
     #[test]

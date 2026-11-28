@@ -95,6 +95,8 @@ fn reply_schema(method: &str, generator: &mut SchemaGenerator) -> Option<Value> 
         | "captions.transcribe"
         | "models.download"
         | "speech.speak"
+        | "speech.readTitles"
+        | "speech.narrate"
         | "clips.reverse" => of::<Started>(generator),
         "models.list" => of::<ModelsInfo>(generator),
         "shapes.list" => of::<Vec<ShapeCard>>(generator),
@@ -168,6 +170,28 @@ mod tests {
             assert!(
                 defs.contains_key(name),
                 "{name} is referred to but not defined"
+            );
+        }
+    }
+
+    /// A reading aloud replies with its job, as `speech.speak` does, and
+    /// the contract says what the job ends with: each read it placed.
+    #[test]
+    fn a_reading_replies_with_its_job_and_ends_saying_what_it_placed() {
+        let contract = contract_schema();
+        for method in ["speech.readTitles", "speech.narrate"] {
+            assert_eq!(
+                contract["replies"][method], contract["replies"]["speech.speak"],
+                "{method}"
+            );
+        }
+        let defs = &contract["$defs"];
+        assert!(defs["Event"].to_string().contains("\"speech.placed\""));
+        assert!(defs["JobStatus"]["properties"]["reads"].is_object());
+        for field in ["clipId", "start", "duration", "rate", "overflow", "file"] {
+            assert!(
+                defs["ReadPlaced"]["properties"][field].is_object(),
+                "{field}"
             );
         }
     }
