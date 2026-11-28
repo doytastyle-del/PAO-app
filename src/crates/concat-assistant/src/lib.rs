@@ -54,9 +54,21 @@ use std::time::Duration;
 pub use events::{Event, ParseError, interrupt_request, parse_line, user_message};
 pub use session::{Config, GRACE, McpServer, Session, args};
 
-/// The name Concat's MCP server goes by in the CLI's config, so its tools
-/// are `mcp__concat__<tool>`.
-pub const MCP_SERVER: &str = "concat";
+/// [`MCP_SERVER`] as a literal, which [`TOOL_PREFIX`] is put together
+/// from, so the two cannot disagree.
+macro_rules! mcp_server {
+    () => {
+        "pao"
+    };
+}
+
+/// The name PAO's MCP server goes by in the CLI's config, so its tools
+/// are `mcp__pao__<tool>`.
+pub const MCP_SERVER: &str = mcp_server!();
+
+/// What the CLI puts ahead of a tool's own name for each of
+/// [`MCP_SERVER`]'s tools: `mcp__pao__`, as in `mcp__pao__clips_split`.
+pub const TOOL_PREFIX: &str = concat!("mcp__", mcp_server!(), "__");
 
 /// How long `claude auth status` may take. It reads a file and may refresh
 /// a sign-in over the network; past this it is taken for hung.

@@ -10,7 +10,9 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-use concat_assistant::{Config, Event, GRACE, McpServer, Session, auth_status, locate};
+use concat_assistant::{
+    Config, Event, GRACE, McpServer, Session, TOOL_PREFIX, auth_status, locate,
+};
 
 /// How long one turn may take.
 const TURN: Duration = Duration::from_secs(120);
@@ -189,9 +191,9 @@ fn concats_tools_reach_the_model_through_the_mcp_config() {
         tools
             .1
             .iter()
-            .any(|tool| tool == "mcp__concat__concat_version")
+            .any(|tool| *tool == format!("{TOOL_PREFIX}concat_version"))
     );
-    assert!(tools.1.iter().all(|tool| tool.starts_with("mcp__concat__")));
+    assert!(tools.1.iter().all(|tool| tool.starts_with(TOOL_PREFIX)));
     assert_eq!(subtype, "success");
     assert_eq!(session.shutdown(GRACE).unwrap(), Some(0));
 }

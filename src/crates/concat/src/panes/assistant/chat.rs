@@ -18,12 +18,9 @@
 //! found. Calls and their results are matched by the call's id, never by
 //! order: one model message can come as several lines.
 
-use concat_assistant::Event;
+use concat_assistant::{Event, TOOL_PREFIX};
 
 use crate::i18n::{t, tf};
-
-/// What Concat's tools are called by the CLI, ahead of their own names.
-const TOOL_PREFIX: &str = "mcp__concat__";
 
 /// How much of a failure's own words a row keeps.
 const DETAIL_CHARS: usize = 600;
@@ -1155,13 +1152,13 @@ mod tests {
         chat.send("?");
         chat.apply(Event::ToolUse {
             id: "t1".to_owned(),
-            name: "mcp__concat__timeline_read".to_owned(),
+            name: "mcp__pao__timeline_read".to_owned(),
             input: serde_json::Value::Null,
         });
         // The same call on a second line of one message is one row.
         chat.apply(Event::ToolUse {
             id: "t1".to_owned(),
-            name: "mcp__concat__timeline_read".to_owned(),
+            name: "mcp__pao__timeline_read".to_owned(),
             input: serde_json::Value::Null,
         });
         assert_eq!(
@@ -1234,7 +1231,7 @@ mod tests {
         for (id, name) in [("u", "edit_undo"), ("s", "clips_split"), ("p", "clip_trim")] {
             chat.apply(Event::ToolUse {
                 id: id.to_owned(),
-                name: format!("mcp__concat__{name}"),
+                name: format!("mcp__pao__{name}"),
                 input: serde_json::Value::Null,
             });
         }
@@ -1248,7 +1245,7 @@ mod tests {
             });
         }
         chat.apply(Event::PermissionDenied {
-            tool_name: "mcp__concat__clip_trim".to_owned(),
+            tool_name: "mcp__pao__clip_trim".to_owned(),
             tool_use_id: "p".to_owned(),
             message: "denied".to_owned(),
         });

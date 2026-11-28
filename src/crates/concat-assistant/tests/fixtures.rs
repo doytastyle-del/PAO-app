@@ -6,7 +6,10 @@
 //! line by line as the session reads them. Recorded by hand, with the
 //! user's paths, session ids, socket and sign-in expiry and the recording
 //! session's own id masked, the lists of their own skills and plugins
-//! emptied and the frame's base64 cut short.
+//! emptied and the frame's base64 cut short. The server's names were
+//! changed to PAO's afterwards - its key, `pao`, and with it its tools'
+//! `mcp__pao__`, its own name and title, the version tool's title - and the
+//! model's own words left as it wrote them.
 
 use std::path::{Path, PathBuf};
 
@@ -180,7 +183,7 @@ fn two_turns_one_conversation() {
     assert_eq!(turns(&events), [success(), success()]);
     let results = results(&events);
     assert_eq!(results.len(), 1);
-    assert_eq!(results[0].0, "mcp__concat__concat_version");
+    assert_eq!(results[0].0, "mcp__pao__concat_version");
     let sessions: Vec<_> = events
         .iter()
         .filter_map(|event| match event {
@@ -271,7 +274,7 @@ fn a_preview_frame_comes_back_as_a_picture() {
             )
         })
         .expect("a result with a picture");
-    assert_eq!(frame.0, "mcp__concat__preview_frame");
+    assert_eq!(frame.0, "mcp__pao__preview_frame");
     match &frame.1 {
         Event::ToolResult { text, is_error, .. } => {
             assert!(!is_error);
@@ -306,7 +309,7 @@ fn a_refused_tool_is_said_twice() {
             _ => None,
         })
         .expect("a permission_denied");
-    assert_eq!(tool_name, "mcp__concat__concat_version");
+    assert_eq!(tool_name, "mcp__pao__concat_version");
     let results = results(&events);
     assert_eq!(results.len(), 1);
     match &results[0].1 {
