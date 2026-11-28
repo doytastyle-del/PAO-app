@@ -323,6 +323,8 @@ impl Studio {
         style.runs.clear();
         self.prefs.title_style = Some(style);
         self.prefs.save(&self.host.dirs);
+        // Captions in the plain look are set in it, an agent's too.
+        crate::panes::captions::share_captioning(self, None);
         self.notify(&t("textPanel.newTitlesUseThisStyle"), false);
     }
 

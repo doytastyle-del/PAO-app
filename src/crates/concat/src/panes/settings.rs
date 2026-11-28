@@ -1028,6 +1028,8 @@ impl SettingsPane {
         let transcriber = Arc::clone(&studio.host.transcriber);
         crate::panes::captions::share_hearing(studio);
         let hearing = studio.host.hearing.clone();
+        crate::panes::captions::share_captioning(studio, None);
+        let captioning = studio.host.captioning.clone();
         let speech = Arc::clone(&studio.host.speech);
         let reversers = Arc::clone(&studio.host.reversers);
         let prefs = &studio.prefs.server;
@@ -1068,6 +1070,7 @@ impl SettingsPane {
                     // a second copy of each.
                     api.share_transcriber(transcriber);
                     api.hear_by_default(hearing);
+                    api.caption_by_default(captioning);
                     api.share_speech(speech);
                     api.share_reversers(reversers);
                     api.share_window(Arc::new(crate::live::Live::new(live, lease)));

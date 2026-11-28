@@ -1861,6 +1861,8 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         .on_picked(on_window!(|state, id: SharedString| {
             state.prefs.caption_style = Some(id.to_string());
             state.prefs.save(&state.host.dirs);
+            // An agent's captions are set in it too.
+            crate::panes::captions::share_captioning(&state, None);
         }));
     app.global::<Meters>().on_clip_cleared({
         let weak = app.as_weak();

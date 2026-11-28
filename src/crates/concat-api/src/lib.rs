@@ -340,6 +340,83 @@ impl DefaultHearing {
     }
 }
 
+/// What captions are placed in when their caller names no placement or no
+/// size, and the look every caption placed is set in - a request names no
+/// look: the choices of the Captions sheet in the window this API is
+/// embedded in, so an agent's captions come out as the sheet would place
+/// them.
+#[derive(Clone, Debug, Default)]
+pub struct Captioning {
+    /// Where the sheet places captions, as a fraction of frame height from
+    /// the centre, positive down: one of
+    /// [`concat_host::captions::CAPTION_OFFSETS`]. `None` is near the
+    /// bottom.
+    pub offset_y: Option<f64>,
+    /// How large, as a cap height in fractions of the frame: one of
+    /// [`concat_host::captions::CAPTION_SIZES`]. `None` is medium.
+    pub font_size: Option<f64>,
+    /// The look captions are set in before their own place and size: the
+    /// text preset picked on the sheet, or the look a title was kept as.
+    /// `None` is the plain caption look.
+    pub style: Option<concat_project::model::TextStyle>,
+    /// The font that look's preset brings, registered on the project in
+    /// the same undo step as the captions.
+    pub font: Option<CaptionFont>,
+}
+
+/// A font a caption look brings, as its embedder installs it: put where
+/// the app keeps fonts when captions are first placed in it, not when it
+/// is picked. Cheap to clone; every clone installs the same font.
+#[derive(Clone)]
+pub struct CaptionFont(Arc<dyn Fn() -> Option<(String, String)> + Send + Sync>);
+
+impl CaptionFont {
+    /// The font `install` puts in place, handing back its family and the
+    /// installed file - what [`Command::AddFont`] registers - or `None`
+    /// when it cannot be installed. Called as captions are placed, on the
+    /// API's thread.
+    pub fn new(install: impl Fn() -> Option<(String, String)> + Send + Sync + 'static) -> Self {
+        CaptionFont(Arc::new(install))
+    }
+
+    /// Installs the font, and hands back the command that registers it on
+    /// a project; `None` when it cannot be installed.
+    pub fn install(&self) -> Option<Command> {
+        (self.0)().map(|(family, path)| Command::AddFont { family, path })
+    }
+}
+
+impl std::fmt::Debug for CaptionFont {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("CaptionFont")
+    }
+}
+
+/// [`Captioning`] as an embedder keeps it: set there whenever a choice it
+/// is made of changes, and read at each placing, so a server started
+/// before a look was picked places captions in the one picked. Cheap to
+/// clone; every clone is the same.
+#[derive(Clone, Debug, Default)]
+pub struct DefaultCaptioning(Arc<Mutex<Captioning>>);
+
+impl DefaultCaptioning {
+    /// The choices from now on.
+    pub fn set(&self, captioning: Captioning) {
+        *self.held() = captioning;
+    }
+
+    /// The choices as they stand.
+    pub fn get(&self) -> Captioning {
+        self.held().clone()
+    }
+
+    fn held(&self) -> std::sync::MutexGuard<'_, Captioning> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
 /// The dispatcher: the open sessions and the services behind them.
 pub struct Api {
     dirs: AppDirs,
@@ -369,6 +446,9 @@ pub struct Api {
     /// What a transcription that names no model or language is heard
     /// with, as the embedder keeps it; see [`Api::hear_by_default`].
     hearing: DefaultHearing,
+    /// What captions are placed in, as the embedder keeps it; see
+    /// [`Api::caption_by_default`].
+    captioning: DefaultCaptioning,
     /// The reading-aloud model, kept loaded between readings.
     speech: Arc<concat_speech::Speech>,
     /// The one-at-a-time slot reversed copies are written through.
@@ -449,6 +529,7 @@ impl Api {
             capabilities: CAPABILITIES.iter().map(|name| (*name).to_owned()).collect(),
             transcriber: Arc::new(concat_speech::Transcriber::new()),
             hearing: DefaultHearing::default(),
+            captioning: DefaultCaptioning::default(),
             speech: Arc::new(concat_speech::Speech::new()),
             reversers: Arc::new(concat_host::Reversers::new()),
             landings: Landings::default(),
@@ -516,6 +597,16 @@ impl Api {
     /// accurate installed model, its language by ear.
     pub fn hear_by_default(&mut self, hearing: DefaultHearing) {
         self.hearing = hearing;
+    }
+
+    /// Takes an embedder's choices for the captions its callers place, as
+    /// it keeps them: a window's, so they come out as its Captions sheet
+    /// would place them at the time - in its look, and where and as large
+    /// as it places them unless a request names a placement or a size.
+    /// Without them captions are placed in the plain look, near the bottom
+    /// and medium-sized.
+    pub fn caption_by_default(&mut self, captioning: DefaultCaptioning) {
+        self.captioning = captioning;
     }
 
     /// Takes an embedder's reading-aloud model in place of its own, on the
@@ -1601,7 +1692,9 @@ impl Api {
 
     /// [`Request::CaptionsPlace`]: heard words as captions over the clip
     /// they were heard in, cut and lit as the window's Captions sheet
-    /// would, in one undo step.
+    /// would, in one undo step - in the sheet's look, and where and as
+    /// large as it places them unless the request says (see
+    /// [`Api::caption_by_default`]).
     #[allow(clippy::too_many_arguments)]
     fn place_captions(
         &mut self,
@@ -1618,21 +1711,24 @@ impl Api {
             CAPTION_OFFSETS, CAPTION_SIZES, Heard, Length, Word, WordEffect, caption_look,
             heard_cues, place_captions,
         };
-        let offset = match placement.unwrap_or("bottom") {
-            "bottom" => CAPTION_OFFSETS[0],
-            "middle" => CAPTION_OFFSETS[1],
-            "top" => CAPTION_OFFSETS[2],
-            other => {
+        let chosen = self.captioning.get();
+        let offset = match placement {
+            None => chosen.offset_y.unwrap_or(CAPTION_OFFSETS[0]),
+            Some("bottom") => CAPTION_OFFSETS[0],
+            Some("middle") => CAPTION_OFFSETS[1],
+            Some("top") => CAPTION_OFFSETS[2],
+            Some(other) => {
                 return Err(ApiError::invalid(format!(
                     "unknown placement {other:?}: top, middle or bottom"
                 )));
             }
         };
-        let font_size = match size.unwrap_or("medium") {
-            "small" => CAPTION_SIZES[0],
-            "medium" => CAPTION_SIZES[1],
-            "large" => CAPTION_SIZES[2],
-            other => {
+        let font_size = match size {
+            None => chosen.font_size.unwrap_or(CAPTION_SIZES[1]),
+            Some("small") => CAPTION_SIZES[0],
+            Some("medium") => CAPTION_SIZES[1],
+            Some("large") => CAPTION_SIZES[2],
+            Some(other) => {
                 return Err(ApiError::invalid(format!(
                     "unknown size {other:?}: small, medium or large"
                 )));
@@ -1686,10 +1782,19 @@ impl Api {
             })
             .collect();
         let look = (offset, font_size);
-        let style = caption_look(look, None).style;
+        let base = chosen.style.as_ref();
+        let style = caption_look(look, base).style;
         let cues = heard_cues(&heard, start, speed, length, effect, &style, keywords);
-        let Some(command) = place_captions(cues, look, None) else {
+        let Some(command) = place_captions(cues, look, base) else {
             return Err(ApiError::invalid("there are no words to place"));
+        };
+        // The font the look brings, installed now that captions are set in
+        // it and registered in the same undo step, as the sheet does.
+        let command = match chosen.font.as_ref().and_then(CaptionFont::install) {
+            Some(font) => Command::Batch {
+                commands: vec![font, command],
+            },
+            None => command,
         };
         self.apply(path, command)
     }
@@ -4361,6 +4466,150 @@ mod tests {
         assert!(wrong.message.contains("karaoke"), "{wrong}");
         let project = view(ok(api.dispatch(Request::ProjectGet { path })));
         assert!(captions(project).is_empty(), "nothing placed");
+    }
+
+    /// Captions that name no placement or size come out as the window's
+    /// Captions sheet would place them at the time: in its look, where and
+    /// as large as it places them, with the font its preset brings
+    /// installed then and registered in the same undo step. A placement or
+    /// a size the request names wins, and a refused request installs
+    /// nothing. With no window: the plain look, near the bottom, medium,
+    /// and no font.
+    #[test]
+    fn captions_naming_no_look_are_placed_as_the_windows_sheet_would() {
+        use concat_host::captions::{CAPTION_OFFSETS, CAPTION_SIZES};
+        use concat_project::model::{CaptionLook, ClipKind, TextStyle};
+        let (mut api, scratch, _) = api();
+        let path = project(&mut api, &scratch, "Looked");
+        let added = view(ok(api.dispatch(Request::EditApply {
+            path: path.clone(),
+            command: Box::new(Command::AddMedia {
+                item: still("/nowhere/still.png"),
+            }),
+        })));
+        let placed = view(ok(api.dispatch(Request::EditApply {
+            path: path.clone(),
+            command: Box::new(Command::AddClipAtFirstFree {
+                media_id: added.created_id.expect("minted"),
+                start: 0.0,
+            }),
+        })));
+        let clip_id = placed.project.active().clips[0].id.clone();
+        let place = |placement: Option<&str>, size: Option<&str>| Request::CaptionsPlace {
+            path: path.clone(),
+            clip_id: clip_id.clone(),
+            segments: vec![CaptionSegment {
+                start: 0.0,
+                end: 1.0,
+                text: "Mua ngay".to_owned(),
+                words: Vec::new(),
+            }],
+            placement: placement.map(str::to_owned),
+            size: size.map(str::to_owned),
+            length: None,
+            word_effect: None,
+            keywords: false,
+        };
+        // The lane's look, its caption's place and family, and the fonts
+        // the project registers.
+        let placed = |view: EditorView| {
+            let lane = view.created_id.clone().expect("a caption lane");
+            let timeline = view.project.active();
+            let look: CaptionLook = timeline
+                .track(&lane)
+                .and_then(|track| track.captions.clone())
+                .expect("the lane's look");
+            let caption = timeline
+                .clips
+                .iter()
+                .find(|clip| clip.kind == ClipKind::Text)
+                .expect("a caption");
+            let family = caption.text.as_ref().map(|text| text.font_family.clone());
+            assert_eq!(
+                caption.offset_y, look.offset_y,
+                "the caption sits as its lane"
+            );
+            assert_eq!(family.as_ref(), Some(&look.style.font_family));
+            let fonts: Vec<String> = view
+                .project
+                .fonts
+                .iter()
+                .map(|font| font.path.clone())
+                .collect();
+            (look, fonts)
+        };
+
+        let (look, fonts) = placed(view(ok(api.dispatch(place(None, None)))));
+        assert_eq!(look.offset_y, CAPTION_OFFSETS[0], "near the bottom");
+        assert_eq!(look.style.font_size, CAPTION_SIZES[1], "medium");
+        assert_eq!(look.style.font_family, "Hanken Grotesk", "the plain look");
+        assert!(fonts.is_empty());
+        ok(api.dispatch(Request::EditUndo { path: path.clone() }));
+
+        let installs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = Arc::clone(&installs);
+        let captioning = DefaultCaptioning::default();
+        api.caption_by_default(captioning.clone());
+        captioning.set(Captioning {
+            offset_y: Some(CAPTION_OFFSETS[2]),
+            font_size: Some(CAPTION_SIZES[2]),
+            style: Some(TextStyle {
+                font_family: "Brand Sans".to_owned(),
+                color: "#ffd400".to_owned(),
+                ..TextStyle::default()
+            }),
+            font: Some(CaptionFont::new(move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+                Some(("Brand Sans".to_owned(), "/fonts/Brand.ttf".to_owned()))
+            })),
+        });
+        let (look, fonts) = placed(view(ok(api.dispatch(place(None, None)))));
+        assert_eq!(look.offset_y, CAPTION_OFFSETS[2], "the sheet's top");
+        assert_eq!(look.style.font_size, CAPTION_SIZES[2], "the sheet's large");
+        assert_eq!(look.style.font_family, "Brand Sans", "the sheet's look");
+        assert_eq!(look.style.color, "#ffd400");
+        assert_eq!(fonts, ["/fonts/Brand.ttf"], "its font registered");
+        assert_eq!(installs.load(Ordering::SeqCst), 1);
+        let undone = view(ok(api.dispatch(Request::EditUndo { path: path.clone() })));
+        assert!(
+            undone.project.fonts.is_empty(),
+            "one step with its captions"
+        );
+        assert!(
+            undone
+                .project
+                .active()
+                .clips
+                .iter()
+                .all(|clip| clip.kind != ClipKind::Text)
+        );
+
+        let (look, _) = placed(view(ok(api.dispatch(place(Some("middle"), Some("small"))))));
+        assert_eq!(look.offset_y, CAPTION_OFFSETS[1], "a placement named wins");
+        assert_eq!(look.style.font_size, CAPTION_SIZES[0], "a size named wins");
+        assert_eq!(look.style.font_family, "Brand Sans", "in the sheet's look");
+        ok(api.dispatch(Request::EditUndo { path: path.clone() }));
+        let wrong = err(api.dispatch(place(Some("left"), None)));
+        assert_eq!(wrong.code, ErrorCode::Invalid);
+        assert_eq!(
+            installs.load(Ordering::SeqCst),
+            2,
+            "a refusal installs nothing"
+        );
+
+        // Picked after the server began: the next captions are in it. A
+        // font that cannot be installed is not registered.
+        captioning.set(Captioning {
+            offset_y: Some(CAPTION_OFFSETS[1]),
+            font_size: None,
+            style: None,
+            font: Some(CaptionFont::new(|| None)),
+        });
+        let (look, fonts) = placed(view(ok(api.dispatch(place(None, None)))));
+        assert_eq!(look.offset_y, CAPTION_OFFSETS[1]);
+        assert_eq!(look.style.font_size, CAPTION_SIZES[1]);
+        assert_eq!(look.style.font_family, "Hanken Grotesk");
+        assert!(fonts.is_empty());
     }
 
     /// A transcription that names no model is heard by the one the window

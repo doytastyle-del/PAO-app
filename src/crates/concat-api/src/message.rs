@@ -262,10 +262,12 @@ pub enum Request {
         clip_id: String,
         /// What was heard, as [`Event::CaptionsDone`] gave it or corrected.
         segments: Vec<CaptionSegment>,
-        /// "top", "middle" or "bottom"; bottom when absent.
+        /// "top", "middle" or "bottom". When absent: where the window's
+        /// Captions sheet places them, else bottom.
         #[serde(default)]
         placement: Option<String>,
-        /// "small", "medium" or "large"; medium when absent.
+        /// "small", "medium" or "large". When absent: the size the window's
+        /// Captions sheet gives them, else medium.
         #[serde(default)]
         size: Option<String>,
         /// How much each caption holds: "line" a whole stretch as it was
