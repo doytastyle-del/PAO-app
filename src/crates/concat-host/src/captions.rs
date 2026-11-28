@@ -362,24 +362,50 @@ pub fn sales_words(text: &str) -> Vec<std::ops::Range<usize>> {
     found
 }
 
-/// The runs that pick out `text`'s sales words and prices (see
-/// [`sales_words`]) on a caption in `look` carrying `effects` (see
-/// [`word_effect`]): each in the accent `concat_project::word_look::accent`
-/// gives, a colour apart from the caption's own and from what lights its
-/// words as they are said, and heavier where the look is not bold already.
-/// None when there are none.
+/// [`sales_words`] for captions cut in order from one line, each holding
+/// the next of its words, a space apart in the line - a voice's line as
+/// Length shares it out, a script's sentence as it wraps - found in the
+/// whole line, so a phrase cut between two captions is picked out in both:
+/// "Giảm" | "giá" as much as "Giảm giá". For each caption, the stretches it
+/// holds, or the parts of them, counted in its own characters.
+pub fn sales_words_across(captions: &[&str]) -> Vec<Vec<std::ops::Range<usize>>> {
+    let found = sales_words(&captions.join(" "));
+    let mut start = 0;
+    captions
+        .iter()
+        .map(|caption| {
+            let end = start + caption.chars().count();
+            let held = found
+                .iter()
+                .map(|stretch| stretch.start.max(start)..stretch.end.min(end))
+                .filter(|held| !held.is_empty())
+                .map(|held| held.start - start..held.end - start)
+                .collect();
+            start = end + 1;
+            held
+        })
+        .collect()
+}
+
+/// The runs that pick out `found`, stretches of a caption's text (see
+/// [`sales_words`] and [`sales_words_across`]), on a caption in `look`
+/// carrying `effects` (see [`word_effect`]): each in the accent
+/// `concat_project::word_look::accent` gives - a colour apart from the
+/// caption's own and from what lights its words as they are said, on its
+/// letters or, where a highlight lights only the dark fill inside an
+/// outline, on the outline - and heavier where the look is not bold
+/// already. None when nothing was found.
 pub fn sales_word_runs(
     look: &TextStyle,
     effects: &[AppliedFilter],
-    text: &str,
+    found: &[std::ops::Range<usize>],
 ) -> Vec<concat_project::model::TextRun> {
-    let found = sales_words(text);
     if found.is_empty() {
         return Vec::new();
     }
     let style = concat_project::word_look::accent(look, effects);
     found
-        .into_iter()
+        .iter()
         .map(|range| concat_project::model::TextRun {
             start: range.start,
             end: range.end,
@@ -1061,6 +1087,42 @@ mod tests {
         assert_ne!(text.len(), 14);
     }
 
+    /// Captions cut from one line, as Length cuts a voice's line into words
+    /// or short runs, are read as the line: a phrase or a price cut between
+    /// two is picked out in both, each its own part of it, counted in its
+    /// own characters.
+    #[test]
+    fn a_phrase_cut_between_captions_is_picked_out_in_both() {
+        let parts = |captions: &[&str]| -> Vec<Vec<String>> {
+            sales_words_across(captions)
+                .iter()
+                .zip(captions)
+                .map(|(held, caption)| {
+                    held.iter()
+                        .map(|part| caption.chars().skip(part.start).take(part.len()).collect())
+                        .collect()
+                })
+                .collect()
+        };
+        assert_eq!(
+            parts(&["Giảm", "giá", "50%,", "mua", "ngay"]),
+            [["Giảm"], ["giá"], ["50%"], ["mua"], ["ngay"]]
+        );
+        assert_eq!(
+            parts(&["Hôm nay shop giảm", "giá cực sốc"]),
+            [vec!["Hôm nay", "giảm"], vec!["giá"]]
+        );
+        assert_eq!(
+            parts(&["chỉ 2 triệu", "đồng thôi"]),
+            [["2 triệu"], ["đồng"]]
+        );
+        assert!(parts(&["Hàng", "mới", "về"]).iter().all(Vec::is_empty));
+        assert_eq!(
+            sales_words_across(&["Giảm giá 50%"]),
+            [sales_words("Giảm giá 50%")]
+        );
+    }
+
     /// The runs wear the accent the caption's look gives a picked-out word,
     /// kept apart from the colour its word effect lights a word in; with no
     /// sales word, none.
@@ -1072,7 +1134,7 @@ mod tests {
             ..look("#ffffff", 0.004, true)
         };
         let text = "Giảm giá chỉ 199k";
-        let runs = sales_word_runs(&semi_bold, &[], text);
+        let runs = sales_word_runs(&semi_bold, &[], &sales_words(text));
         let spans: Vec<(usize, usize)> = runs.iter().map(|run| (run.start, run.end)).collect();
         assert_eq!(spans, [(0, 8), (13, 17)]);
         assert!(runs.iter().all(|run| run.style == accent(&semi_bold, &[])));
@@ -1088,10 +1150,10 @@ mod tests {
             word_effect(WordEffect::Karaoke, &semi_bold, text, &words, 0.0, 2.0)
                 .into_iter()
                 .collect();
-        let lit = sales_word_runs(&semi_bold, &karaoke, text);
+        let lit = sales_word_runs(&semi_bold, &karaoke, &sales_words(text));
         assert_eq!(lit[0].style, accent(&semi_bold, &karaoke));
         assert_ne!(lit[0].style.color, runs[0].style.color);
-        assert!(sales_word_runs(&semi_bold, &[], "Xin chào").is_empty());
+        assert!(sales_word_runs(&semi_bold, &[], &sales_words("Xin chào")).is_empty());
     }
 
     /// A caption placed with runs wears them over the lane's look, moved
@@ -1105,7 +1167,7 @@ mod tests {
         use concat_project::word_look::accent;
         let white = look("#ffffff", 0.004, true);
         let text = " Giảm giá chỉ 199k";
-        let runs = sales_word_runs(&white, &[], text);
+        let runs = sales_word_runs(&white, &[], &sales_words(text));
         let cue = |runs: Vec<TextRun>| CaptionCue {
             start: 0.0,
             duration: 2.0,

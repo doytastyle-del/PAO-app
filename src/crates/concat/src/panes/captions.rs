@@ -288,37 +288,15 @@ impl CaptionsPane {
                         let length = self.length.unwrap_or(SHORT_RUNS);
                         let effect = WordEffect::from_row(self.effect);
                         let style = caption_look(look, base.as_ref()).style;
-                        let cues: Vec<CaptionCue> = segments
-                            .iter()
-                            .filter(|segment| !segment.text.trim().is_empty())
-                            .flat_map(|segment| {
-                                caption_runs(segment, length)
-                                    .into_iter()
-                                    .zip(caption_groups(segment, length))
-                            })
-                            .map(|(run, words)| {
-                                let start = subject.start + run.start / subject.speed;
-                                let duration = ((run.end - run.start) / subject.speed).max(0.2);
-                                let said: Vec<SaidWord> = words
-                                    .into_iter()
-                                    .map(|word| SaidWord {
-                                        start: subject.start + word.start / subject.speed,
-                                        text: word.text,
-                                    })
-                                    .collect();
-                                let effects: Vec<AppliedFilter> =
-                                    word_effect(effect, &style, &run.text, &said, start, duration)
-                                        .into_iter()
-                                        .collect();
-                                CaptionCue {
-                                    start,
-                                    duration,
-                                    runs: keyword_runs(self.keywords, &style, &effects, &run.text),
-                                    effects,
-                                    text: run.text,
-                                }
-                            })
-                            .collect();
+                        let cues = voice_cues(
+                            &segments,
+                            subject.start,
+                            subject.speed,
+                            length,
+                            effect,
+                            &style,
+                            self.keywords,
+                        );
                         let count = cues.len();
                         let commands: Vec<Command> = place_captions(cues, look, base.as_ref())
                             .into_iter()
@@ -603,31 +581,17 @@ impl CaptionsPane {
 
     /// The script as titles, one after another from the playhead.
     fn run_script(&mut self, studio: &mut Studio) {
-        let lines = script_captions(&self.text);
-        if lines.is_empty() {
+        let sentences = script_captions(&self.text);
+        if sentences.is_empty() {
             self.message = t("captions.nothingToCaptionYet");
             return;
         }
         let look = self.look();
-        let mut at = f64::from(studio.playhead);
+        let at = f64::from(studio.playhead);
         let (base, font) = caption_base(studio);
         let effect = WordEffect::from_row(self.effect);
         let style = caption_look(look, base.as_ref()).style;
-        let cues: Vec<CaptionCue> = lines
-            .into_iter()
-            .map(|(text, seconds)| {
-                let effects = effects_shared_by_length(effect, &style, &text, at, seconds);
-                let cue = CaptionCue {
-                    start: at,
-                    duration: seconds,
-                    runs: keyword_runs(self.keywords, &style, &effects, &text),
-                    effects,
-                    text,
-                };
-                at += seconds;
-                cue
-            })
-            .collect();
+        let cues = script_cues(sentences, at, effect, &style, self.keywords);
         let count = cues.len();
         let commands: Vec<Command> = place_captions(cues, look, base.as_ref())
             .into_iter()
@@ -903,6 +867,57 @@ fn caption_groups(segment: &Segment, length: usize) -> Vec<Vec<concat_speech::wo
     }
 }
 
+/// The captions a transcription's `segments` become, for a clip that
+/// starts at `start` on the timeline and plays at `speed`: each line cut
+/// as Length's row `length` says (see [`caption_runs`]), in `style`, its
+/// words lit by `effect` as each is said, and while `keywords` is on its
+/// sales words and prices picked out - found in the whole line, so a
+/// phrase Length cuts in two is picked out in both captions.
+fn voice_cues(
+    segments: &[Segment],
+    start: f64,
+    speed: f64,
+    length: usize,
+    effect: WordEffect,
+    style: &TextStyle,
+    keywords: bool,
+) -> Vec<CaptionCue> {
+    segments
+        .iter()
+        .filter(|segment| !segment.text.trim().is_empty())
+        .flat_map(|segment| {
+            let runs = caption_runs(segment, length);
+            let texts: Vec<&str> = runs.iter().map(|run| run.text.as_str()).collect();
+            let found = picked_out(keywords, &texts);
+            runs.into_iter()
+                .zip(caption_groups(segment, length))
+                .zip(found)
+        })
+        .map(|((run, words), found)| {
+            let at = start + run.start / speed;
+            let duration = ((run.end - run.start) / speed).max(0.2);
+            let said: Vec<SaidWord> = words
+                .into_iter()
+                .map(|word| SaidWord {
+                    start: start + word.start / speed,
+                    text: word.text,
+                })
+                .collect();
+            let effects: Vec<AppliedFilter> =
+                word_effect(effect, style, &run.text, &said, at, duration)
+                    .into_iter()
+                    .collect();
+            CaptionCue {
+                start: at,
+                duration,
+                runs: concat_host::captions::sales_word_runs(style, &effects, &found),
+                effects,
+                text: run.text,
+            }
+        })
+        .collect()
+}
+
 /// The effect Word effect's row puts on a caption from `start` lasting
 /// `duration` saying `text`, with no times for its words: a script typed
 /// in, a subtitle file. Its span is shared among its words by their
@@ -931,19 +946,15 @@ fn effects_shared_by_length(
         .collect()
 }
 
-/// The runs the sheet's switch for sales words puts on a caption in
-/// `style` carrying `effects` and saying `text`: its sales words and
-/// prices picked out while the switch is `on`, none while it is off.
-fn keyword_runs(
-    on: bool,
-    style: &TextStyle,
-    effects: &[AppliedFilter],
-    text: &str,
-) -> Vec<concat_project::model::TextRun> {
+/// What the sheet's switch for sales words picks out of `captions`, cut in
+/// order from one line, while it is `on`: each one's sales words and
+/// prices, found in the whole line (see
+/// [`concat_host::captions::sales_words_across`]). Nothing while it is off.
+fn picked_out(on: bool, captions: &[&str]) -> Vec<Vec<std::ops::Range<usize>>> {
     if on {
-        concat_host::captions::sales_word_runs(style, effects, text)
+        concat_host::captions::sales_words_across(captions)
     } else {
-        Vec::new()
+        vec![Vec::new(); captions.len()]
     }
 }
 
@@ -976,10 +987,14 @@ fn srt_commands(
             let text = cue.text.trim().to_owned();
             let duration = cue.end - cue.start;
             let effects = effects_shared_by_length(effect, &style, &text, cue.start, duration);
+            // A subtitle is a line of its own.
+            let found = picked_out(keywords, &[text.as_str()])
+                .pop()
+                .unwrap_or_default();
             CaptionCue {
                 start: cue.start,
                 duration,
-                runs: keyword_runs(keywords, &style, &effects, &text),
+                runs: concat_host::captions::sales_word_runs(&style, &effects, &found),
                 effects,
                 text,
             }
@@ -1160,20 +1175,58 @@ pub fn caption_style_id(studio: &Studio) -> &str {
 /// of broadcast subtitle hold, and what a reader takes in at a glance.
 const CAPTION_CHARS: usize = 42;
 
-/// A script as caption lines, each with how long it stays up: a line's
-/// reading time at [`CHARS_PER_SECOND`], held to one second at least so
-/// a short word is not a flicker, and seven at most so a long line does
-/// not hang. A line break in the script is a break the author asked for;
-/// within a paragraph a sentence is a caption, and a long sentence wraps
-/// at its words.
-fn script_captions(text: &str) -> Vec<(String, f64)> {
+/// A script as caption lines, sentence by sentence, each line with how
+/// long it stays up: its reading time at [`CHARS_PER_SECOND`], held to one
+/// second at least so a short word is not a flicker, and seven at most so
+/// a long line does not hang. A line break in the script is a break the
+/// author asked for; within a paragraph a sentence is a caption, and a
+/// long sentence wraps at its words.
+fn script_captions(text: &str) -> Vec<Vec<(String, f64)>> {
     text.lines()
         .flat_map(sentences)
-        .flat_map(|sentence| wrap_caption(&sentence))
-        .map(|line| {
-            let seconds =
-                (line.chars().count() as f64 / f64::from(CHARS_PER_SECOND)).clamp(1.0, 7.0);
-            (line, seconds)
+        .map(|sentence| {
+            wrap_caption(&sentence)
+                .into_iter()
+                .map(|line| {
+                    let seconds =
+                        (line.chars().count() as f64 / f64::from(CHARS_PER_SECOND)).clamp(1.0, 7.0);
+                    (line, seconds)
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// The captions a script's `sentences` become (see [`script_captions`]),
+/// one after another from `at`: in `style`, their words lit by `effect`
+/// in turn, and while `keywords` is on their sales words and prices picked
+/// out - found in the whole sentence, so a phrase its wrapping cuts in two
+/// is picked out on both lines.
+fn script_cues(
+    sentences: Vec<Vec<(String, f64)>>,
+    mut at: f64,
+    effect: WordEffect,
+    style: &TextStyle,
+    keywords: bool,
+) -> Vec<CaptionCue> {
+    sentences
+        .into_iter()
+        .flat_map(|lines| {
+            let texts: Vec<&str> = lines.iter().map(|(text, _)| text.as_str()).collect();
+            let found = picked_out(keywords, &texts);
+            lines.into_iter().zip(found)
+        })
+        .map(|((text, seconds), found)| {
+            let effects = effects_shared_by_length(effect, style, &text, at, seconds);
+            let cue = CaptionCue {
+                start: at,
+                duration: seconds,
+                runs: concat_host::captions::sales_word_runs(style, &effects, &found),
+                effects,
+                text,
+            };
+            at += seconds;
+            cue
         })
         .collect()
 }
@@ -1473,6 +1526,103 @@ mod tests {
         assert!(placed(super::WordEffect::None, false).runs.is_empty());
     }
 
+    /// Each caption's picked-out words, as the text they run over.
+    fn picked_parts(cues: &[concat_project::model::CaptionCue]) -> Vec<Vec<String>> {
+        cues.iter()
+            .map(|cue| {
+                cue.runs
+                    .iter()
+                    .map(|run| {
+                        cue.text
+                            .chars()
+                            .skip(run.start)
+                            .take(run.end - run.start)
+                            .collect()
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// Voice captions with the sales words switch on pick out a phrase
+    /// Length cuts between captions in every caption that holds a part of
+    /// it - one word a caption, or short runs - as a whole line does, each
+    /// in the accent its own word effect leaves; with the switch off, none.
+    #[test]
+    fn voice_captions_pick_out_a_sales_phrase_length_cuts_in_two() {
+        use concat_project::word_look::accent;
+        let style = super::caption_look((0.35, 0.04), None).style;
+        let placed = |text: &str, length: usize, effect, keywords| {
+            let line = concat_speech::transcribe::Segment {
+                start: 0.0,
+                end: 4.0,
+                text: text.to_owned(),
+                words: Vec::new(),
+            };
+            super::voice_cues(&[line], 10.0, 1.0, length, effect, &style, keywords)
+        };
+        let texts = |cues: &[concat_project::model::CaptionCue]| -> Vec<String> {
+            cues.iter().map(|cue| cue.text.clone()).collect()
+        };
+
+        let words = placed("Giảm giá 50%, mua ngay", 2, super::WordEffect::None, true);
+        assert_eq!(texts(&words), ["Giảm", "giá", "50%,", "mua", "ngay"]);
+        assert_eq!(
+            picked_parts(&words),
+            [["Giảm"], ["giá"], ["50%"], ["mua"], ["ngay"]]
+        );
+
+        let line = "Hôm nay shop giảm giá cực sốc";
+        let short = placed(line, 1, super::WordEffect::Karaoke, true);
+        assert_eq!(texts(&short), ["Hôm nay shop giảm", "giá cực sốc"]);
+        assert_eq!(picked_parts(&short), [vec!["Hôm nay", "giảm"], vec!["giá"]]);
+        for cue in &short {
+            assert!(
+                cue.runs
+                    .iter()
+                    .all(|run| run.style == accent(&style, &cue.effects))
+            );
+        }
+        let whole = placed(line, 0, super::WordEffect::None, true);
+        assert_eq!(picked_parts(&whole), [["Hôm nay", "giảm giá"]]);
+
+        let off = placed(line, 2, super::WordEffect::None, false);
+        assert!(off.iter().all(|cue| cue.runs.is_empty()));
+    }
+
+    /// A script's sentence wrapped onto two lines picks out a sales phrase
+    /// the wrap cuts in two on both lines, with the switch on; with it off,
+    /// none.
+    #[test]
+    fn a_script_picks_out_a_sales_phrase_its_wrap_cuts_in_two() {
+        let style = super::caption_look((0.35, 0.04), None).style;
+        let script = "Cả nhà ơi hôm nay shop mình xả kho, giảm giá cực sốc cho mọi người.";
+        let placed = |keywords| {
+            super::script_cues(
+                script_captions(script),
+                2.0,
+                super::WordEffect::None,
+                &style,
+                keywords,
+            )
+        };
+        let cues = placed(true);
+        let texts: Vec<&str> = cues.iter().map(|cue| cue.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            [
+                "Cả nhà ơi hôm nay shop mình xả kho, giảm",
+                "giá cực sốc cho mọi người."
+            ]
+        );
+        assert_eq!(
+            picked_parts(&cues),
+            [vec!["hôm nay", "xả kho", "giảm"], vec!["giá"]]
+        );
+        assert_eq!(cues[1].start, 2.0 + cues[0].duration, "one after another");
+        assert!(placed(false).iter().all(|cue| cue.runs.is_empty()));
+    }
+
     #[test]
     fn imported_srt_ignores_empty_captions() {
         let cues = vec![concat_project::srt::Cue {
@@ -1504,7 +1654,8 @@ mod tests {
         let lines = script_captions(
             "Hello there. This is version 3.5, mind!\n\nA sentence that runs on for far \
              longer than a caption line has any business running on for. Ok?",
-        );
+        )
+        .concat();
         let text: Vec<&str> = lines.iter().map(|(line, _)| line.as_str()).collect();
         assert_eq!(
             text,
