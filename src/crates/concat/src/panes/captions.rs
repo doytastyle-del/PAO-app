@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use concat_core::Halt;
 use concat_host::captions::{
     CAPTION_OFFSETS, CAPTION_SIZES, Heard, Length, WordEffect, caption_look,
-    effects_shared_by_length, heard_cues, place_captions,
+    effects_shared_by_length, heard_cues, place_captions, written_cues,
 };
 use concat_project::Command;
 use concat_project::model::CaptionCue;
@@ -969,26 +969,14 @@ fn srt_commands(
     keywords: bool,
 ) -> Vec<Command> {
     let style = caption_look(look, base).style;
-    let cues = cues
-        .into_iter()
-        .filter(|cue| !cue.text.trim().is_empty())
-        .map(|cue| {
-            let text = cue.text.trim().to_owned();
-            let duration = cue.end - cue.start;
-            let effects = effects_shared_by_length(effect, &style, &text, cue.start, duration);
-            // A subtitle is a line of its own.
-            let found = picked_out(keywords, &[text.as_str()])
-                .pop()
-                .unwrap_or_default();
-            CaptionCue {
-                start: cue.start,
-                duration,
-                runs: concat_host::captions::sales_word_runs(&style, &effects, &found),
-                effects,
-                text,
-            }
-        })
-        .collect();
+    // A subtitle is a line of its own, as an agent's written captions are.
+    let cues = written_cues(
+        cues.into_iter()
+            .map(|cue| (cue.start, cue.end - cue.start, cue.text)),
+        effect,
+        &style,
+        keywords,
+    );
     place_captions(cues, look, base).into_iter().collect()
 }
 

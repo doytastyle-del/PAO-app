@@ -494,6 +494,41 @@ pub fn effects_shared_by_length(
         .collect()
 }
 
+/// Captions written out whole - a subtitle file's, an agent's - each a
+/// line of its own, `(start, duration, text)` in seconds on the timeline:
+/// carrying `effect` with its span shared among its words by their length
+/// (see [`effects_shared_by_length`]) and, while `keywords` is on, its
+/// sales words and prices picked out (see [`sales_words`]), in `look`, the
+/// caption lane's style. Captions with no words are left out; the others
+/// keep their words trimmed.
+pub fn written_cues(
+    lines: impl IntoIterator<Item = (f64, f64, String)>,
+    effect: WordEffect,
+    look: &TextStyle,
+    keywords: bool,
+) -> Vec<CaptionCue> {
+    lines
+        .into_iter()
+        .filter(|(_, _, text)| !text.trim().is_empty())
+        .map(|(start, duration, text)| {
+            let text = text.trim().to_owned();
+            let effects = effects_shared_by_length(effect, look, &text, start, duration);
+            let found = if keywords {
+                sales_words(&text)
+            } else {
+                Vec::new()
+            };
+            CaptionCue {
+                start,
+                duration,
+                runs: sales_word_runs(look, &effects, &found),
+                effects,
+                text,
+            }
+        })
+        .collect()
+}
+
 /// A caption lane's look: the kept look where there is one (family,
 /// weight, colours, stroke, shadow, background) at the sheet's size and
 /// place, the bundled face otherwise. `look` is (offset from the middle,
@@ -1105,6 +1140,46 @@ mod tests {
         assert_eq!(lit[0].id, WORD_HIGHLIGHT);
         assert_eq!(lit[0].keys["word"].len(), 5, "four words and the end");
         assert!(effects_shared_by_length(WordEffect::None, &look, "Mua", 0.0, 1.0).is_empty());
+    }
+
+    /// Written captions keep their own times and words, trimmed, leave
+    /// out the empty ones, share their span for the effect, and pick out
+    /// their sales words only while the switch is on.
+    #[test]
+    fn written_captions_keep_their_times_and_pick_out_sales_words_when_asked() {
+        let look = TextStyle::default();
+        let lines = || {
+            vec![
+                (1.0, 2.0, "  Giảm giá 50% hôm nay ".to_owned()),
+                (3.0, 1.0, "   ".to_owned()),
+                (4.0, 1.5, "Cảm ơn".to_owned()),
+            ]
+        };
+        let cues = written_cues(lines(), WordEffect::Highlight, &look, true);
+        assert_eq!(cues.len(), 2, "the empty one is left out");
+        assert_eq!(cues[0].text, "Giảm giá 50% hôm nay");
+        assert_eq!((cues[0].start, cues[0].duration), (1.0, 2.0));
+        assert_eq!((cues[1].start, cues[1].duration), (4.0, 1.5));
+        assert_eq!(cues[0].effects.len(), 1, "lit by length");
+        let picked: Vec<(usize, usize)> = cues[0]
+            .runs
+            .iter()
+            .map(|run| (run.start, run.end))
+            .collect();
+        assert_eq!(
+            picked,
+            [(0, 8), (9, 12), (13, 20)],
+            "\"giảm giá\", \"50%\" and \"hôm nay\""
+        );
+        assert!(cues[1].runs.is_empty(), "nothing to pick out");
+
+        let plain = written_cues(lines(), WordEffect::None, &look, false);
+        assert_eq!(plain.len(), 2);
+        assert!(
+            plain
+                .iter()
+                .all(|cue| cue.effects.is_empty() && cue.runs.is_empty())
+        );
     }
 
     #[test]

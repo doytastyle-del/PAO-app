@@ -70,6 +70,7 @@ fn reply_schema(method: &str, generator: &mut SchemaGenerator) -> Option<Value> 
         | "media.import"
         | "template.instantiate"
         | "captions.place"
+        | "captions.add"
         | "clips.freeze"
         | "clips.cutSilences"
         | "clips.autoDuck"

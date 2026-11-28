@@ -63,7 +63,7 @@ pub use message::{
     API_VERSION, ApiError, CaptionSegment, CaptionWord, ClipBounds, Dirs, Done, ErrorCode, Event,
     ExportSpec, Fill, JobState, JobStatus, ModelInfo, ModelsInfo, PackageInfo, ParamInfo,
     PeaksInfo, Picture, ReadPlaced, Reply, Request, Response, ShapeCard, Started, VersionInfo,
-    VoiceItem, Written,
+    VoiceItem, Written, WrittenCaption,
 };
 
 /// The export sheet's middle quality, and what an export gets when the
@@ -341,10 +341,11 @@ impl DefaultHearing {
 }
 
 /// What captions are placed in when their caller names no placement, size,
-/// length, word effect or keyword switch, and the look every caption
-/// placed is set in - a request names no look: the choices of the Captions
-/// sheet in the window this API is embedded in, so an agent's captions
-/// come out as the sheet would place them.
+/// length, word effect or keyword switch, and the look they are set in
+/// when it names none (only captions written out whole, `captions.add`,
+/// can bring a look of their own): the choices of the Captions sheet in
+/// the window this API is embedded in, so an agent's captions come out as
+/// the sheet would place them.
 #[derive(Clone, Debug, Default)]
 pub struct Captioning {
     /// Where the sheet places captions, as a fraction of frame height from
@@ -609,8 +610,8 @@ impl Api {
     /// Takes an embedder's choices for the captions its callers place, as
     /// it keeps them: a window's, so they come out as its Captions sheet
     /// would place them at the time - in its look, and where and as large
-    /// as it places them unless a request names a placement, size, length,
-    /// word effect or keyword switch.
+    /// as it places them unless a request names a look, placement, size,
+    /// length, word effect or keyword switch.
     /// Without them captions are placed in the plain look, near the bottom
     /// and medium-sized.
     pub fn caption_by_default(&mut self, captioning: DefaultCaptioning) {
@@ -850,6 +851,21 @@ impl Api {
                 placement.as_deref(),
                 size.as_deref(),
                 length.as_deref(),
+                word_effect.as_deref(),
+                keywords,
+            )?),
+            Request::CaptionsAdd {
+                path,
+                captions,
+                style,
+                offset_y,
+                word_effect,
+                keywords,
+            } => view(self.add_captions(
+                &path,
+                &captions,
+                style,
+                offset_y,
                 word_effect.as_deref(),
                 keywords,
             )?),
@@ -1716,8 +1732,8 @@ impl Api {
         keywords: Option<bool>,
     ) -> Result<EditorView, ApiError> {
         use concat_host::captions::{
-            CAPTION_OFFSETS, CAPTION_SIZES, Heard, Length, Word, WordEffect, caption_look,
-            heard_cues, place_captions,
+            CAPTION_OFFSETS, CAPTION_SIZES, Heard, Length, Word, caption_look, heard_cues,
+            place_captions,
         };
         let chosen = self.captioning.get();
         let offset = match placement {
@@ -1753,19 +1769,7 @@ impl Api {
                 )));
             }
         };
-        let effect = match word_effect {
-            None => chosen.effect.unwrap_or(WordEffect::None),
-            Some("none") => WordEffect::None,
-            Some("highlight") => WordEffect::Highlight,
-            Some("karaoke") => WordEffect::Karaoke,
-            Some("box") => WordEffect::Box,
-            Some("reveal") => WordEffect::Reveal,
-            Some(other) => {
-                return Err(ApiError::invalid(format!(
-                    "unknown word effect {other:?}: none, highlight, karaoke, box or reveal"
-                )));
-            }
-        };
+        let effect = word_effect_named(word_effect, chosen.effect)?;
         let keywords = keywords.or(chosen.keywords).unwrap_or(false);
         let (start, speed) = {
             let session = self.session(path)?;
@@ -1802,6 +1806,96 @@ impl Api {
         // The font the look brings, installed now that captions are set in
         // it and registered in the same undo step, as the sheet does.
         let command = match chosen.font.as_ref().and_then(CaptionFont::install) {
+            Some(font) => Command::Batch {
+                commands: vec![font, command],
+            },
+            None => command,
+        };
+        self.apply(path, command)
+    }
+
+    /// [`Request::CaptionsAdd`]: captions written out whole on a caption
+    /// lane of their own, in one undo step - in the look of the window's
+    /// Captions sheet, where and as large as it places them, with its word
+    /// effect and its switch for sales words, unless the request says (see
+    /// [`Api::caption_by_default`]).
+    fn add_captions(
+        &mut self,
+        path: &str,
+        captions: &[WrittenCaption],
+        style: Option<concat_project::model::TextStyle>,
+        offset_y: Option<f64>,
+        word_effect: Option<&str>,
+        keywords: Option<bool>,
+    ) -> Result<EditorView, ApiError> {
+        use concat_host::captions::{CAPTION_OFFSETS, CAPTION_SIZES, caption_look, written_cues};
+        use concat_project::model::{CaptionLook, TextStyle};
+        self.session(path)?;
+        for (index, caption) in captions.iter().enumerate() {
+            if !(caption.start >= 0.0 && caption.end > caption.start) {
+                return Err(ApiError::invalid(format!(
+                    "caption {index} ends at {} s, not after its start at {} s",
+                    caption.end, caption.start
+                )));
+            }
+        }
+        // Three frame heights either way of the centre, as a title's
+        // offset may go: anything further is no place for a caption.
+        if let Some(offset) = offset_y
+            && !(-3.0..=3.0).contains(&offset)
+        {
+            return Err(ApiError::invalid(format!(
+                "offsetY {offset} is not between -3 and 3 frame heights from the centre"
+            )));
+        }
+        let chosen = self.captioning.get();
+        let offset = offset_y.unwrap_or_else(|| chosen.offset_y.unwrap_or(CAPTION_OFFSETS[0]));
+        let effect = word_effect_named(word_effect, chosen.effect)?;
+        let keywords = keywords.or(chosen.keywords).unwrap_or(false);
+        // A look the request brings is taken whole, at its own size, as a
+        // title's style is; the sheet's is set at the sheet's size, in the
+        // font its preset brings.
+        let sheets = style.is_none();
+        let look = match style {
+            Some(style) => CaptionLook {
+                style: TextStyle {
+                    content: String::new(),
+                    runs: Vec::new(),
+                    ..style
+                },
+                offset_y: offset,
+            },
+            None => caption_look(
+                (offset, chosen.font_size.unwrap_or(CAPTION_SIZES[1])),
+                chosen.style.as_ref(),
+            ),
+        };
+        let cues = written_cues(
+            captions.iter().map(|caption| {
+                (
+                    caption.start,
+                    caption.end - caption.start,
+                    caption.text.clone(),
+                )
+            }),
+            effect,
+            &look.style,
+            keywords,
+        );
+        if cues.is_empty() {
+            return Err(ApiError::invalid("there are no words to place"));
+        }
+        let command = Command::PlaceCaptions {
+            track_id: None,
+            look,
+            cues,
+        };
+        // The sheet's font, installed now that captions are set in it and
+        // registered in the same undo step, as the sheet does.
+        let font = sheets
+            .then(|| chosen.font.as_ref().and_then(CaptionFont::install))
+            .flatten();
+        let command = match font {
             Some(font) => Command::Batch {
                 commands: vec![font, command],
             },
@@ -2896,6 +2990,28 @@ fn halt_error(halt: Halt, cancelled: &str) -> ApiError {
         Halt::Cancelled => ApiError::new(ErrorCode::Cancelled, cancelled),
         Halt::Failed(message) => ApiError::failed(message),
     }
+}
+
+/// The word effect `name`d, or the one `chosen` on the window's Captions
+/// sheet when none is, else none.
+fn word_effect_named(
+    name: Option<&str>,
+    chosen: Option<concat_host::captions::WordEffect>,
+) -> Result<concat_host::captions::WordEffect, ApiError> {
+    use concat_host::captions::WordEffect;
+    Ok(match name {
+        None => chosen.unwrap_or(WordEffect::None),
+        Some("none") => WordEffect::None,
+        Some("highlight") => WordEffect::Highlight,
+        Some("karaoke") => WordEffect::Karaoke,
+        Some("box") => WordEffect::Box,
+        Some("reveal") => WordEffect::Reveal,
+        Some(other) => {
+            return Err(ApiError::invalid(format!(
+                "unknown word effect {other:?}: none, highlight, karaoke, box or reveal"
+            )));
+        }
+    })
 }
 
 /// The speech model to hear `language` with, of the `installed` ones -
@@ -4741,6 +4857,219 @@ mod tests {
             texts(&view(ok(api.dispatch(named)))),
             [("Mua ngay".to_owned(), 0, 0)],
             "what the request names wins"
+        );
+    }
+
+    /// Captions written out whole that bring no look come out as the
+    /// window's Captions sheet would set them: in its look, where and as
+    /// large as it places them, with the font its preset brings registered
+    /// in the same undo step, lit by its word effect and with its sales
+    /// words picked out while its switch is on. A look, place, effect or
+    /// switch the request brings wins, a look at its own size and with no
+    /// font of the sheet's; a refused request installs nothing. With no
+    /// window: the plain look, near the bottom, medium, and no font.
+    #[test]
+    fn written_captions_bringing_no_look_are_set_as_the_windows_sheet_would() {
+        use concat_host::captions::{CAPTION_OFFSETS, CAPTION_SIZES, WordEffect};
+        use concat_project::model::{CaptionLook, Clip, ClipKind, TextStyle};
+        let (mut api, scratch, _) = api();
+        let path = project(&mut api, &scratch, "Written");
+        let add = |style: Option<TextStyle>, offset_y: Option<f64>| Request::CaptionsAdd {
+            path: path.clone(),
+            captions: vec![
+                WrittenCaption {
+                    start: 2.0,
+                    end: 3.5,
+                    text: "Giảm giá 50%".to_owned(),
+                },
+                WrittenCaption {
+                    start: 0.0,
+                    end: 2.0,
+                    text: " Xin chào ".to_owned(),
+                },
+            ],
+            style,
+            offset_y,
+            word_effect: None,
+            keywords: None,
+        };
+        // The lane's look, its captions in time order as (words, effects,
+        // runs), and the fonts the project registers.
+        let placed = |view: EditorView| {
+            let lane = view.created_id.clone().expect("a caption lane");
+            let timeline = view.project.active();
+            let look: CaptionLook = timeline
+                .track(&lane)
+                .and_then(|track| track.captions.clone())
+                .expect("the lane's look");
+            let mut captions: Vec<&Clip> = timeline
+                .clips
+                .iter()
+                .map(|clip| clip.as_ref())
+                .filter(|clip| clip.kind == ClipKind::Text)
+                .collect();
+            captions.sort_by(|a, b| a.start.total_cmp(&b.start));
+            for caption in &captions {
+                assert_eq!(caption.offset_y, look.offset_y, "it sits as its lane");
+                assert_eq!(caption.track_id, lane, "on the lane");
+            }
+            let said: Vec<(String, usize, usize)> = captions
+                .iter()
+                .map(|clip| {
+                    let text = clip.text.as_ref().expect("words");
+                    (
+                        text.content.clone(),
+                        clip.video_effects.len(),
+                        text.runs.len(),
+                    )
+                })
+                .collect();
+            let fonts: Vec<String> = view
+                .project
+                .fonts
+                .iter()
+                .map(|font| font.path.clone())
+                .collect();
+            (look, said, fonts)
+        };
+
+        let (look, said, fonts) = placed(view(ok(api.dispatch(add(None, None)))));
+        assert_eq!(look.offset_y, CAPTION_OFFSETS[0], "near the bottom");
+        assert_eq!(look.style.font_size, CAPTION_SIZES[1], "medium");
+        assert_eq!(look.style.font_family, "Hanken Grotesk", "the plain look");
+        assert_eq!(
+            said,
+            [
+                ("Xin chào".to_owned(), 0, 0),
+                ("Giảm giá 50%".to_owned(), 0, 0)
+            ],
+            "each its own words, trimmed, at its own time"
+        );
+        assert!(fonts.is_empty());
+        ok(api.dispatch(Request::EditUndo { path: path.clone() }));
+
+        let installs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = Arc::clone(&installs);
+        let captioning = DefaultCaptioning::default();
+        api.caption_by_default(captioning.clone());
+        captioning.set(Captioning {
+            offset_y: Some(CAPTION_OFFSETS[2]),
+            font_size: Some(CAPTION_SIZES[2]),
+            style: Some(TextStyle {
+                font_family: "Brand Sans".to_owned(),
+                color: "#ffd400".to_owned(),
+                ..TextStyle::default()
+            }),
+            font: Some(CaptionFont::new(move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+                Some(("Brand Sans".to_owned(), "/fonts/Brand.ttf".to_owned()))
+            })),
+            effect: Some(WordEffect::Karaoke),
+            keywords: Some(true),
+            ..Captioning::default()
+        });
+        let (look, said, fonts) = placed(view(ok(api.dispatch(add(None, None)))));
+        assert_eq!(look.offset_y, CAPTION_OFFSETS[2], "the sheet's top");
+        assert_eq!(look.style.font_size, CAPTION_SIZES[2], "the sheet's large");
+        assert_eq!(look.style.font_family, "Brand Sans", "the sheet's look");
+        assert_eq!(look.style.color, "#ffd400");
+        assert_eq!(
+            said,
+            [
+                ("Xin chào".to_owned(), 1, 0),
+                ("Giảm giá 50%".to_owned(), 1, 2)
+            ],
+            "lit as karaoke, \"giảm giá\" and \"50%\" picked out"
+        );
+        assert_eq!(fonts, ["/fonts/Brand.ttf"], "its font registered");
+        assert_eq!(installs.load(Ordering::SeqCst), 1);
+        let undone = view(ok(api.dispatch(Request::EditUndo { path: path.clone() })));
+        assert!(
+            undone.project.fonts.is_empty(),
+            "one step with its captions"
+        );
+        assert!(
+            undone
+                .project
+                .active()
+                .clips
+                .iter()
+                .all(|clip| clip.kind != ClipKind::Text)
+        );
+
+        // A look of the request's own, at its own size, with no font of the
+        // sheet's; a place, effect and switch named win.
+        let own = TextStyle {
+            font_family: "Own Serif".to_owned(),
+            font_size: 0.07,
+            content: "ignored".to_owned(),
+            ..TextStyle::default()
+        };
+        let mut named = add(Some(own), Some(0.1));
+        if let Request::CaptionsAdd {
+            word_effect,
+            keywords,
+            ..
+        } = &mut named
+        {
+            *word_effect = Some("none".to_owned());
+            *keywords = Some(false);
+        }
+        let (look, said, fonts) = placed(view(ok(api.dispatch(named))));
+        assert_eq!(look.offset_y, 0.1, "the place named");
+        assert_eq!(look.style.font_size, 0.07, "at its own size");
+        assert_eq!(look.style.font_family, "Own Serif");
+        assert_eq!(look.style.content, "", "each caption's words are its own");
+        assert_eq!(
+            said,
+            [
+                ("Xin chào".to_owned(), 0, 0),
+                ("Giảm giá 50%".to_owned(), 0, 0)
+            ]
+        );
+        assert!(fonts.is_empty(), "no font of the sheet's");
+        assert_eq!(installs.load(Ordering::SeqCst), 1);
+        ok(api.dispatch(Request::EditUndo { path: path.clone() }));
+
+        // Refused before anything is installed or placed.
+        let mut backwards = add(None, None);
+        if let Request::CaptionsAdd { captions, .. } = &mut backwards {
+            captions[0].end = 1.0;
+        }
+        let wrong = err(api.dispatch(backwards));
+        assert_eq!(wrong.code, ErrorCode::Invalid);
+        assert!(wrong.message.contains("caption 0"), "{wrong}");
+        let mut unknown = add(None, None);
+        if let Request::CaptionsAdd { word_effect, .. } = &mut unknown {
+            *word_effect = Some("sparkle".to_owned());
+        }
+        assert_eq!(err(api.dispatch(unknown)).code, ErrorCode::Invalid);
+        assert_eq!(
+            err(api.dispatch(add(None, Some(4.0)))).code,
+            ErrorCode::Invalid,
+            "no place for a caption"
+        );
+        let mut blank = add(None, None);
+        if let Request::CaptionsAdd { captions, .. } = &mut blank {
+            for caption in captions.iter_mut() {
+                caption.text = "  ".to_owned();
+            }
+        }
+        assert_eq!(err(api.dispatch(blank)).code, ErrorCode::Invalid);
+        assert_eq!(
+            installs.load(Ordering::SeqCst),
+            1,
+            "a refusal installs nothing"
+        );
+        let project = view(ok(api.dispatch(Request::ProjectGet { path })));
+        assert!(
+            project
+                .project
+                .active()
+                .clips
+                .iter()
+                .all(|clip| clip.kind != ClipKind::Text),
+            "nothing placed"
         );
     }
 

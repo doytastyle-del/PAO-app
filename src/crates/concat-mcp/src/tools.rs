@@ -78,8 +78,6 @@ pub enum Action {
     Version,
     /// `project.get`, summarised; or one lane's clips, a page at a time.
     TimelineRead,
-    /// Titles at the given times, as one batch.
-    Captions,
     /// `captions.transcribe`, then its job's status until it ends or the
     /// time is up: what was heard.
     Transcribe,
@@ -412,15 +410,13 @@ pub fn catalogue() -> Vec<Tool> {
             "Gives a title's words back to its own look: every look of their own between the characters `start` and `end`, or on all of its words when they are left out.",
             "clearTextStyles",
         ),
-        Tool {
-            name: "captions_add",
-            title: "Add captions",
-            description: "Places a run of captions in one undoable step: one title per entry, from `start` to `end` seconds, on a caption lane of their own above the picture (its id is `createdId`; restyle them all at once with `edit_apply` and a `setCaptionLook` command). `style` applies to all of them (its `content` is ignored); without one they look like the window's captions - Hanken Grotesk, weight 600, 0.04 of the frame high. `offsetY` is where they sit, as a fraction of frame height from the centre: 0.35 (the default) is near the bottom, 0 the middle, -0.35 the top.",
-            read_only: false,
-            destructive: false,
-            idempotent: false,
-            action: Action::Captions,
-        },
+        method(
+            "captions_add",
+            "Add captions",
+            "Places captions written out whole in one undoable step: one title per entry, from `start` to `end` seconds, on a caption lane of their own above the picture (its id is `createdId`; restyle them all at once with `edit_apply` and a `setCaptionLook` command). What is left out follows the window's Captions sheet: the look, size and place it has chosen, its word effect and its switch for sales words. `style` is a look of your own for all of them, at its own size (its `content` is ignored); `offsetY` is where they sit, as a fraction of frame height from the centre: 0.35 near the bottom, 0 the middle, -0.35 the top.",
+            "captions.add",
+            Summary,
+        ),
         // Hearing and placing are two tools, as they are two methods of the
         // API, rather than one with a flag to place: whisper mishears the
         // words a seller most needs right - a brand, a price, a phone
@@ -752,11 +748,18 @@ impl Toolbox {
 
     /// Runs the tool `name`; `None` when there is no such tool.
     pub fn call(&self, name: &str, arguments: Value, context: Context<'_>) -> Option<Outcome> {
-        let (tool, _) = self.find(name)?;
+        let (tool, schema) = self.find(name)?;
         let arguments = match arguments {
             Value::Null => Value::Object(Map::new()),
             other => other,
         };
+        if STRICT.contains(&name)
+            && let Some(unknown) = unknown_field(schema, &arguments)
+        {
+            return Some(Outcome::error(&ApiError::invalid(format!(
+                "invalid arguments: unknown field `{unknown}`"
+            ))));
+        }
         Some(match run(tool, arguments, context) {
             Ok(outcome) => outcome,
             Err(error) => Outcome::error(&error),
@@ -768,6 +771,21 @@ impl Default for Toolbox {
     fn default() -> Self {
         Toolbox::new()
     }
+}
+
+/// Tools that refuse an argument their schema does not name, as they
+/// always have: a field of `captions_add` spelt wrong would otherwise be
+/// dropped without a word, and the Captions sheet's choice used for it.
+const STRICT: &[&str] = &["captions_add"];
+
+/// The first of `arguments` that `schema` does not name.
+fn unknown_field<'a>(schema: &Value, arguments: &'a Value) -> Option<&'a str> {
+    let named = schema.get("properties").and_then(Value::as_object)?;
+    arguments
+        .as_object()?
+        .keys()
+        .map(String::as_str)
+        .find(|key| !named.contains_key(*key))
 }
 
 /// The schema a tool's arguments follow.
@@ -858,45 +876,6 @@ fn input_schema(schemas: &Schemas, tool: &Tool) -> Option<Value> {
                 "required": ["path", "clipId", "masks"],
             }))
         }
-        Action::Captions => {
-            let path = schemas
-                .method("project.get")?
-                .pointer("/properties/path")?
-                .clone();
-            let mut style = schemas.def("TextStyle")?;
-            style["description"] = json!(
-                "The look every caption shares, as a title's style; only the fields that differ from the default are needed. Its content is replaced by each caption's text."
-            );
-            Some(json!({
-                "type": "object",
-                "properties": {
-                    "path": path,
-                    "captions": {
-                        "type": "array",
-                        "minItems": 1,
-                        "description": "The captions, each shown from start to end.",
-                        "items": {
-                            "type": "object",
-                            "properties": {
-                                "start": { "type": "number", "minimum": 0, "description": "When it appears, in seconds on the timeline." },
-                                "end": { "type": "number", "minimum": 0, "description": "When it goes, in seconds on the timeline; after start." },
-                                "text": { "type": "string", "description": "The words. A newline breaks the line." },
-                            },
-                            "required": ["start", "end", "text"],
-                        },
-                    },
-                    "style": style,
-                    "offsetY": {
-                        "type": "number",
-                        "default": 0.35,
-                        "minimum": -3,
-                        "maximum": 3,
-                        "description": "Vertical placement as a fraction of frame height from the centre, positive down.",
-                    },
-                },
-                "required": ["path", "captions"],
-            }))
-        }
     }
 }
 
@@ -957,10 +936,6 @@ fn run(tool: &Tool, arguments: Value, context: Context<'_>) -> Result<Outcome, A
             Ok(Outcome::json(result))
         }
         Action::TimelineRead => timeline_read(arguments, backend),
-        Action::Captions => {
-            let result = backend.call(captions(arguments)?)?;
-            Ok(Outcome::json(summary::view(&result)))
-        }
         Action::Transcribe => transcribe(arguments, backend, context.cancelled, context.progress),
         Action::Place => place(arguments, backend),
         Action::Voice { method } => voice(
@@ -1157,77 +1132,6 @@ fn mask(mut arguments: Value) -> Result<Request, ApiError> {
     edit(
         "updateClip",
         json!({ "path": path, "clipId": clip, "patch": { "masks": masks } }),
-    )
-}
-
-/// `captions_add`: one `placeCaptions`, on a caption lane of their own.
-fn captions(mut arguments: Value) -> Result<Request, ApiError> {
-    let invalid = |why: &str| ApiError::invalid(format!("invalid arguments: {why}"));
-    let fields = arguments
-        .as_object_mut()
-        .ok_or_else(|| invalid("the arguments are an object"))?;
-    let path = fields
-        .remove("path")
-        .ok_or_else(|| invalid("missing field `path`"))?;
-    let captions = match fields.remove("captions") {
-        Some(Value::Array(captions)) if !captions.is_empty() => captions,
-        _ => return Err(invalid("`captions` is a list of {start, end, text}")),
-    };
-    let offset = match fields.remove("offsetY") {
-        None | Some(Value::Null) => 0.35,
-        Some(value) => value
-            .as_f64()
-            .ok_or_else(|| invalid("`offsetY` is a number"))?,
-    };
-    let style = match fields.remove("style") {
-        None | Some(Value::Null) => json!({
-            "fontFamily": "Hanken Grotesk",
-            "fontSize": 0.04,
-            "fontWeight": 600,
-        }),
-        // Some words' looks are about one title's words, not every
-        // caption's, so a style's runs do not carry over.
-        Some(Value::Object(mut style)) => {
-            style.remove("runs");
-            Value::Object(style)
-        }
-        Some(_) => return Err(invalid("`style` is an object")),
-    };
-    if let Some(unknown) = fields.keys().next() {
-        return Err(invalid(&format!("unknown field `{unknown}`")));
-    }
-    let mut cues = Vec::with_capacity(captions.len());
-    for (index, caption) in captions.iter().enumerate() {
-        let number = |key: &str| caption.get(key).and_then(Value::as_f64);
-        let (Some(start), Some(end), Some(text)) = (
-            number("start"),
-            number("end"),
-            caption.get("text").and_then(Value::as_str),
-        ) else {
-            return Err(invalid(&format!(
-                "caption {index} needs a start, an end and a text"
-            )));
-        };
-        if !(start >= 0.0 && end > start) {
-            return Err(invalid(&format!(
-                "caption {index} ends at {end} s, not after its start at {start} s"
-            )));
-        }
-        cues.push(json!({ "start": start, "duration": end - start, "text": text }));
-    }
-    let mut style = style;
-    style["content"] = json!("");
-    request(
-        "edit.apply",
-        json!({
-            "path": path,
-            "command": {
-                "op": "placeCaptions",
-                "trackId": null,
-                "look": { "style": style, "offsetY": offset },
-                "cues": cues,
-            },
-        }),
     )
 }
 
@@ -1763,7 +1667,7 @@ mod tests {
             ),
             (
                 "captions_add",
-                json!({ "path": "/tmp/Cut", "captions": [{ "start": 0.0, "end": 1.5, "text": "Hi" }], "style": { "color": "#ffff00" }, "offsetY": 0.3 }),
+                json!({ "path": "/tmp/Cut", "captions": [{ "start": 0.0, "end": 1.5, "text": "Hi" }], "style": { "color": "#ffff00" }, "offsetY": 0.3, "wordEffect": "karaoke", "keywords": true }),
             ),
             (
                 "captions_transcribe",
@@ -1950,6 +1854,39 @@ mod tests {
         assert!(matches!(backend.asked[..], [Request::Version]));
     }
 
+    /// captions_add refuses an argument it does not know, as it always
+    /// has, before anything is asked of the API: `offset_y` for `offsetY`
+    /// is not dropped for the sheet's place.
+    #[test]
+    fn captions_add_refuses_an_argument_it_does_not_know() {
+        let mut backend = Recording {
+            asked: Vec::new(),
+            answer: json!({}),
+        };
+        let cancelled = AtomicBool::new(false);
+        let context = Context {
+            backend: &mut backend,
+            cancelled: &cancelled,
+            progress: None,
+        };
+        let outcome = Toolbox::new()
+            .call(
+                "captions_add",
+                json!({ "path": "/p", "captions": [{ "start": 0, "end": 1, "text": "Hi" }], "offset_y": 0.2 }),
+                context,
+            )
+            .expect("a tool");
+        assert!(outcome.is_error);
+        assert!(
+            outcome.content[0]["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("unknown field `offset_y`")),
+            "{:?}",
+            outcome.content
+        );
+        assert!(backend.asked.is_empty(), "nothing asked of the API");
+    }
+
     /// The round trip: what each tool's schema accepts is what its Rust
     /// type reads, and what the Rust type writes the schema accepts.
     #[test]
@@ -1971,7 +1908,6 @@ mod tests {
                     }
                     request("project.get", sample)
                 }
-                Action::Captions => captions(sample.clone()),
                 Action::Transcribe => {
                     let mut sample = sample.clone();
                     if let Some(fields) = sample.as_object_mut() {
@@ -2937,9 +2873,14 @@ mod tests {
         assert_eq!(error.code, ErrorCode::Invalid);
         let missing = request("project.open", json!({}));
         assert!(missing.expect_err("refused").message.contains("path"));
+        // A caption with no end is refused by the type; one ending before
+        // it starts, by the API (`captions.add`).
         assert!(
-            captions(json!({ "path": "/p", "captions": [{ "start": 2, "end": 1, "text": "x" }] }))
-                .is_err()
+            request(
+                "captions.add",
+                json!({ "path": "/p", "captions": [{ "start": 2, "text": "x" }] })
+            )
+            .is_err()
         );
     }
 }

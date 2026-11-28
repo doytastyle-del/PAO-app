@@ -291,6 +291,44 @@ pub enum Request {
         #[serde(default)]
         keywords: Option<bool>,
     },
+    /// Puts captions written out whole on the timeline, each a title from
+    /// its start to its end, on a caption lane of their own: one undo
+    /// step. In the look, place and size the window's Captions sheet has
+    /// chosen, with its word effect and its switch for sales words, unless
+    /// the request says.
+    #[serde(rename = "captions.add")]
+    CaptionsAdd {
+        /// The project folder.
+        path: String,
+        /// The captions, each shown from its start to its end.
+        captions: Vec<WrittenCaption>,
+        /// The look every caption shares, as a title's style, at its own
+        /// size; only the fields that differ from the default are needed.
+        /// Each caption's words are its own, and some words' looks
+        /// (`runs`) are not used. When absent: the look the window's
+        /// Captions sheet has chosen, at the size it gives captions, else
+        /// Hanken Grotesk at weight 600, 0.05 of the frame high.
+        #[serde(default)]
+        style: Option<concat_project::model::TextStyle>,
+        /// Where they sit, as a fraction of frame height from the centre,
+        /// positive down, from -3 to 3: 0.35 is near the bottom, 0 the
+        /// middle, -0.35 the top. When absent: where the window's Captions
+        /// sheet places them, else near the bottom.
+        #[serde(default)]
+        offset_y: Option<f64>,
+        /// What each caption does with its words over its time, each
+        /// word's moment shared out by its length: "none", "highlight",
+        /// "karaoke", "box" or "reveal", as [`Request::CaptionsPlace`]
+        /// has them; when absent, what the window's Captions sheet has,
+        /// else none.
+        #[serde(default)]
+        word_effect: Option<String>,
+        /// Whether each caption's sales words and prices are picked out in
+        /// a colour its look suits; when absent, the window's Captions
+        /// sheet's switch, else off.
+        #[serde(default)]
+        keywords: Option<bool>,
+    },
     /// Stops the transcription, running or still waiting its turn. Its job
     /// then ends with [`Event::CaptionsFailed`] carrying
     /// [`ErrorCode::Cancelled`].
@@ -922,6 +960,20 @@ pub struct CaptionSegment {
     /// words by their length.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub words: Vec<CaptionWord>,
+}
+
+/// One caption written out whole: its words, and when it is up, in
+/// seconds on the timeline.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WrittenCaption {
+    /// When it appears.
+    pub start: f64,
+    /// When it goes; after it appears.
+    pub end: f64,
+    /// The words. A newline breaks the line.
+    pub text: String,
 }
 
 /// One word heard in a clip, and when: seconds into the clip's own sound,
