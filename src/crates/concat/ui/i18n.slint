@@ -36,6 +36,11 @@ export global I18n {
     /// would be doing it in English on every string it was handed.
     pure callback lookup-upper(lang: string, key: string) -> string;
     lookup-upper(lang, key) => { return key; }
+    /// An effect shelf's name in `lang`, by the English its packages are
+    /// filed under: the phone's pill bar names the library's combined
+    /// shelves itself. Set by Rust, from the effect names' tables.
+    pure callback lookup-shelf(lang: string, english: string) -> string;
+    lookup-shelf(lang, english) => { return english; }
 
     /// `key` in the active language.
     public pure function t(key: string) -> string {
@@ -55,5 +60,10 @@ export global I18n {
     /// `key` in the active language, in capitals.
     public pure function upper(key: string) -> string {
         return lookup-upper(lang, key);
+    }
+
+    /// An effect shelf's name in the active language, by its English.
+    public pure function shelf(english: string) -> string {
+        return lookup-shelf(lang, english);
     }
 }

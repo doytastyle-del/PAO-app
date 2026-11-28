@@ -13,10 +13,12 @@
 //! yet reads in English rather than as a key, and adding a language is
 //! adding a file.
 //!
-//! Only the app's own interface is translated. Effects, filters,
-//! transitions and text presets are data: a package's words are the
-//! English its manifest carries, shipped or not, and no locale lists them,
-//! so the locales stay the size of the interface.
+//! The locales hold the app's own interface and nothing else, so they stay
+//! the size of the interface. Effects, filters, transitions and text
+//! presets are data, whose words are the English they carry, shipped or
+//! not; a package's are put into a language by that language's table in
+//! `effect_names`, where it has one, and read as its manifest writes them
+//! where it has none.
 //!
 //! Two places hold locales. The ones the app ships live in `locales/` next
 //! to this crate's `src/` and are compiled in. Anyone can add or correct a

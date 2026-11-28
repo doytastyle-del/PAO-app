@@ -1492,7 +1492,9 @@ export component CategoryPillBar inherits Rectangle {
                 dragged(dx) => {
                     root.offset = Math.max(-root.max-scroll, Math.min(0px, root.press-offset + dx));
                 }
-                text: cat;
+                // Picked by its English, which `Package::matches_category`
+                // reads; shown in the interface's language.
+                text: cat == "All" ? I18n.t("common.all") : I18n.shelf(cat);
                 selected: root.current == cat || (root.current == "" && cat == "All" && Library.view(1).group < 0);
                 clicked => {
                     root.picked(cat);

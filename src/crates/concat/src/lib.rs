@@ -34,6 +34,7 @@ mod ui {
 mod batch_volume;
 mod chips;
 mod dock;
+mod effect_names;
 mod fonts;
 mod format;
 mod gpu;
@@ -818,6 +819,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         // transform, and casing is the language's rule and not the
         // interface's to guess at.
         words.on_lookup_upper(|_, key| i18n::t(&key).to_uppercase().into());
+        // The effect shelves the tree names itself, by their English: the
+        // phone's pill bar. See effect_names.rs.
+        words.on_lookup_shelf(|_, english| effect_names::shelf(&english).into());
         words.set_lang(i18n::current().into());
     }
 
