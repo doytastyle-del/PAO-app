@@ -261,7 +261,16 @@ pub fn accent(style: &TextStyle, effects: &[AppliedFilter]) -> crate::model::Run
             .map(unpacked)
     };
     let (lit, backing) = (knob("color"), knob("backing"));
-    let (ink, split, soft) = ink(style, fill);
+    let [ink, measure, split, soft] = ink(style, fill);
+    // Light as the highlight measures it: by luminance or by the brightest
+    // channel, whichever told the letters from their outline.
+    let measured = |colour: [f64; 3]| {
+        if measure == 1.0 {
+            luma(colour)
+        } else {
+            lightness(colour)
+        }
+    };
     // The outline that wears the colour, where the letters cannot.
     let outline = rgba(&style.stroke_color)
         .filter(|_| lit.is_some() && ink == 1.0)
@@ -273,7 +282,7 @@ pub fn accent(style: &TextStyle, effects: &[AppliedFilter]) -> crate::model::Run
         let on_box = backing.map_or(0.0, |backing| {
             (luma(candidate) - luma(backing)).abs() - AGAINST
         });
-        let left_be = outline.map_or(0.0, |_| lightness(candidate) - (split + soft));
+        let left_be = outline.map_or(0.0, |_| measured(candidate) - (split + soft));
         apart.min(against).min(unlit).min(on_box).min(left_be)
     });
     let font_weight = (style.font_weight < HEAVY).then_some(PICKED_WEIGHT);
