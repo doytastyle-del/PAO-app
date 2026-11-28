@@ -489,7 +489,7 @@ fn answered(studio: &Studio, run: &Run) {
         fail(&format!("the turn ended in {failures:?}"));
     }
     if chat.connected != Some(true) {
-        fail("Concat's tools were not connected");
+        fail("PAO's tools were not connected");
     }
     if !matches!(chat.items.first(), Some(chat::Item::User(text)) if *text == run.message) {
         fail("the message is not the conversation's first row");
