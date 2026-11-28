@@ -533,7 +533,11 @@ fn notice_row(notice: &Notice, now: u64) -> Row {
             String::new(),
             Tone::Info,
         ),
-        Notice::NotSent(why) => row(t("assistant.notSent"), short(why), Tone::Error),
+        Notice::NotSent(why) => row(
+            t("assistant.notSent"),
+            short(&crate::messages::localize(why)),
+            Tone::Error,
+        ),
         Notice::ModelChanged(name) => row(
             tf("assistant.modelChanged", &[name]),
             String::new(),

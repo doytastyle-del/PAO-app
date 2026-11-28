@@ -612,7 +612,7 @@ impl StartPane {
                     .collect::<Vec<_>>(),
             ))),
             busy: self.busy,
-            error: self.error.as_str().into(),
+            error: crate::messages::localize(&self.error).into(),
             dropped: self.dropped.len() as i32,
             query: self.query.as_str().into(),
             sort: self.sort,

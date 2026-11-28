@@ -559,7 +559,7 @@ impl AssistantPane {
                 .into(),
             problem_detail: card
                 .as_ref()
-                .map(|card| card.detail.as_str())
+                .map(|card| crate::messages::localize(&card.detail))
                 .unwrap_or_default()
                 .into(),
             can_retry: card.as_ref().is_some_and(|card| card.retry),

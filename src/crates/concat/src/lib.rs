@@ -46,6 +46,7 @@ mod i18n;
 mod ios;
 mod keymap;
 mod live;
+mod messages;
 mod meters;
 mod motion_tiles;
 mod platform;

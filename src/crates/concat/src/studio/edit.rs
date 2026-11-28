@@ -142,7 +142,7 @@ impl Studio {
             Confirm::QuitWithoutSaving { error } => crate::ui::ConfirmData {
                 open: true,
                 title: t("close.unsavedTitle").into(),
-                message: tf("close.unsavedMessage", &[error]).into(),
+                message: crate::messages::localize(&tf("close.unsavedMessage", &[error])).into(),
                 action: t("close.quitWithoutSaving").into(),
                 ..Default::default()
             },
