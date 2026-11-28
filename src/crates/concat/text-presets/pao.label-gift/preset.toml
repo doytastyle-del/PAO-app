@@ -3,18 +3,24 @@ name = "Quà tặng"
 language = "Vietnamese"
 order = 77
 salesLabel = true
-sample = "Quà"
+sample = "QUÀ"
 
-# A gift tag: white Lobster on a magenta plate, the one label in a hand
-# rather than capitals.
+# A gift tag: round, heavy Paytone One in white on a magenta plate,
+# TẶNG - given free - in yellow.
 [style]
-content = "Quà tặng"
-fontFamily = "Lobster"
+content = "QUÀ TẶNG"
+fontFamily = "Paytone One"
 fontWeight = 400
-fontSize = 0.08
+fontSize = 0.065
+textCase = "upper"
 color = "#ffffff"
 background = "#e6007e"
 backgroundRadius = 0.02
 backgroundPaddingX = 0.03
 backgroundPaddingY = 0.006
 shadow = false
+
+[[style.runs]]
+start = 4
+end = 8
+color = "#ffe14d"
