@@ -363,7 +363,7 @@ impl Voice {
 /// How far into `clip`, in timeline seconds, it has played `consumed`
 /// seconds of its file: [`speed::source_consumed`] the other way round,
 /// found by halving, a speed curve's map having no inverse of its own.
-fn offset_of(clip: &Clip, consumed: f64) -> f64 {
+pub(crate) fn offset_of(clip: &Clip, consumed: f64) -> f64 {
     let (mut low, mut high) = (0.0, clip.duration);
     for _ in 0..50 {
         let middle = 0.5 * (low + high);

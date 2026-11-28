@@ -49,6 +49,7 @@ mod project_save_tests;
 pub mod projects;
 pub mod proxy;
 pub mod record;
+pub mod reframe;
 pub mod reverse;
 mod route;
 pub mod session;
