@@ -96,7 +96,7 @@ pub fn system_facts() -> Vec<(String, String)> {
         // https://github.com/jub0t/Concat/issues/135
         (
             t("sysinfo.graphics"),
-            crate::gpu::adapter_description().unwrap_or("none").into(),
+            crate::gpu::adapter_description().unwrap_or_else(|| t("common.none")),
         ),
         (
             t("sysinfo.engine"),
@@ -106,9 +106,12 @@ pub fn system_facts() -> Vec<(String, String)> {
         (
             t("sysinfo.processor"),
             format!(
-                "{} · {} threads",
+                "{} · {}",
                 std::env::consts::ARCH,
-                std::thread::available_parallelism().map_or(0, |count| count.get())
+                tf(
+                    "sysinfo.threads",
+                    &[&std::thread::available_parallelism().map_or(0, |count| count.get())]
+                )
             ),
         ),
         (t("sysinfo.toolchain"), env!("BUILD_RUSTC").into()),

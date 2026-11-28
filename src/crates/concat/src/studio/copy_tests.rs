@@ -300,6 +300,9 @@ fn a_copy_keeps_the_speed_curve() {
 /// the tie to a video its sound was detached from.
 #[test]
 fn a_copy_carries_everything_but_its_place_and_ties() {
+    // The copy's name is in the interface's language, which is English
+    // only while no other test has chosen another.
+    let _language = crate::i18n::language_lock();
     let mut bench = Bench::new(MediaKind::Video, Some(10.0));
     let laid = bench.lay(0.0);
     bench.trim(&laid, TrimEdge::Start, 1.5);
@@ -374,6 +377,24 @@ fn a_copy_carries_everything_but_its_place_and_ties() {
     // A copy of a copy says so again.
     let again = bench.copy(&copy, &track, end + copy.duration);
     assert_eq!(bench.clip(&again).name, "take.mov copy copy");
+}
+
+/// In a Vietnamese window a copy says it is one in Vietnamese, as the
+/// rest of the window does, where it said so in English whatever the
+/// language.
+#[test]
+fn a_copy_is_named_in_the_interface_s_language() {
+    let _language = crate::i18n::language_lock();
+    let root = std::env::temp_dir().join(format!("concat-copy-name-{}", std::process::id()));
+    let dirs = concat_host::AppDirs::under(&root);
+    let mut bench = Bench::new(MediaKind::Video, Some(10.0));
+    let laid = bench.lay(0.0);
+    let source = bench.clip(&laid);
+    let track = bench.track.clone();
+    crate::i18n::select("vi", &dirs);
+    let copy = bench.copy(&source, &track, source.start + source.duration);
+    crate::i18n::select(crate::i18n::ENGLISH, &dirs);
+    assert_eq!(bench.clip(&copy).name, "take.mov (bản sao)");
 }
 
 /// A start that would cover a clip already there is not where the copy

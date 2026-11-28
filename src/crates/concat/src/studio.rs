@@ -3060,7 +3060,7 @@ fn match_command(source: &Clip, created: &str) -> Command {
     let mut like = source.clone();
     // A title's name follows its words; anything else says it is a copy.
     if like.text.is_none() {
-        like.name = format!("{} copy", source.name);
+        like.name = tf("studio.clipCopyName", &[&source.name]);
     }
     Command::MatchClip {
         clip_id: created.to_owned(),

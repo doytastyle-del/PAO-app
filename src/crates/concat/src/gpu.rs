@@ -12,15 +12,23 @@
 
 use std::sync::OnceLock;
 
-/// The adapter this run opened, as one line for Settings > About: name,
+/// The adapter this run opened, for Settings > About: its name and
 /// backend, and whether it is a software rasteriser. Written once by
 /// [`Gpu::acquire`], because the adapter itself is moved into the monitor
 /// before the About sheet is built.
-static ADAPTER: OnceLock<String> = OnceLock::new();
+static ADAPTER: OnceLock<(String, bool)> = OnceLock::new();
 
-/// What [`Gpu::acquire`] found, or `None` when it found nothing.
-pub fn adapter_description() -> Option<&'static str> {
-    ADAPTER.get().map(String::as_str)
+/// What [`Gpu::acquire`] found, as one line in the interface's language,
+/// or `None` when it found nothing. The language is read here rather than
+/// when the adapter opens, which is before the window has chosen it.
+pub fn adapter_description() -> Option<String> {
+    ADAPTER.get().map(|(words, software)| {
+        if *software {
+            format!("{words} · {}", crate::i18n::t("sysinfo.softwareRasteriser"))
+        } else {
+            words.clone()
+        }
+    })
 }
 
 /// The shared device and what it was created from.
@@ -105,11 +113,10 @@ impl Gpu {
         // https://github.com/jub0t/Concat/issues/135
         let info = adapter.get_info();
         log::info!("gpu: {}", adapter_words(&info));
-        let _ = ADAPTER.set(if info.device_type == wgpu::DeviceType::Cpu {
-            format!("{} · {} · software rasteriser", info.name, info.backend)
-        } else {
-            format!("{} · {}", info.name, info.backend)
-        });
+        let _ = ADAPTER.set((
+            format!("{} · {}", info.name, info.backend),
+            info.device_type == wgpu::DeviceType::Cpu,
+        ));
         // The adapter's own limits, not `Limits::default()`. The defaults are
         // WebGPU's baseline, which a Vulkan, Metal or Direct3D 12 GPU meets
         // and an OpenGL ES one may not - asking for them opened no device

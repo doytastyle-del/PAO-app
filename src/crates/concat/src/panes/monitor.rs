@@ -277,7 +277,7 @@ impl MonitorPane {
                 .texture_of(&sources, spec)
                 .and_then(|texture| {
                     slint::Image::try_from(texture)
-                        .map_err(|error| format!("preview texture: {error}"))
+                        .map_err(|error| tf("monitor.textureFailed", &[&error]))
                 }),
             Ok(Picture::Pixels(bytes, width, height, _)) => {
                 if !self.told_slow && studio.host.monitor.drawn_slowly() {

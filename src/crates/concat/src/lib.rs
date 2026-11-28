@@ -179,6 +179,17 @@ pub fn report_startup_failure(error: &slint::PlatformError) {
     let error = error.to_string();
     // "could not start" right after the topic: the smoke scripts look for it.
     log::error!("start: could not start the window: {error}; Concat says so in a dialog and quits");
+    // The window may fail before it has chosen its words: the dialog is in
+    // the language it would have been, the one chosen in Settings or else
+    // the system's.
+    if let Ok(dirs) = concat_host::AppDirs::locate() {
+        let remembered = prefs::Preferences::load(&dirs);
+        let locale = match remembered.locale.as_deref() {
+            Some(chosen) => chosen,
+            None => i18n::system(),
+        };
+        i18n::select(locale, &dirs);
+    }
     platform::report_startup_failure(&error);
 }
 

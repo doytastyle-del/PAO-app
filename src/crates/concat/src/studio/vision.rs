@@ -375,8 +375,9 @@ impl Studio {
         self.notify(&t("studio.exportingAudio"), false);
         spawn_long_in_project(
             move || -> Result<concat_host::media::MediaSummary, String> {
-                std::fs::create_dir_all(&out_dir)
-                    .map_err(|error| format!("could not create {}: {error}", out_dir.display()))?;
+                std::fs::create_dir_all(&out_dir).map_err(|error| {
+                    tf("common.couldNotCreateFolder", &[&out_dir.display(), &error])
+                })?;
                 concat_media::audio::mix_to_file(&pieces, duration, &file)
                     .map_err(|error| error.to_string())?;
                 concat_host::media::probe(&file.to_string_lossy())
@@ -860,7 +861,7 @@ impl Studio {
         };
         let mut item = summary.to_new_media();
         if let Some(original) = self.project().media.iter().find(|m| m.id == clip.media_id) {
-            item.name = format!("{} (reversed)", original.name);
+            item.name = tf("studio.reversedCopyName", &[&original.name]);
         }
         item.origin = Some(model::MediaOrigin::Processed);
         self.apply(Command::ReplaceClipMedia {
@@ -917,7 +918,10 @@ impl Studio {
         // was made with - one file can have a copy for each setting -
         // rather than after its cache file.
         if let Some(original) = self.clip(id).and_then(|clip| self.enhance_source(clip)) {
-            item.name = format!("{} (enhanced {}x, {percent}%)", original.name, times(scale));
+            item.name = tf(
+                "studio.enhancedCopyName",
+                &[&original.name, &times(scale), &percent],
+            );
         }
         if let Some(length) = item.duration
             && start + clip.duration * clip.speed > length + 1e-3
