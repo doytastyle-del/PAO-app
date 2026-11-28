@@ -23,7 +23,7 @@
 | 7 | Hiệu ứng chữ karaoke, hiện dần | xong: gói `concat.word-highlight` (tô chữ đang đọc, karaoke tô dần, hộp màu sau chữ) và `concat.word-appear` (hiện dần, chữ chưa tới có thể mờ); bảng Phụ đề có Hiệu ứng chữ, khớp mốc từng từ; khung chữ ôm cả dấu chồng tiếng Việt, viền và bóng; nền chữ không bị khoét |
 | 8 | Tự cắt khoảng lặng | xong: lệnh `keepSpans`, dò tiếng nói bằng Silero, `clips.cutSilences` cho API và Trợ lý, nút trong Thuộc tính › Âm thanh |
 | 9 | Tên hiệu ứng, bộ lọc, chuyển cảnh bằng tiếng Việt | xong: bảng `locales/effects/vi.json` (156 tên và mô tả, 40 kệ, 130 nhãn núm, 54 lựa chọn), tìm kiếm không dấu ("mo" ra "Làm mờ", gõ tiếng Anh cũng ra) |
-| 10 | Trợ lý Claude tự làm phụ đề từ giọng nói (kèm karaoke) | xong: MCP `captions_transcribe` (nghe clip, chờ có tiến độ, bản dài chia trang), `captions_place` (đặt theo job, chỉ gửi dòng nghe nhầm, có Độ dài, Hiệu ứng chữ, tô từ khoá), `captions_cancel`; dừng nghe khi đổi cuộc chat |
+| 10 | Trợ lý Claude tự làm phụ đề từ giọng nói (kèm karaoke) | xong: MCP `captions_transcribe` (nghe clip, chờ có tiến độ, bản dài chia trang), `captions_place` (đặt theo job, chỉ gửi dòng nghe nhầm, có Độ dài, Hiệu ứng chữ, tô từ khoá; theo kiểu chữ, vị trí và cỡ đang chọn trong bảng Phụ đề, trừ khi Trợ lý tự nêu vị trí hay cỡ), `captions_cancel`; dừng nghe khi đổi cuộc chat; làn phụ đề hơn 30 câu được tóm gọn trong kết quả các công cụ trả về cho Trợ lý, đọc từng trang bằng `timeline_read` kèm `lane` |
 | 11 | Tự giảm nhạc khi có giọng | xong: menu chuột phải trên clip âm thanh (giảm âm lượng clip này khi có giọng nói / xoá keyframe âm lượng; mờ đi trên clip giọng đọc) (dò giọng bằng Silero, giảm còn 0,25 ≈ -12 dB, vào 0,15 s, ra 0,4 s, một lần hoàn tác); API `clips.autoDuck`, MCP `clip_auto_duck`; giảm chồng lên keyframe âm lượng có sẵn (lấy mức thấp hơn), xuất được cả bài nhạc dài (biểu thức FFmpeg dạng cây cân bằng) |
 | 12 | Hoạt ảnh vào/ra/lặp | xong: upstream đã có (#369, vẽ giống nhau ở xem trước và xuất); PAO thêm lệnh `setClipMotion` và MCP `clip_animate` cho Trợ lý, cắt/gộp clip giữ đúng hoạt ảnh vào ở mảnh đầu, ra ở mảnh cuối |
 | 13 | Preset xuất TikTok/Reels/Shorts, nhớ thư mục xuất, vùng an toàn TikTok | xong: preset TikTok / Reels / Shorts (1080×1920, H.264 10 Mbps) và YouTube 16:9, nhớ thư mục xuất (#627), nút vùng an toàn trên khung xem trước 9:16 |
@@ -36,9 +36,7 @@
 | 20 | Hướng dẫn dùng PAO bằng tiếng Việt | xong: `docs/HUONG-DAN-PAO.md` |
 
 **Còn hạn chế (từ các đợt soát, chưa sửa):**
-- Phụ đề do Trợ lý đặt dùng kiểu chữ phụ đề mặc định, không theo kiểu đang chọn trong bảng Phụ đề (API không đọc được tuỳ chọn của cửa sổ); Trợ lý đổi kiểu cả làn được bằng `setCaptionLook`.
 - Trợ lý lồng tiếng khi máy chỉ có giọng tiếng Anh thì vẫn đọc bằng giọng đó; kết quả không ghi giọng nào đã đọc.
-- Phụ đề rất dài kiểu Từng từ làm các câu trả lời `timeline_read` của Trợ lý dài theo.
 - Mẫu có sẵn, canh khung theo người, phụ đề từ giọng nói và lồng tiếng đã chạy thật qua MCP trên bản cài (kèm Whisper large-v3-turbo và giọng Piper thật); các nút trong cửa sổ và vùng an toàn chưa có người bấm thử.
 - Dừng giữa chừng: một lượt tải model đang treo mạng chỉ nhận lệnh dừng sau 30 giây chờ đọc; bước ghép cuối của việc đảo ngược clip không dừng giữa chừng được.
 - Đọc thành giọng (menu chuột phải) và Đảo ngược clip chưa có nút Huỷ riêng: chúng dừng khi đóng dự án, như các việc nền khác của cửa sổ.
