@@ -1286,6 +1286,7 @@
   "tray.recordVoiceover": "Narráció felvétele",
   "tray.redo": "Újra ({0})",
   "tray.showMeters": "Szintmérők megjelenítése",
+  "tray.snapPlayhead": "Snap playhead",
   "tray.splitAtPlayhead": "Vágás a lejátszófejnél ({0})",
   "tray.splitTool": "Vágóeszköz ({0})",
   "tray.stopRecording": "Felvétel leállítása",
