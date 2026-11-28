@@ -158,7 +158,9 @@ fn move_data(from: &Path, to: &Path) {
 /// made beside `folder` under a working name and renamed into place only
 /// once whole, so a copy cut short is never taken for the app's folder: it
 /// is cleared and made again on the next run. A copy that fails leaves the
-/// app starting afresh in `folder`, as a first run does.
+/// app starting afresh in `folder`, as a first run does. What Concat keeps
+/// there about its own runs, rather than the person's, stays out of it;
+/// see [`leave_out_runs`].
 ///
 /// Every process that starts locates the folders - the window, an agent's
 /// server, the command line - and on a first run several can at once. So
@@ -228,13 +230,13 @@ fn hold(path: &Path) -> std::io::Result<std::fs::File> {
 }
 
 /// Copies `former` into `folder` by way of `working`, beside it: made whole
-/// there, and only then renamed into place. Made holding the lock, so a
-/// `working` already there was left by a process that died, and is cleared
-/// first. Says how it went.
+/// there, cleared of Concat's runs, and only then renamed into place. Made
+/// holding the lock, so a `working` already there was left by a process
+/// that died, and is cleared first. Says how it went.
 fn copy_in(former: &Path, folder: &Path, working: &Path) -> Note {
     let _ = std::fs::remove_dir_all(working);
     let started = std::time::Instant::now();
-    if let Err(error) = copy_tree(former, working) {
+    if let Err(error) = copy_tree(former, working).and_then(|()| leave_out_runs(working)) {
         let _ = std::fs::remove_dir_all(working);
         return (
             log::Level::Warn,
@@ -281,6 +283,35 @@ fn copy_in(former: &Path, folder: &Path, working: &Path) -> Note {
             }
         }
     }
+}
+
+/// Takes out of a copy what Concat keeps in its folder about its own runs
+/// rather than the person's settings. The listing its window's server is
+/// found by, `automation.json`, and `automation.json.<pid>`, the file it
+/// is written through (concat-server's discovery.rs): copied, it sends
+/// PAO's MCP server to Concat's window, token and all. Safe start's mark,
+/// `startup/running` (the window's `safe_start`, through jobs.rs'
+/// `Tripwire`): left by a Concat starting, or by one whose start failed,
+/// it would read as PAO's own last start having failed, and PAO would draw
+/// in software. And `logs` (logs.rs), whose newest is the run of a Concat
+/// open now, unfinished, which PAO's first run would report as its own run
+/// that crashed. Each name is spelled out here, as its writer has it: the
+/// server is above this crate, and the window above both.
+fn leave_out_runs(copy: &Path) -> std::io::Result<()> {
+    let gone = |removed: std::io::Result<()>| match removed {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    };
+    for entry in std::fs::read_dir(copy)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name == "automation.json" || name.starts_with("automation.json.") {
+            gone(std::fs::remove_file(entry.path()))?;
+        }
+    }
+    gone(std::fs::remove_file(copy.join("startup").join("running")))?;
+    gone(std::fs::remove_dir_all(copy.join("logs")))
 }
 
 /// What copying a former folder in did, at the level it is worth.
@@ -665,6 +696,44 @@ mod tests {
             }
         }
         files
+    }
+
+    /// What Concat keeps in its folder about its own runs stays out of the
+    /// copy: the listing its window's server is found by and the file that
+    /// is written through, safe start's mark, and the logs. Everything else
+    /// comes in, and Concat's folder keeps all of it.
+    #[test]
+    #[cfg_attr(
+        any(target_os = "android", target_os = "ios"),
+        ignore = "a phone has no former folder to copy in"
+    )]
+    fn what_concat_keeps_about_its_runs_is_left_out() {
+        let root = tempfile::tempdir().expect("scratch");
+        let former = root.path().join("app.concat.editor");
+        std::fs::create_dir_all(former.join("startup")).unwrap();
+        std::fs::create_dir_all(former.join("logs")).unwrap();
+        std::fs::write(former.join("settings.json"), b"{}").unwrap();
+        std::fs::write(former.join("automation.json"), b"{\"pid\": 4242}").unwrap();
+        std::fs::write(former.join("automation.json.4242"), b"{\"pid\"").unwrap();
+        std::fs::write(former.join("startup").join("running"), b"4242").unwrap();
+        let run = former.join("logs").join("concat-20261129-080000.log");
+        std::fs::write(run, b"Concat log").unwrap();
+
+        let folder = root.path().join(IDENTIFIER);
+        adopt(&folder);
+        assert_eq!(std::fs::read(folder.join("settings.json")).unwrap(), b"{}");
+        for kept in [
+            "automation.json",
+            "automation.json.4242",
+            "startup/running",
+            "logs",
+        ] {
+            assert!(!folder.join(kept).exists(), "{kept} was copied in");
+            assert!(
+                former.join(kept).exists(),
+                "{kept} went from Concat's folder"
+            );
+        }
     }
 
     /// A folder that appears while the copy is being made - by a process
