@@ -95,3 +95,16 @@ in `src/crates/concat/src/effect_names.rs`: package names and descriptions
 by package id, and shelves, knob groups, knob labels and choices by the
 English they translate. Vietnamese has one. Its test fails on a package or a
 word a table lacks, and on one no manifest uses any more.
+
+The crates under the window word their errors and notices in English, and
+stay that way. A language's words for them go in
+`src/crates/concat/locales/messages/<code>.json`, compiled in through `TABLES`
+in `src/crates/concat/src/messages.rs`: each message as its crate formats it,
+with `{0}`, `{1}` and so on where the crate puts its arguments, in order,
+mapped to the same message in your language. A notice, or a sheet's line,
+that carries such a message is read through the table: whole, then template
+by template, and an argument that is itself a message the table knows is
+translated too; the window's own words around it stay as they are.
+Vietnamese has one. Its test fails on a translation that lacks one of its
+template's arguments, and on a template another one would take a message
+from.
