@@ -23,9 +23,14 @@
 //! words it carries are translated; so is a file's path followed by why,
 //! as `{}: {error}` writes them. Templates that open with words are tried
 //! before those that open with an argument, which would swallow the words
-//! of the window around it, and the longer before the shorter. Whatever
-//! matches nothing - a library's words, a message added upstream since - is
-//! shown as it came.
+//! of the window around it, and the longer before the shorter. What such
+//! an argument swallows of a prefix - the path in "{path}: {path} has no
+//! audio stream" - stays in front where the language writes the argument
+//! first. A template that writes it elsewhere takes no argument holding
+//! ": ", which would put the prefix inside its words: a path and its
+//! reason are then read apart, and words before the colon that are no path
+//! leave the message as it came. Whatever matches nothing - a library's
+//! words, a message added upstream since - is shown as it came.
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
@@ -199,6 +204,34 @@ struct Entry {
     write: Option<Template>,
 }
 
+impl Entry {
+    /// The arguments in `message`, when it is this entry's template filled
+    /// in. A prefix the message came with - a file's path, words, then
+    /// ": " - reads as part of the argument the template opens with; where
+    /// the language writes that argument anywhere but first, the prefix
+    /// would land inside its words, so there an argument holding ": " is
+    /// not taken.
+    fn arguments<'a>(&self, message: &'a str) -> Option<Vec<&'a str>> {
+        let arguments = self.read.read(message)?;
+        let prefixed = self
+            .moved()
+            .is_some_and(|hole| arguments[hole].contains(": "));
+        (!prefixed).then_some(arguments)
+    }
+
+    /// The argument the English opens with, when the language's template
+    /// writes it anywhere but first.
+    fn moved(&self) -> Option<usize> {
+        let write = self.write.as_ref()?;
+        if self.read.opens_with_words() {
+            return None;
+        }
+        let first = *self.read.holes.first()?;
+        let kept = !write.opens_with_words() && write.holes.first() == Some(&first);
+        (!kept).then_some(first)
+    }
+}
+
 /// One language's table, ready to read messages with.
 struct Table {
     /// The messages that take no argument, by their English.
@@ -264,7 +297,7 @@ impl Table {
         if let Some((entry, arguments)) = self
             .templates
             .iter()
-            .find_map(|entry| Some((entry, entry.read.read(message)?)))
+            .find_map(|entry| Some((entry, entry.arguments(message)?)))
         {
             let arguments: Vec<String> = arguments
                 .into_iter()
@@ -432,6 +465,27 @@ mod tests {
         assert_eq!(said("the import: the request failed"), None);
     }
 
+    /// A prefix a message came with reads as part of the argument a
+    /// template opens with. Where the language writes that argument first
+    /// the prefix stays in front; where it moves it, the template does not
+    /// take the prefix in: a path and its reason are read apart, and words
+    /// before the colon that are no path leave the message as it came.
+    #[test]
+    fn a_prefix_stays_in_front_of_the_message_it_came_with() {
+        assert_eq!(
+            said("/a/b.mp4: /a/b.mp4 has no audio stream").as_deref(),
+            Some("/a/b.mp4: /a/b.mp4 không có âm thanh")
+        );
+        assert_eq!(
+            said("/a/look.cube: 12 rows for a table 33 a side, which wants 35937").as_deref(),
+            Some("/a/look.cube: bảng 33 điểm mỗi cạnh cần 35937 hàng, nhưng chỉ có 12")
+        );
+        assert_eq!(
+            said("look.cube: 12 rows for a table 33 a side, which wants 35937"),
+            None
+        );
+    }
+
     /// A message the table words reads as a sentence; one that opens with
     /// an argument, a file's name, keeps its first letter as it is.
     #[test]
@@ -482,9 +536,11 @@ mod tests {
 
     /// Every template, filled in, is read back by itself and no other: one
     /// that opens with an argument, or has fewer words, never takes a
-    /// message meant for another.
+    /// message meant for another; nor, after a file's path as `{}: {error}`
+    /// writes them, does any take the path into its words.
     #[test]
     fn every_template_reads_back_as_its_own_translation() {
+        let path = "/Users/an/Movies/Shop/clip 1.mp4";
         for (code, text) in TABLES {
             let own = crate::i18n::BUILT_IN
                 .iter()
@@ -500,16 +556,24 @@ mod tests {
                 let expected = Template::parse(said).expect("parses").fill(&arguments);
                 assert_eq!(
                     table.translate(&message).map(|(said, _)| said),
-                    Some(expected),
+                    Some(expected.clone()),
                     "{code}: {message:?}"
+                );
+                assert_eq!(
+                    table
+                        .translate(&format!("{path}: {message}"))
+                        .map(|(said, _)| said),
+                    Some(format!("{path}: {expected}")),
+                    "{code}: {message:?} after a path"
                 );
             }
         }
     }
 
     /// In a Vietnamese window, messages the crates under it word come out
-    /// in Vietnamese, inside the window's own words and as a sentence of
-    /// their own; in an English one, as the crates wrote them.
+    /// in Vietnamese, inside the window's own words, after a file's path
+    /// and as a sentence of their own, and one behind words the table does
+    /// not know as it came; in an English one, as the crates wrote them.
     #[test]
     fn the_engine_s_messages_read_in_the_interface_s_language() {
         let _language = crate::i18n::language_lock();
@@ -525,6 +589,10 @@ mod tests {
             "could not write /Volumes/USB/Shop/concat.json: No space left on device (os error 28)",
             "a export is already running - wait for it or cancel it first",
             "Tiny (English)",
+            "Xem trước thất bại: no layer decoded for the paused preview: /Users/an/Movies/clip.mov: decode failed for /Users/an/Movies/clip.mov: End of file",
+            "Chống rung: /Users/an/Movies/clip.mov: open failed for /Users/an/Movies/clip.mov: No such file or directory",
+            "Xuất thất bại: filter failed for /Users/an/Movies/out.mp4: Invalid argument",
+            "Could not import: open failed for /Users/an/Movies/clip.mov: Invalid data found when processing input",
         ];
         crate::i18n::select("vi", &dirs);
         let vietnamese: Vec<String> = messages.iter().map(|message| localize(message)).collect();
@@ -542,6 +610,10 @@ mod tests {
                 "Không thể ghi /Volumes/USB/Shop/concat.json: ổ đĩa đã hết chỗ trống (lỗi hệ thống 28)",
                 "Đang có một lượt xuất hoặc gộp clip khác chạy: hãy đợi xong hoặc hủy nó trước",
                 "Tiny (tiếng Anh)",
+                "Xem trước thất bại: không giải mã được lớp nào cho khung hình xem trước: /Users/an/Movies/clip.mov: không giải mã được /Users/an/Movies/clip.mov: đã đến cuối tệp",
+                "Chống rung: /Users/an/Movies/clip.mov: không mở được /Users/an/Movies/clip.mov: không có tệp hoặc thư mục đó",
+                "Xuất thất bại: bộ lọc không xử lý được /Users/an/Movies/out.mp4: tham số không hợp lệ",
+                "Could not import: open failed for /Users/an/Movies/clip.mov: Invalid data found when processing input",
             ]
         );
         assert_eq!(english, messages);
