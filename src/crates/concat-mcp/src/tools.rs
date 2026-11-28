@@ -554,7 +554,8 @@ pub fn catalogue() -> Vec<Tool> {
             "clips.reframe",
             Summary,
         )
-        .idempotent(),
+        .idempotent()
+        .destroying(),
         method(
             "clips_bounds",
             "Where titles and shapes are drawn",
@@ -1406,10 +1407,15 @@ fn export_wait(
             let stage = current["stage"].as_str().unwrap_or_default();
             let place = stage_place(stage) as f64;
             let fraction = current["fraction"].as_f64().unwrap_or(0.0).clamp(0.0, 1.0);
-            let overall = if running {
-                ((place + fraction) / STAGES as f64 * 100.0).min(99.9)
-            } else {
+            let overall = if !running {
                 100.0
+            } else if matches!(stage, "loading" | "reading") {
+                // A reading aloud followed here once its own wait ran out:
+                // its fraction is the whole reading, as `voice` reports
+                // it, not one stage of an export's five.
+                (fraction * 100.0).min(99.9)
+            } else {
+                ((place + fraction) / STAGES as f64 * 100.0).min(99.9)
             };
             // A progress value must rise; a stage that starts over at 0
             // says nothing new until it passes where the last one was.
@@ -1838,17 +1844,52 @@ mod tests {
 
     /// A tool that replaces what a clip holds says it may, so a client
     /// that runs the harmless ones unasked asks first: the dips replace
-    /// every key on the clip's level, the person's own included.
+    /// every key on the clip's level, the person's own included, and a
+    /// reframe every key on its offset across, a pan keyed by hand too.
     #[test]
-    fn ducking_says_it_may_overwrite_the_volume_keys() {
+    fn ducking_and_reframing_say_they_may_overwrite_keys() {
         let toolbox = Toolbox::new();
         let listed = toolbox.list();
-        let duck = listed
-            .iter()
-            .find(|tool| tool["name"] == "clip_auto_duck")
-            .expect("a tool");
-        assert_eq!(duck["annotations"]["destructiveHint"], true);
-        assert_eq!(duck["annotations"]["readOnlyHint"], false);
+        for name in ["clip_auto_duck", "clip_reframe"] {
+            let tool = listed
+                .iter()
+                .find(|tool| tool["name"] == name)
+                .expect("a tool");
+            assert_eq!(tool["annotations"]["destructiveHint"], true, "{name}");
+            assert_eq!(tool["annotations"]["readOnlyHint"], false, "{name}");
+        }
+    }
+
+    /// A reading aloud followed with export_wait after its own wait ran
+    /// out rises as the reading does - its fraction is the whole reading -
+    /// rather than crawling through the first fifth of an export's stages.
+    #[test]
+    fn export_wait_follows_a_reading_aloud_across_its_whole_fraction() {
+        let running = |stage: &str, fraction: f64| json!({ "state": "running", "stage": stage, "fraction": fraction });
+        let mut backend = Statuses(
+            [
+                running("loading", 0.0),
+                running("reading", 0.5),
+                json!({ "state": "done", "stage": "reading", "fraction": 1.0, "reads": [] }),
+            ]
+            .into(),
+        );
+        let seen = std::cell::RefCell::new(Vec::new());
+        let report =
+            |progress: f64, total: f64, _: String| seen.borrow_mut().push((progress, total));
+        let cancelled = AtomicBool::new(false);
+        let outcome = export_wait(
+            json!({ "job": "j4" }),
+            &mut backend,
+            &cancelled,
+            Some(&report),
+        )
+        .expect("waits");
+        assert!(!outcome.is_error);
+        assert_eq!(
+            *seen.borrow(),
+            vec![(0.0, 100.0), (50.0, 100.0), (100.0, 100.0)]
+        );
     }
 
     /// A hearing is waited on to its end, its progress rising through the
