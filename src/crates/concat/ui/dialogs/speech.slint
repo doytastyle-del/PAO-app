@@ -386,7 +386,8 @@ export component SpeechForm inherits VerticalLayout {
         // Chatterbox alone reads these as what they say, so the row is
         // its alone. Each lands at the caret as a word of its own, and
         // the caret moves past it, so a laugh can be dropped mid-line
-        // without leaving the keyboard for long.
+        // without leaving the keyboard for long. A button is named in the
+        // window's language; the tag it lands is the model's English.
         if root.data.family == 2: HorizontalLayout {
             spacing: 6px;
             alignment: start;
@@ -399,7 +400,9 @@ export component SpeechForm inherits VerticalLayout {
             }
 
             for tag in ["[laugh]", "[chuckle]", "[sigh]"]: Button {
-                label: tag;
+                label: tag == "[laugh]" ? I18n.t("speech.laugh")
+                    : tag == "[chuckle]" ? I18n.t("speech.chuckle")
+                    : I18n.t("speech.sigh");
                 ghost: true;
                 clicked => {
                     let at = script.cursor-position-byte-offset;

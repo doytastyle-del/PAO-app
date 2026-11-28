@@ -2539,7 +2539,7 @@ export component NewProjectDialog inherits Modal {
                         minimum: 16;
                         maximum: 8192;
                         step: 2;
-                        unit: "W";
+                        unit: I18n.t("common.widthShort");
                         enabled: !root.data.busy;
                         changed(value) => { root.custom-width-edited(value); }
                     }
@@ -2556,7 +2556,7 @@ export component NewProjectDialog inherits Modal {
                         minimum: 16;
                         maximum: 8192;
                         step: 2;
-                        unit: "H";
+                        unit: I18n.t("common.heightShort");
                         enabled: !root.data.busy;
                         changed(value) => { root.custom-height-edited(value); }
                     }

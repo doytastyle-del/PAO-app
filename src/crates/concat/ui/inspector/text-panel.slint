@@ -182,7 +182,7 @@ export component TextPanel inherits VerticalLayout {
         content := SectionHeader {
             title: I18n.t("textPanel.content");
             collapsible: true;
-            summary: root.selected.content == "" ? "Empty" : root.selected.content;
+            summary: root.selected.content == "" ? I18n.t("textPanel.empty") : root.selected.content;
         }
 
         if content.open: SectionBody {
@@ -715,7 +715,7 @@ export component TextPanel inherits VerticalLayout {
             HorizontalLayout {
                 spacing: 0;
                 NumberField {
-                    prefix: "W";
+                    prefix: I18n.t("common.widthShort");
                     radius-right: 0px;
                     enabled: root.w-mode == 0;
                     value <=> root.box-w;
@@ -741,7 +741,7 @@ export component TextPanel inherits VerticalLayout {
             HorizontalLayout {
                 spacing: 0;
                 NumberField {
-                    prefix: "H";
+                    prefix: I18n.t("common.heightShort");
                     radius-right: 0px;
                     enabled: root.h-mode == 0;
                     value <=> root.box-h;
