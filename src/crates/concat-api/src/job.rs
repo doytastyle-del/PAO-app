@@ -367,6 +367,7 @@ mod tests {
             rate: 1.2,
             overflow: 0.0,
             file: "/p/audio/speech.wav".to_owned(),
+            model: "vits-piper-vi_VN-vais1000-medium-int8".to_owned(),
         };
         book.record(&Event::SpeechPlaced {
             job: "j1".to_owned(),

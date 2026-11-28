@@ -419,13 +419,14 @@ pub enum Request {
         /// A lane whose every title is read as well: a caption lane, say.
         #[serde(default)]
         track_id: Option<String>,
-        /// The speech model's id, as the models list names it. Absent, the
-        /// Vietnamese voice - Piper, else Mimic 3 - when one is downloaded,
-        /// else the model in use, else the first that is downloaded.
+        /// The speech model's id, as the models list names it. Absent, only
+        /// a Vietnamese voice reads - Piper, else Mimic 3 - and with neither
+        /// downloaded the reading is refused, saying what to download.
         #[serde(default)]
         model: Option<String>,
         /// The voice's id, one the model reads with; the model's own when
-        /// absent.
+        /// absent. With no model named, a Vietnamese voice, which says its
+        /// own.
         #[serde(default)]
         voice: Option<i32>,
         /// The pace, from 0.5 to 2, 1 being the voice's own; 1 when absent.
@@ -447,13 +448,14 @@ pub enum Request {
         text: String,
         /// Where the voice starts, in seconds on the timeline.
         start: f64,
-        /// The speech model's id, as the models list names it. Absent, the
-        /// Vietnamese voice - Piper, else Mimic 3 - when one is downloaded,
-        /// else the model in use, else the first that is downloaded.
+        /// The speech model's id, as the models list names it. Absent, only
+        /// a Vietnamese voice reads - Piper, else Mimic 3 - and with neither
+        /// downloaded the reading is refused, saying what to download.
         #[serde(default)]
         model: Option<String>,
         /// The voice's id, one the model reads with; the model's own when
-        /// absent.
+        /// absent. With no model named, a Vietnamese voice, which says its
+        /// own.
         #[serde(default)]
         voice: Option<i32>,
         /// The pace, from 0.5 to 2, 1 being the voice's own; 1 when absent.
@@ -933,7 +935,7 @@ pub struct CaptionWord {
 }
 
 /// One read placed on the timeline: what it voices, where, how long it
-/// lasts, and how it was fitted to its title.
+/// lasts, how it was fitted to its title, and the voice that read it.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -952,6 +954,9 @@ pub struct ReadPlaced {
     pub overflow: f64,
     /// The sound file written, in the project's audio folder.
     pub file: String,
+    /// The speech model that read it, as the models list names it: the one
+    /// asked for, or the Vietnamese voice chosen when none was.
+    pub model: String,
 }
 
 /// Where a job is in its life.
