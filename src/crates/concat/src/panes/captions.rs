@@ -245,19 +245,24 @@ impl CaptionsPane {
             }
             CaptionsMsg::PlacementChanged(index) => {
                 self.placement = (index.max(0) as usize).min(2);
-                share_captioning(studio, Some(self.look()));
+                share_captioning(studio, Some(self));
             }
             CaptionsMsg::SizeChanged(index) => {
                 self.size = (index.max(0) as usize).min(2);
-                share_captioning(studio, Some(self.look()));
+                share_captioning(studio, Some(self));
             }
             CaptionsMsg::LengthChanged(index) => {
                 self.length = Some((index.max(0) as usize).min(2));
+                share_captioning(studio, Some(self));
             }
             CaptionsMsg::EffectChanged(index) => {
                 self.effect = (index.max(0) as usize).min(WordEffect::ALL.len() - 1);
+                share_captioning(studio, Some(self));
             }
-            CaptionsMsg::KeywordsToggled(on) => self.keywords = on,
+            CaptionsMsg::KeywordsToggled(on) => {
+                self.keywords = on;
+                share_captioning(studio, Some(self));
+            }
             CaptionsMsg::Begin => {
                 if self.from_voice {
                     self.run_sound(studio);
@@ -569,7 +574,7 @@ impl CaptionsPane {
             ..CaptionsPane::default()
         };
         // Its rows back to where it opens, for an agent's captions too.
-        share_captioning(studio, Some(self.look()));
+        share_captioning(studio, Some(self));
     }
 
     /// The clip the panel transcribes, and the one its list shows - the
@@ -904,18 +909,23 @@ pub fn share_hearing(studio: &Studio) {
 /// Brings what the window's servers place an agent's captions in up to
 /// date with the sheet: the look it sets captions in ([`caption_base`]),
 /// the font a preset brings installed only once captions are placed in
-/// it; and with `look`, which only the sheet knows and so only the sheet
-/// passes, where it places them and how large. The rest of the window
-/// passes `None` and leaves those as the sheet last said - until it says,
-/// the rows it opens on, which are the API's own. Called as a server
-/// starts and wherever one of the choices changes, so a server started
-/// long before places captions as the sheet would at the moment; a
-/// placement or a size the caller names still wins.
-pub fn share_captioning(studio: &Studio, look: Option<(f64, f64)>) {
+/// it; and with `sheet`, whose rows only the sheet knows and so only the
+/// sheet passes, where it places them, how large, how much each holds,
+/// their word effect and whether sales words are picked out. The rest of
+/// the window passes `None` and leaves those as the sheet last said -
+/// until it says, the rows it opens on, which are the API's own. Called as
+/// a server starts and wherever one of the choices changes, so a server
+/// started long before places captions as the sheet would at the moment;
+/// what the caller names still wins.
+pub fn share_captioning(studio: &Studio, sheet: Option<&CaptionsPane>) {
     let mut captioning = studio.host.captioning.get();
-    if let Some((offset_y, font_size)) = look {
+    if let Some(sheet) = sheet {
+        let (offset_y, font_size) = sheet.look();
         captioning.offset_y = Some(offset_y);
         captioning.font_size = Some(font_size);
+        captioning.length = Some(Length::from_row(sheet.length.unwrap_or(SHORT_RUNS)));
+        captioning.effect = Some(WordEffect::from_row(sheet.effect));
+        captioning.keywords = Some(sheet.keywords);
     }
     (captioning.style, captioning.font) = base_look(studio);
     studio.host.captioning.set(captioning);

@@ -272,22 +272,24 @@ pub enum Request {
         size: Option<String>,
         /// How much each caption holds: "line" a whole stretch as it was
         /// said, "short" runs of at most four words as short videos
-        /// caption speech, or "word" one word at a time; short when absent.
+        /// caption speech, or "word" one word at a time; when absent, what
+        /// the window's Captions sheet has, else short.
         #[serde(default)]
         length: Option<String>,
         /// What each caption does with its words as they are said, keyed
         /// to each word's time: "none", "highlight" (the word being said
         /// in a colour of its own), "karaoke" (every word said so far),
         /// "box" (a box of colour behind the word being said) or "reveal"
-        /// (the words come in as they are said); none when absent.
+        /// (the words come in as they are said); when absent, what the
+        /// window's Captions sheet has, else none.
         #[serde(default)]
         word_effect: Option<String>,
         /// Whether each caption's sales words and prices ("giảm giá",
         /// "freeship", "mua ngay", "199k", "50%") are picked out in a
-        /// colour its look suits, as sellers caption their videos; off
-        /// when absent.
+        /// colour its look suits, as sellers caption their videos; when
+        /// absent, the window's Captions sheet's switch, else off.
         #[serde(default)]
-        keywords: bool,
+        keywords: Option<bool>,
     },
     /// Stops the transcription, running or still waiting its turn. Its job
     /// then ends with [`Event::CaptionsFailed`] carrying

@@ -340,11 +340,11 @@ impl DefaultHearing {
     }
 }
 
-/// What captions are placed in when their caller names no placement or no
-/// size, and the look every caption placed is set in - a request names no
-/// look: the choices of the Captions sheet in the window this API is
-/// embedded in, so an agent's captions come out as the sheet would place
-/// them.
+/// What captions are placed in when their caller names no placement, size,
+/// length, word effect or keyword switch, and the look every caption
+/// placed is set in - a request names no look: the choices of the Captions
+/// sheet in the window this API is embedded in, so an agent's captions
+/// come out as the sheet would place them.
 #[derive(Clone, Debug, Default)]
 pub struct Captioning {
     /// Where the sheet places captions, as a fraction of frame height from
@@ -362,6 +362,13 @@ pub struct Captioning {
     /// The font that look's preset brings, registered on the project in
     /// the same undo step as the captions.
     pub font: Option<CaptionFont>,
+    /// How much each caption holds, as the sheet's Length row has it.
+    /// `None` is short runs.
+    pub length: Option<concat_host::captions::Length>,
+    /// The sheet's Word effect. `None` is none.
+    pub effect: Option<concat_host::captions::WordEffect>,
+    /// Whether the sheet picks out sales words and prices. `None` is off.
+    pub keywords: Option<bool>,
 }
 
 /// A font a caption look brings, as its embedder installs it: put where
@@ -1705,7 +1712,7 @@ impl Api {
         size: Option<&str>,
         length: Option<&str>,
         word_effect: Option<&str>,
-        keywords: bool,
+        keywords: Option<bool>,
     ) -> Result<EditorView, ApiError> {
         use concat_host::captions::{
             CAPTION_OFFSETS, CAPTION_SIZES, Heard, Length, Word, WordEffect, caption_look,
@@ -1734,28 +1741,31 @@ impl Api {
                 )));
             }
         };
-        let length = match length.unwrap_or("short") {
-            "line" => Length::Line,
-            "short" => Length::Short,
-            "word" => Length::Word,
-            other => {
+        let length = match length {
+            None => chosen.length.unwrap_or(Length::Short),
+            Some("line") => Length::Line,
+            Some("short") => Length::Short,
+            Some("word") => Length::Word,
+            Some(other) => {
                 return Err(ApiError::invalid(format!(
                     "unknown length {other:?}: line, short or word"
                 )));
             }
         };
-        let effect = match word_effect.unwrap_or("none") {
-            "none" => WordEffect::None,
-            "highlight" => WordEffect::Highlight,
-            "karaoke" => WordEffect::Karaoke,
-            "box" => WordEffect::Box,
-            "reveal" => WordEffect::Reveal,
-            other => {
+        let effect = match word_effect {
+            None => chosen.effect.unwrap_or(WordEffect::None),
+            Some("none") => WordEffect::None,
+            Some("highlight") => WordEffect::Highlight,
+            Some("karaoke") => WordEffect::Karaoke,
+            Some("box") => WordEffect::Box,
+            Some("reveal") => WordEffect::Reveal,
+            Some(other) => {
                 return Err(ApiError::invalid(format!(
                     "unknown word effect {other:?}: none, highlight, karaoke, box or reveal"
                 )));
             }
         };
+        let keywords = keywords.or(chosen.keywords).unwrap_or(false);
         let (start, speed) = {
             let session = self.session(path)?;
             let clip =
@@ -4386,7 +4396,7 @@ mod tests {
             size: None,
             length: None,
             word_effect: None,
-            keywords: false,
+            keywords: None,
         }));
         err(api.dispatch(Request::CaptionsPlace {
             path,
@@ -4401,7 +4411,7 @@ mod tests {
             size: None,
             length: None,
             word_effect: None,
-            keywords: false,
+            keywords: None,
         }));
     }
 
@@ -4505,7 +4515,7 @@ mod tests {
 
         let mut asked = place(None, None);
         if let Request::CaptionsPlace { keywords, .. } = &mut asked {
-            *keywords = true;
+            *keywords = Some(true);
         }
         let picked = captions(view(ok(api.dispatch(asked))));
         let runs: Vec<Vec<(usize, usize)>> = picked
@@ -4571,7 +4581,7 @@ mod tests {
             size: size.map(str::to_owned),
             length: None,
             word_effect: None,
-            keywords: false,
+            keywords: None,
         };
         // The lane's look, its caption's place and family, and the fonts
         // the project registers.
@@ -4625,6 +4635,7 @@ mod tests {
                 counted.fetch_add(1, Ordering::SeqCst);
                 Some(("Brand Sans".to_owned(), "/fonts/Brand.ttf".to_owned()))
             })),
+            ..Captioning::default()
         });
         let (look, fonts) = placed(view(ok(api.dispatch(place(None, None)))));
         assert_eq!(look.offset_y, CAPTION_OFFSETS[2], "the sheet's top");
@@ -4667,12 +4678,69 @@ mod tests {
             font_size: None,
             style: None,
             font: Some(CaptionFont::new(|| None)),
+            ..Captioning::default()
         });
         let (look, fonts) = placed(view(ok(api.dispatch(place(None, None)))));
         assert_eq!(look.offset_y, CAPTION_OFFSETS[1]);
         assert_eq!(look.style.font_size, CAPTION_SIZES[1]);
         assert_eq!(look.style.font_family, "Hanken Grotesk");
         assert!(fonts.is_empty());
+        ok(api.dispatch(Request::EditUndo { path: path.clone() }));
+
+        // The sheet's Length, Word effect and sales-word switch, where the
+        // request names none: one word a caption, lit as karaoke, "Mua"
+        // and "ngay" picked out as the halves of "mua ngay"; named ones win.
+        captioning.set(Captioning {
+            length: Some(concat_host::captions::Length::Word),
+            effect: Some(concat_host::captions::WordEffect::Karaoke),
+            keywords: Some(true),
+            ..Captioning::default()
+        });
+        let texts = |view: &EditorView| -> Vec<(String, usize, usize)> {
+            let mut captions: Vec<&concat_project::model::Clip> = view
+                .project
+                .active()
+                .clips
+                .iter()
+                .map(|clip| clip.as_ref())
+                .filter(|clip| clip.kind == ClipKind::Text)
+                .collect();
+            captions.sort_by(|a, b| a.start.total_cmp(&b.start));
+            captions
+                .iter()
+                .map(|clip| {
+                    let text = clip.text.as_ref().expect("words");
+                    (
+                        text.content.clone(),
+                        clip.video_effects.len(),
+                        text.runs.len(),
+                    )
+                })
+                .collect()
+        };
+        let sheets = view(ok(api.dispatch(place(None, None))));
+        assert_eq!(
+            texts(&sheets),
+            [("Mua".to_owned(), 1, 1), ("ngay".to_owned(), 1, 1)]
+        );
+        ok(api.dispatch(Request::EditUndo { path: path.clone() }));
+        let mut named = place(None, None);
+        if let Request::CaptionsPlace {
+            length,
+            word_effect,
+            keywords,
+            ..
+        } = &mut named
+        {
+            *length = Some("line".to_owned());
+            *word_effect = Some("none".to_owned());
+            *keywords = Some(false);
+        }
+        assert_eq!(
+            texts(&view(ok(api.dispatch(named)))),
+            [("Mua ngay".to_owned(), 0, 0)],
+            "what the request names wins"
+        );
     }
 
     /// A transcription that names no model is heard by the one the window
@@ -6541,7 +6609,7 @@ mod tests {
             size: None,
             length: None,
             word_effect: None,
-            keywords: false,
+            keywords: None,
         }));
         assert_eq!(edits(), 3, "captions");
         ok(api.dispatch(Request::ClipsFreeze {
@@ -6685,7 +6753,7 @@ mod tests {
                 size: None,
                 length: None,
                 word_effect: None,
-                keywords: false,
+                keywords: None,
             },
             Request::SpeechReadTitles {
                 path: path.clone(),
