@@ -424,6 +424,34 @@ pub enum Request {
         #[serde(default)]
         ripple: Option<bool>,
     },
+    /// Ducks a sound clip - music under a voice - one undo step: Silero
+    /// hears where the other clips playing with it (a voice-over, a video
+    /// with its sound) speak, and the clip's volume dips to `level` under
+    /// each stretch, down over `attack` seconds before it and back up over
+    /// `release` after; stretches too close to come back up between are
+    /// one dip. The dips replace the clip's volume keys and never go above
+    /// its own volume; with no speech heard nothing changes. Refused for a
+    /// clip that is not a sound clip, one already no louder than `level`,
+    /// and one nothing with sound plays with.
+    #[serde(rename = "clips.autoDuck")]
+    ClipsAutoDuck {
+        /// The project folder.
+        path: String,
+        /// The sound clip to duck.
+        clip_id: String,
+        /// The level under speech, a gain like the clip's volume (1 plays
+        /// it as recorded); 0.25, about -12 dB, when absent.
+        #[serde(default)]
+        level: Option<f64>,
+        /// Seconds the dip starts before each stretch of speech; 0.15 when
+        /// absent.
+        #[serde(default)]
+        attack: Option<f64>,
+        /// Seconds the level takes to come back up after one; 0.4 when
+        /// absent.
+        #[serde(default)]
+        release: Option<f64>,
+    },
     /// Points a clip at another file, probed the way an import is: the
     /// clip keeps its place, length, effects and look, and shows the new
     /// file from the same in-point (or from its start, when the new file is

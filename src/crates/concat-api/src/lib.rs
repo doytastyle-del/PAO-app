@@ -752,6 +752,13 @@ impl Api {
                 pad,
                 ripple,
             } => view(self.cut_silences(&path, &clip_id, min_silence, pad, ripple)?),
+            Request::ClipsAutoDuck {
+                path,
+                clip_id,
+                level,
+                attack,
+                release,
+            } => view(self.auto_duck(&path, &clip_id, level, attack, release)?),
             Request::ClipsReplace {
                 path,
                 clip_id,
@@ -1838,6 +1845,75 @@ impl Api {
                 ripple: ripple.unwrap_or(true),
             },
         )
+    }
+
+    /// [`Request::ClipsAutoDuck`]: what the window's Duck music under
+    /// speech does - the clips heard with this one found by
+    /// `concat_host::duck::voices`, their speech heard by Silero, and the
+    /// dips `concat_host::duck::duck_keys` works out landed as one edit.
+    fn auto_duck(
+        &mut self,
+        path: &str,
+        clip_id: &str,
+        level: Option<f64>,
+        attack: Option<f64>,
+        release: Option<f64>,
+    ) -> Result<EditorView, ApiError> {
+        use concat_host::duck::{self, Dip};
+        use concat_project::model::ClipKind;
+        let defaults = Dip::default();
+        let dip = Dip {
+            level: level.unwrap_or(defaults.level),
+            attack: attack.unwrap_or(defaults.attack),
+            release: release.unwrap_or(defaults.release),
+        };
+        let numbers = [dip.level, dip.attack, dip.release];
+        if !numbers
+            .iter()
+            .all(|number| number.is_finite() && *number >= 0.0)
+        {
+            return Err(ApiError::invalid(
+                "level is a gain and attack and release are seconds, each zero or more",
+            ));
+        }
+        let (voices, place) = {
+            let session = self.session(path)?;
+            let project = session.project();
+            let clip = project
+                .active()
+                .clip(clip_id)
+                .ok_or_else(|| ApiError::invalid(format!("no clip {clip_id} on the timeline")))?;
+            if clip.kind != ClipKind::Audio {
+                return Err(ApiError::invalid(format!(
+                    "clip {clip_id} is not a sound clip: only music or another sound is ducked under speech"
+                )));
+            }
+            if !dip.lowers(clip.volume) {
+                return Err(ApiError::invalid(format!(
+                    "clip {clip_id} plays at volume {}, no louder than level {}: there is nothing to lower",
+                    clip.volume, dip.level
+                )));
+            }
+            let voices = duck::voices(project, clip_id, (dip.release, dip.attack));
+            (voices, (clip.start, clip.duration, clip.volume))
+        };
+        if voices.is_empty() {
+            return Err(ApiError::invalid(format!(
+                "nothing with sound plays with clip {clip_id}, so there is no speech to duck it under"
+            )));
+        }
+        let speech = concat_speech::silence::speech_of_voices(
+            &self.dirs,
+            &voices,
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+        .map_err(|halt| ApiError::failed(halt.to_string()))?;
+        let (start, length, own) = place;
+        let keys = duck::duck_keys(&speech, (start, length), own, dip);
+        if keys.is_empty() {
+            return self.view_of(path);
+        }
+        self.apply(path, duck::duck_command(clip_id, &keys))
     }
 
     /// [`Request::ClipsReplace`].
@@ -2930,6 +3006,186 @@ mod tests {
         }));
     }
 
+    /// `seconds` of digital silence, 16 kHz mono, written to `wav`.
+    fn silent_wav(wav: &std::path::Path, seconds: u32) {
+        let samples: u32 = 16_000 * seconds;
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&(36 + samples * 2).to_le_bytes());
+        bytes.extend_from_slice(b"WAVEfmt ");
+        for field in [16u32.to_le_bytes(), [1, 0, 1, 0], 16_000u32.to_le_bytes()] {
+            bytes.extend_from_slice(&field);
+        }
+        bytes.extend_from_slice(&32_000u32.to_le_bytes());
+        bytes.extend_from_slice(&[2, 0, 16, 0]);
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&(samples * 2).to_le_bytes());
+        bytes.resize(44 + samples as usize * 2, 0);
+        std::fs::write(wav, bytes).expect("writes the wav");
+    }
+
+    /// `file` imported into the project at `path` and laid at each of
+    /// `starts` on the first lane free there: the clips' ids.
+    fn lay(api: &mut Api, path: &str, file: &std::path::Path, starts: &[f64]) -> Vec<String> {
+        let media_id = view(ok(api.dispatch(Request::MediaImport {
+            path: path.to_owned(),
+            file: file.to_string_lossy().into_owned(),
+        })))
+        .created_id
+        .expect("imported");
+        starts
+            .iter()
+            .map(|&start| {
+                view(ok(api.dispatch(Request::EditApply {
+                    path: path.to_owned(),
+                    command: Box::new(Command::AddClipAtFirstFree {
+                        media_id: media_id.clone(),
+                        start,
+                    }),
+                })))
+                .created_id
+                .expect("placed")
+            })
+            .collect()
+    }
+
+    /// Music over a take with no speech in it is left as it was by Auto
+    /// duck - the detector runs on the take's own file and hears nothing -
+    /// and a clip that is not a sound clip, one nothing plays with, one
+    /// already no louder than the level, one that is not there and a level
+    /// below nothing are refused.
+    #[test]
+    fn ducking_music_over_a_silent_take_leaves_it_as_it_was() {
+        let (mut api, scratch, _) = api();
+        let path = project(&mut api, &scratch, "Ducked");
+        let wav = scratch.path().join("quiet.wav");
+        silent_wav(&wav, 10);
+        // The music, the take under it, and a sound on its own long after.
+        let laid = lay(&mut api, &path, &wav, &[0.0, 0.0, 50.0]);
+        let (music, alone) = (laid[0].clone(), laid[2].clone());
+        let before = view(ok(api.dispatch(Request::ProjectGet { path: path.clone() })));
+        let request: Request = serde_json::from_value(json!({
+            "method": "clips.autoDuck", "path": path, "clipId": music, "level": 0.2
+        }))
+        .expect("parses");
+        let after = view(ok(api.dispatch(request)));
+        let clip = after.project.active().clip(&music).expect("still there");
+        assert!(clip.keys.is_empty(), "no speech, no dips: {:?}", clip.keys);
+        assert_eq!(after.project.active().clips, before.project.active().clips);
+
+        let duck = |clip_id: &str, level: Option<f64>| Request::ClipsAutoDuck {
+            path: path.clone(),
+            clip_id: clip_id.to_owned(),
+            level,
+            attack: None,
+            release: None,
+        };
+        let alone_refused = err(api.dispatch(duck(&alone, None)));
+        assert!(
+            alone_refused.message.contains("nothing with sound"),
+            "{alone_refused}"
+        );
+        err(api.dispatch(duck("no-such-clip", None)));
+        err(api.dispatch(duck(&music, Some(-1.0))));
+        // The music plays as recorded: a dip to that is no dip.
+        let level = err(api.dispatch(duck(&music, Some(1.0))));
+        assert!(level.message.contains("nothing to lower"), "{level}");
+        let picture = view(ok(api.dispatch(Request::EditApply {
+            path: path.clone(),
+            command: Box::new(Command::AddMedia {
+                item: still("/nowhere/still.png"),
+            }),
+        })))
+        .created_id
+        .expect("minted");
+        let still_clip = view(ok(api.dispatch(Request::EditApply {
+            path: path.clone(),
+            command: Box::new(Command::AddClipAtFirstFree {
+                media_id: picture,
+                start: 0.0,
+            }),
+        })))
+        .created_id
+        .expect("placed");
+        let not_sound = err(api.dispatch(duck(&still_clip, None)));
+        assert!(
+            not_sound.message.contains("not a sound clip"),
+            "{not_sound}"
+        );
+    }
+
+    /// Music under a voice-over made by macOS's own voice - two sentences
+    /// with three seconds of silence between - dips under each sentence and
+    /// plays as it was before the voice, in the pause and after it, and one
+    /// undo takes the dips off. Ignored: it needs `say`, which only a Mac
+    /// has, and `ffmpeg`.
+    #[test]
+    #[ignore = "needs macOS `say`"]
+    fn music_under_a_voice_over_dips_where_the_words_are() {
+        use concat_host::duck::{LEVEL, dips};
+        use concat_project::model::{ClipKey, KeyProperty};
+        let (mut api, scratch, _) = api();
+        let path = project(&mut api, &scratch, "Voiced");
+        let file = |name: &str| scratch.path().join(name);
+        let say = |text: &str, name: &str| {
+            let status = std::process::Command::new("say")
+                .arg("-o")
+                .arg(file(name))
+                .args(["--data-format=LEI16@16000", text])
+                .status()
+                .expect("runs say");
+            assert!(status.success());
+            media::probe(&file(name).to_string_lossy())
+                .expect("probes")
+                .duration
+                .expect("a length")
+        };
+        let first = say("This is the first half of the take.", "a.wav");
+        let second = say("And this is the second half of it.", "b.wav");
+        silent_wav(&file("gap.wav"), 3);
+        let status = std::process::Command::new("ffmpeg")
+            .args(["-hide_banner", "-loglevel", "error", "-y"])
+            .arg("-i")
+            .arg(file("a.wav"))
+            .arg("-i")
+            .arg(file("gap.wav"))
+            .arg("-i")
+            .arg(file("b.wav"))
+            .args(["-filter_complex", "[0:a][1:a][2:a]concat=n=3:v=0:a=1"])
+            .arg(file("voice.wav"))
+            .status()
+            .expect("runs ffmpeg");
+        assert!(status.success());
+        silent_wav(&file("music.wav"), 30);
+        let music = lay(&mut api, &path, &file("music.wav"), &[0.0]).remove(0);
+        // The voice-over from two seconds in, on a lane of its own.
+        lay(&mut api, &path, &file("voice.wav"), &[2.0]);
+        let request: Request = serde_json::from_value(json!({
+            "method": "clips.autoDuck", "path": path, "clipId": music
+        }))
+        .expect("parses");
+        let after = view(ok(api.dispatch(request)));
+        let clip = after.project.active().clip(&music).expect("still there");
+        let level =
+            |time: f64| clip.value_at(KeyProperty::Volume, (time - clip.start) / clip.duration);
+        let (pause, again) = (2.0 + first, 2.0 + first + 3.0);
+        for (time, want, what) in [
+            (1.0, 1.0, "before the voice"),
+            (2.0 + first / 2.0, LEVEL, "under the first sentence"),
+            (pause + 1.5, 1.0, "in the pause"),
+            (again + second / 2.0, LEVEL, "under the second"),
+            (again + second + 2.0, 1.0, "after it"),
+        ] {
+            let got = level(time);
+            assert!((got - want).abs() < 1e-9, "{what}, at {time} s: {got}");
+        }
+        let keys: Vec<ClipKey> = clip.keys_on(KeyProperty::Volume).copied().collect();
+        assert_eq!(dips(&keys, clip.volume), 2, "{keys:?}");
+        let undone = view(ok(api.dispatch(Request::EditUndo { path: path.clone() })));
+        let clip = undone.project.active().clip(&music).expect("still there");
+        assert!(!clip.is_keyed(KeyProperty::Volume), "{:?}", clip.keys);
+    }
+
     /// Heard words go on the timeline as one title each, where they were
     /// said over their clip, in one undo step; a request with no words, or
     /// for a clip that is not there, is refused.
@@ -3981,6 +4237,13 @@ mod tests {
                 clip_id: clip.id.clone(),
                 time: clip.duration / 2.0,
                 duration: None,
+            },
+            Request::ClipsAutoDuck {
+                path: path.clone(),
+                clip_id: clip.id.clone(),
+                level: None,
+                attack: None,
+                release: None,
             },
             Request::ClipsReplace {
                 path: path.clone(),
