@@ -8,6 +8,7 @@
 //! the quality, and the one export that can run at a time reports through a
 //! callback and stops through a flag.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -65,12 +66,7 @@ pub struct Progress {
 
 /// The session flattened into a request the engine can render.
 pub fn request(session: &Session, spec: &ExportSpec, titles: Vec<ExportClip>) -> ExportRequest {
-    request_for(
-        session.project(),
-        std::path::Path::new(session.path()),
-        spec,
-        titles,
-    )
+    request_for(session.project(), Path::new(session.path()), spec, titles)
 }
 
 /// [`request`] from a copy of the edit and its folder rather than the
@@ -79,14 +75,14 @@ pub fn request(session: &Session, spec: &ExportSpec, titles: Vec<ExportClip>) ->
 /// active timeline's frame and rate, as the session's settings are.
 pub fn request_for(
     project: &concat_project::model::Project,
-    project_dir: &std::path::Path,
+    project_dir: &Path,
     spec: &ExportSpec,
     titles: Vec<ExportClip>,
 ) -> ExportRequest {
     let video = project.active().video;
     let mut clips = concat_export::flatten::flatten_timeline_in(project, None, Some(project_dir));
+    let resume = resume_for(project, &clips, &titles);
     clips.extend(titles);
-    let resume = resume_for(project, &clips);
     ExportRequest {
         output: spec.output.clone(),
         width: video.width,
@@ -111,27 +107,111 @@ pub fn request_for(
 
 /// What the edit is, so an export of it that stops is taken up where it
 /// stopped (see `concat_export::parts`): the project as it would be saved,
-/// and every file its clips read by size and time of change, so a file
-/// replaced under the same name is not taken for the one already drawn.
-/// None when the project will not write, and the export starts over.
+/// every file its `clips` read by size and time of change, so a file
+/// replaced under the same name is not taken for the one already drawn,
+/// and its `titles` and shapes by their paintings' names. A painting's
+/// name is a digest of everything that changes its pixels (see
+/// `crate::titles`), so it says what a size and a time would, and nothing
+/// of where the app keeps its paintings: under the app's data folder,
+/// which moved once (to PAO's own) and must not cost a stopped export
+/// with a title its parts again. None when the project will not write,
+/// and the export starts over.
 fn resume_for(
     project: &concat_project::model::Project,
     clips: &[ExportClip],
+    titles: &[ExportClip],
 ) -> Option<concat_export::parts::Resume> {
-    let mut text = serde_json::to_string(project).ok()?;
-    let mut paths: Vec<&str> = clips.iter().map(|clip| clip.path.as_str()).collect();
-    paths.sort_unstable();
-    paths.dedup();
-    for path in paths {
+    let project = serde_json::to_string(project).ok()?;
+    let files: Vec<&str> = clips.iter().map(|clip| clip.path.as_str()).collect();
+    let mut text = with_files(&project, &files);
+    let mut names: Vec<&str> = titles
+        .iter()
+        .map(|title| {
+            Path::new(&title.path)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or(&title.path)
+        })
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    for name in names {
+        text.push_str(&format!("\npainted {name}"));
+    }
+    Some(concat_export::parts::Resume {
+        key: concat_export::parts::digest(&text),
+        former: former_keys(&project, &files, titles),
+        ..Default::default()
+    })
+}
+
+/// `project`, then each of `files` once, in order, with its size and time
+/// of change: the edit as its key has always read it.
+fn with_files(project: &str, files: &[&str]) -> String {
+    let mut text = project.to_owned();
+    let mut files = files.to_vec();
+    files.sort_unstable();
+    files.dedup();
+    for path in files {
         let stamp = std::fs::metadata(path)
             .map(|meta| (meta.len(), meta.modified().ok()))
             .ok();
         text.push_str(&format!("\n{path} {stamp:?}"));
     }
-    Some(concat_export::parts::Resume {
-        key: concat_export::parts::digest(&text),
-        ..Default::default()
-    })
+    text
+}
+
+/// The keys the builds before this one gave the same edit, which an
+/// export they stopped kept its parts under (see
+/// `concat_export::parts::Resume::former`): its titles' and shapes'
+/// paintings read as files beside the rest, by their whole paths, sizes
+/// and times - where they are now, and where they were before PAO had a
+/// data folder of its own: the same names in Concat's, which the first
+/// run under PAO's copied PAO's from and left where it was. So an export
+/// stopped just before the update is taken up once, and its parts are
+/// kept under the new key from then on. Nothing to try for an edit with
+/// no titles or shapes, whose key never changed.
+fn former_keys(project: &str, files: &[&str], titles: &[ExportClip]) -> Vec<String> {
+    if titles.is_empty() {
+        return Vec::new();
+    }
+    let key = |paintings: &[&str]| {
+        concat_export::parts::digest(&with_files(project, &[files, paintings].concat()))
+    };
+    let here: Vec<&str> = titles.iter().map(|title| title.path.as_str()).collect();
+    let mut keys = vec![key(&here)];
+    let before: Option<Vec<String>> = titles
+        .iter()
+        .map(|title| before_the_move(Path::new(&title.path)))
+        .collect();
+    if let Some(before) = before {
+        let before: Vec<&str> = before.iter().map(String::as_str).collect();
+        keys.push(key(&before));
+    }
+    keys
+}
+
+/// The name the app's data folder had before PAO had one of its own:
+/// Concat's identifier, the newest of those `crate::dirs` copies a first
+/// run's folder from (see `crate::dirs::IDENTIFIER`).
+const DATA_BEFORE_THE_MOVE: &str = "app.concat.editor";
+
+/// Where the builds before PAO's own data folder kept the painting at
+/// `path`, in PAO's: the same name in the same folder of Concat's data
+/// folder beside it. None for a painting kept anywhere else - a portable
+/// build's, whose folder never moved.
+fn before_the_move(path: &Path) -> Option<String> {
+    let folder = path.parent()?;
+    let data = folder.parent()?;
+    if data.file_name()? != crate::dirs::IDENTIFIER {
+        return None;
+    }
+    let before = data
+        .parent()?
+        .join(DATA_BEFORE_THE_MOVE)
+        .join(folder.file_name()?)
+        .join(path.file_name()?);
+    Some(before.to_string_lossy().into_owned())
 }
 
 /// Renders `request` and returns the path written, reporting through
@@ -237,5 +317,35 @@ impl Exporter {
     /// Whether an export is running.
     pub fn is_busy(&self) -> bool {
         self.slot.is_busy()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+
+    /// A painting in PAO's data folder was, before PAO had one of its own,
+    /// under the same name in the same folder of Concat's, beside it; one
+    /// kept anywhere else - a portable build's - never moved.
+    #[test]
+    fn a_painting_before_the_move_was_in_concats_data_folder() {
+        let base = Path::new("/home/someone/.local/share");
+        let painting = base
+            .join(crate::dirs::IDENTIFIER)
+            .join("titles")
+            .join("00c0ffee00c0ffee.png");
+        assert_eq!(
+            before_the_move(&painting).map(PathBuf::from),
+            Some(
+                base.join("app.concat.editor")
+                    .join("titles")
+                    .join("00c0ffee00c0ffee.png")
+            )
+        );
+        let portable = Path::new("/apps/PAO/portable/titles/00c0ffee00c0ffee.png");
+        assert_eq!(before_the_move(portable), None);
+        assert_eq!(before_the_move(Path::new("00c0ffee00c0ffee.png")), None);
     }
 }
