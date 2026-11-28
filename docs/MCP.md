@@ -1,23 +1,17 @@
-# Concat for AI agents (MCP)
+# PAO for AI agents (MCP)
 
-Concat ships an [MCP](https://modelcontextprotocol.io) server inside the app. An agent - Claude Code, Claude Desktop, or any other MCP client - starts it as `concat --mcp` and can then create projects, import media, cut, add titles and captions, keyframe, apply effects, look at frames and export, with the same edit commands the window uses. Nothing extra to install.
+PAO ships an [MCP](https://modelcontextprotocol.io) server inside the app. An agent - Claude Code, Claude Desktop, or any other MCP client - starts it as `PAO --mcp` and can then create projects, import media, cut, add titles and captions, keyframe, apply effects, look at frames and export, with the same edit commands the window uses. Nothing extra to install.
+
+PAO is built on Concat, the open-source video editor, and its MCP server comes from Concat; that is why some names below start with `concat`: the `concat_version` tool, effect ids such as `concat.warm`, the project files `concat.json` and `concat.lock`, and the `CONCAT_*` variables.
 
 ## Set it up
 
-Point your client at the Concat binary with the one argument `--mcp`.
-
-| System | Command |
-| --- | --- |
-| macOS | `/Applications/Concat.app/Contents/MacOS/concat` |
-| Windows (installed for you) | `%LOCALAPPDATA%\Programs\Concat\concat.exe` |
-| Windows (installed for everyone, or the .msi) | `C:\Program Files\Concat\concat.exe` |
-| Linux (.deb, .rpm, Arch) | `/usr/bin/concat` |
-| Linux (AppImage) | the `.AppImage` file itself |
+Point your client at PAO's binary, `/Applications/PAO.app/Contents/MacOS/PAO`, with the one argument `--mcp`.
 
 **Claude Code:**
 
 ```sh
-claude mcp add concat -- /Applications/Concat.app/Contents/MacOS/concat --mcp
+claude mcp add pao -- /Applications/PAO.app/Contents/MacOS/PAO --mcp
 ```
 
 **Claude Desktop** (Settings > Developer > Edit Config, `claude_desktop_config.json`), and most other clients, which take the same shape:
@@ -25,28 +19,26 @@ claude mcp add concat -- /Applications/Concat.app/Contents/MacOS/concat --mcp
 ```json
 {
   "mcpServers": {
-    "concat": {
-      "command": "/Applications/Concat.app/Contents/MacOS/concat",
+    "pao": {
+      "command": "/Applications/PAO.app/Contents/MacOS/PAO",
       "args": ["--mcp"]
     }
   }
 }
 ```
 
-On Windows, write the path with doubled backslashes in JSON: `"C:\\Program Files\\Concat\\concat.exe"`.
+## How it reaches PAO
 
-## How it reaches Concat
+`PAO --mcp` works one of two ways, and the `concat_version` tool says which (`mcp.mode`):
 
-`concat --mcp` works one of two ways, and the `concat_version` tool says which (`mcp.mode`):
-
-- **Through the window** (`window`). When Concat is open with **Settings > Automation > Scripts and apps** on, the window writes where its server is, and its token, to `automation.json` in Concat's config folder (readable only by you). The MCP server finds it and goes through the window's server. This is the safer way while you are editing: the agent cannot open the project you have on screen and save over it, and exports take turns with yours.
-- **On its own** (`headless`). Otherwise the MCP server runs Concat's engine itself, with no window. Nothing has to be open. Every Concat process locks the project folders it has open (`concat.lock`, let go on close or when the process dies), so a project open in the window is refused here with a note to turn on Automation and use `--mcp window`, and the window refuses a project an agent has open.
+- **Through the window** (`window`). When PAO is open with **Settings > Automation > Scripts and apps** on, the window writes where its server is, and its token, to `automation.json` in PAO's config folder (readable only by you). The MCP server finds it and goes through the window's server. This is the safer way while you are editing: the agent cannot open the project you have on screen and save over it, and exports take turns with yours.
+- **On its own** (`headless`). Otherwise the MCP server runs PAO's engine itself, with no window. Nothing has to be open. Every PAO process locks the project folders it has open (`concat.lock`, let go on close or when the process dies), so a project open in the window is refused here with a note to turn on Automation and use `--mcp window`, and the window refuses a project an agent has open.
 
 Choose explicitly with `--mcp window` (fail rather than run on its own) or `--mcp headless`; the default is `--mcp auto`. To reach a server elsewhere, set `CONCAT_API_ADDRESS` (e.g. `127.0.0.1:7420`) and `CONCAT_API_TOKEN` in the client's `env` for the server.
 
-Either way the agent writes files - projects, exports, frames - only under your home folder. Set `CONCAT_MCP_ROOTS` (a path list, `:`-separated, `;` on Windows) to allow other folders in headless mode.
+Either way the agent writes files - projects, exports, frames - only under your home folder. Set `CONCAT_MCP_ROOTS` (a `:`-separated path list) to allow other folders in headless mode.
 
-The agent edits projects of its own. To have it edit the project open in the window while you watch, turn on **Let scripts edit the project that's open** under the server's switch in Settings > Automation, and run the agent with `--mcp window` (or `auto`, with the server on). This is "live mode" ([#337](https://github.com/jub0t/Concat/issues/337)):
+The agent edits projects of its own. To have it edit the project open in the window while you watch, turn on **Let scripts edit the project that's open** under the server's switch in Settings > Automation, and run the agent with `--mcp window` (or `auto`, with the server on). This is "live mode":
 
 - Every call naming that project runs in the window, whether or not the agent called `project_open` first, and after a `project_close` as before it: `project_open` only returns it as the window has it, unsaved edits included, and nothing is opened twice. Reads see what is on screen, and each edit lands on the timeline as it is made, one step in your undo history (a batch is one step), and marks the project unsaved like your own.
 - The window saves it by itself a moment after each edit, as it does yours. `project_save` saves it as Save (⌘S) does and answers once it is written. `project_close` does not close it and lets nothing go: with `save: true` it saves as `project_save` does, and otherwise does nothing; the window keeps the project open, and later calls naming it still run in the window. To stop scripts editing it, turn the switch off.
@@ -57,7 +49,7 @@ The agent edits projects of its own. To have it edit the project open in the win
 
 ## What the agent can do
 
-Tools are named for what they do, and their argument schemas are generated from the Concat API's own types, so they carry the same limits and descriptions the engine does.
+Tools are named for what they do, and their argument schemas are generated from the PAO API's own types, so they carry the same limits and descriptions the engine does.
 
 | Area | Tools |
 | --- | --- |
@@ -81,4 +73,4 @@ Edits stay in memory until `project_save`, except on the project open in the win
 
 MCP over stdio, newline-delimited JSON-RPC 2.0. Both protocol eras are served: the `initialize` handshake (2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05) and the per-request `_meta` of 2026-07-28 with `server/discover`. `ping`, `tools/list`, `tools/call`, progress notifications for `export_wait`, `captions_transcribe`, `titles_read_aloud` and `voiceover_add`, and `notifications/cancelled` are supported. Standard output carries only protocol; the server logs to standard error.
 
-For scripts that do not speak MCP, the same API is served as JSON-RPC lines on a socket from Settings > Automation; see [the developer docs](https://concat.standalones.org/docs).
+For scripts that do not speak MCP, the same API is served as JSON-RPC lines on a socket from Settings > Automation; `PAO --schema` prints its whole contract as JSON Schema.
