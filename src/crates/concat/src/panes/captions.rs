@@ -158,8 +158,8 @@ pub struct CaptionsPane {
     /// The running transcription's own stop flag: raised by Cancel, it
     /// stops the run still waiting its turn, hearing in this process or
     /// in a worker of its own, which is handed the flag; and it drops what
-    /// the run heard should it end anyway - never a hearing of a server's
-    /// sharing the transcriber.
+    /// the run heard should it end anyway, and every report of it still on
+    /// its way - never a hearing of a server's sharing the transcriber.
     stop: Arc<AtomicBool>,
     /// How far the running transcription looks.
     pub pace: Pace,
@@ -705,8 +705,16 @@ impl CaptionsPane {
                 if stop.load(Ordering::Acquire) {
                     return Err(Halt::Cancelled);
                 }
+                // A report lands, on the window's thread, only while this
+                // run has not been stopped: after a Cancel the sheet's bar
+                // may be a newer run's.
+                let halted = Arc::clone(&stop);
                 let report = move |stage: JobStage| {
+                    let halted = Arc::clone(&halted);
                     on_ui_in_project(epoch, move |studio, _, _| {
+                        if halted.load(Ordering::Acquire) {
+                            return;
+                        }
                         studio.handle(Msg::Captions(CaptionsMsg::Progress(stage)));
                     });
                 };
@@ -718,8 +726,13 @@ impl CaptionsPane {
                 #[cfg(not(target_os = "ios"))]
                 if std::env::var_os("CONCAT_TRANSCRIBE_IN_PROCESS").is_none()
                     && let Ok(program) = std::env::current_exe()
-                    && let Some(heard) =
-                        concat_speech::apart::transcribe(&program, &dirs, &request, &stop, report)
+                    && let Some(heard) = concat_speech::apart::transcribe(
+                        &program,
+                        &dirs,
+                        &request,
+                        &stop,
+                        report.clone(),
+                    )
                 {
                     return heard;
                 }
