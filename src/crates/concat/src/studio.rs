@@ -1097,7 +1097,8 @@ pub struct Studio {
     /// Read aloud is voicing the selected titles; see `studio::read_aloud`.
     pub read_aloud_busy: bool,
     /// The running Read aloud's own stop flag - its hold on the voice's -
-    /// so closing its project stops it and frees the voice for the next.
+    /// which its Stop in the clip menu raises, and closing its project,
+    /// stopping it and freeing the voice for the next.
     pub(crate) read_aloud_stop: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// Duck music under speech is listening to the clips heard with one;
     /// see `studio::duck`.
@@ -1425,8 +1426,9 @@ pub struct Studio {
     enhance_ticked: HashSet<String>,
     /// Reverse writing a clip's backwards copy, by clip: how far along.
     reverse_jobs: HashMap<String, f32>,
-    /// The window's own running reverse's stop flag: closing its project
-    /// stops it by this flag, never a script's reverse in the shared slot.
+    /// The window's own running reverse's stop flag: its Stop and closing
+    /// its project stop it by this flag, never a script's reverse in the
+    /// shared slot.
     reverse_stop: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// A selection being rendered into one clip, with its own cancel flag.
     merge_job: Option<MergeJob>,

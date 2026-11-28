@@ -1222,11 +1222,13 @@ export component PhoneEditor inherits Rectangle {
                 enabled: Editor.freezable;
                 clicked => { Editor.shortcut("freeze"); }
             }
+            // While the window's own reverse runs, its Stop, in place of a
+            // Reverse greyed until it ends.
             if root.is-video || root.is-audio: ToolItem {
-                glyph: Glyph.reverse;
-                label: I18n.t("common.reverse");
-                enabled: Editor.reversible;
-                clicked => { Editor.shortcut("reverse"); }
+                glyph: Editor.reversing ? Glyph.stop : Glyph.reverse;
+                label: Editor.reversing ? I18n.t("studio.reverseStop") : I18n.t("common.reverse");
+                enabled: Editor.reversing || Editor.reversible;
+                clicked => { Editor.shortcut(Editor.reversing ? "reverse-stop" : "reverse"); }
             }
             if root.is-picture || root.is-shape: ToolItem {
                 glyph: Glyph.flip-h;

@@ -2321,15 +2321,41 @@ impl Studio {
                     && !locked
                     && (clip.kind == model::ClipKind::Video || clip.kind == model::ClipKind::Image),
             ),
-            // The selected titles voiced where their words begin, in the
-            // Speech sheet's voice; see `studio::read_aloud`.
-            action(
-                "read-aloud",
-                t("readAloud.menu"),
-                Glyph::None,
+        ];
+        // The window's own reverse, stopped from any clip's menu while it
+        // runs as from the tray's, whose Reverse is its Stop meanwhile; see
+        // `reverse_clip`.
+        if self.reverse_stoppable() {
+            rows.push(action(
+                "reverse-stop",
+                t("studio.reverseStop"),
+                Glyph::Stop,
                 "",
-                clip.kind == model::ClipKind::Text && !self.read_aloud_busy,
-            ),
+                true,
+            ));
+        }
+        rows.extend([
+            // The selected titles voiced where their words begin, in the
+            // Speech sheet's voice; see `studio::read_aloud`. While the
+            // window's own run reads, the row on every clip's menu is its
+            // Stop, in place of a Read aloud greyed until the run ends.
+            if self.read_aloud_stoppable() {
+                action(
+                    "read-aloud-stop",
+                    t("readAloud.stop"),
+                    Glyph::Stop,
+                    "",
+                    true,
+                )
+            } else {
+                action(
+                    "read-aloud",
+                    t("readAloud.menu"),
+                    Glyph::None,
+                    "",
+                    clip.kind == model::ClipKind::Text && !self.read_aloud_busy,
+                )
+            },
             // The picture restored and enlarged by the model: the row opens
             // the clip's Enhance in the inspector, whose switch runs it.
             action(
@@ -2341,7 +2367,7 @@ impl Studio {
                     && (clip.kind == model::ClipKind::Video || clip.kind == model::ClipKind::Image),
             ),
             rule(),
-        ];
+        ]);
         // The picture sized to the frame, whole or covering it: beside the
         // inspector's two buttons, where a vertical cut is assembled clip
         // by clip.

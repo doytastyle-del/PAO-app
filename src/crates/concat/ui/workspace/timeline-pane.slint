@@ -57,6 +57,8 @@ export component TimelinePane inherits Rectangle {
     in property <bool> recording;
     in property <float> record-level;
     in property <bool> reversible;
+    /// The window's own reverse is running: Reverse's row is its Stop.
+    in property <bool> reversing;
     /// The VU meters at the grid's right edge; the tray's meter button.
     in property <bool> meters-shown: true;
 
@@ -252,13 +254,15 @@ export component TimelinePane inherits Rectangle {
                 checkable: false,
                 checked: false,
             },
+            // While the window's own reverse runs, its Stop, in place of a
+            // Reverse greyed until it ends.
             {
-                id: "reverse",
-                label: I18n.t("common.reverse"),
+                id: root.reversing ? "reverse-stop" : "reverse",
+                label: root.reversing ? I18n.t("studio.reverseStop") : I18n.t("common.reverse"),
                 kind: MenuRow.action,
-                glyph: Glyph.reverse,
+                glyph: root.reversing ? Glyph.stop : Glyph.reverse,
                 shortcut: "",
-                enabled: root.reversible,
+                enabled: root.reversing || root.reversible,
                 danger: false,
                 checkable: false,
                 checked: false,

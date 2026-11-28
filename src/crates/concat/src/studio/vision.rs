@@ -755,7 +755,8 @@ impl Studio {
 
     /// Writes the span clip `id` covers of its file backwards into the
     /// project's cache, and points the clip at the copy when it is there;
-    /// see `concat_host::reverse`. The import is never touched.
+    /// see `concat_host::reverse`. The import is never touched. While it
+    /// runs, Reverse's rows are its Stop ([`Studio::stop_reverse`]).
     pub fn reverse_clip(&mut self, id: &str) {
         if !self.reverse_jobs.is_empty() || self.host.reversers.is_busy() {
             self.notify(&t("studio.reverseAlreadyWorkOne"), true);
@@ -808,10 +809,11 @@ impl Studio {
         self.notify(&tf("studio.reversing", &[&media.name]), false);
         let reversers = Arc::clone(&self.host.reversers);
         let epoch = crate::host::project_epoch();
-        // Its own stop flag: closing the project stops this reverse, and
-        // never a script's sharing the slot.
+        // Its own stop flag: its Stop and closing the project stop this
+        // reverse, and never a script's sharing the slot.
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.reverse_stop = Some(Arc::clone(&stop));
+        let stopped = Arc::clone(&stop);
         spawn_long_in_project(
             move || {
                 let mut last = -1.0f32;
@@ -833,18 +835,48 @@ impl Studio {
                 );
                 (clip_id, start, covered, result)
             },
-            |studio, _, _, (clip_id, start, covered, result)| {
+            move |studio, _, _, (clip_id, start, covered, result)| {
                 studio.reverse_jobs.remove(&clip_id);
                 studio.reverse_stop = None;
+                // Stopped as it ended - in the join at its end, which does
+                // not stop part-way, or with the copy already written - a
+                // reverse comes back whole, and is stopped all the same:
+                // the person asked for the clip to stay as it is. The copy
+                // stays in the cache, where the next Reverse of the same
+                // span finds it. A failure is said as one, Stop or not.
                 match result {
-                    Ok(path) => studio.adopt_reversed(&clip_id, &path, start, covered),
-                    Err(Halt::Cancelled) => {}
+                    Ok(path) if !stopped.load(std::sync::atomic::Ordering::Relaxed) => {
+                        studio.adopt_reversed(&clip_id, &path, start, covered);
+                    }
+                    Ok(_) | Err(Halt::Cancelled) => {
+                        studio.notify(&t("studio.reverseStopped"), false);
+                    }
                     Err(Halt::Failed(error)) => {
                         studio.notify(&tf("studio.reverse", &[&error]), true);
                     }
                 }
             },
         );
+    }
+
+    /// Whether the window's own reverse is running and has not been asked
+    /// to stop: what turns Reverse's rows, and the phone's button, into
+    /// its Stop.
+    pub(crate) fn reverse_stoppable(&self) -> bool {
+        self.reverse_stop
+            .as_ref()
+            .is_some_and(|stop| !stop.load(std::sync::atomic::Ordering::Relaxed))
+    }
+
+    /// Stops the window's own reverse by its own flag, never a script's in
+    /// the slot they share. It ends as a stopped reverse does, saying so
+    /// with the clip as it was, and Reverse comes back then; until it has,
+    /// Reverse is greyed, as it is while any reverse runs. Nothing running,
+    /// or a stop already asked for, is a no-op.
+    pub(crate) fn stop_reverse(&mut self) {
+        if let Some(stop) = &self.reverse_stop {
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
     }
 
     /// Points clip `id` at the reversed copy at `path`, its in-point at
