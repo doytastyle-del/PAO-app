@@ -25,7 +25,7 @@ Download/Concat). When the last run closed on its own, the next launch says so
 and offers the same.
 
 There is one file per run, named for when the run started
-(`concat-20261111-052233.log`, in UTC). The newest ten are kept. When you report
+(`pao-20261111-052233.log`, in UTC; files from before the rename start `concat-` and count alongside). The newest ten are kept. When you report
 a problem, attach the file from the run it happened in. If Concat closed on you,
 that is usually the second newest: the newest is the run you opened to find the
 log.
@@ -50,7 +50,7 @@ CONCAT_LOG=all=debug                   everything, the libraries included
 ## Reading a log
 
 ```text
-Concat log · 2026-11-11 · times are UTC
+PAO log · 2026-11-11 · times are UTC
 05:22:31.004 INFO  build      Concat 0.2.10 · macos-aarch64 · commit 784021e7d9d7 · optimised build  [concat_host::logs, main]
 05:22:31.004 INFO  system     macOS 26.1  [concat_host::logs, main]
 05:22:31.005 INFO  cpu        Apple M5 · 10 threads  [concat_host::logs, main]
