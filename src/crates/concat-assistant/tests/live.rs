@@ -18,7 +18,7 @@ use concat_assistant::{
 const TURN: Duration = Duration::from_secs(120);
 
 /// The installed app, whose MCP server the second test starts.
-const APP: &str = "/Applications/Concat.app/Contents/MacOS/concat";
+const APP: &str = "/Applications/PAO.app/Contents/MacOS/PAO";
 
 fn claude() -> PathBuf {
     let claude = locate::find(None).expect("Claude Code is installed");
