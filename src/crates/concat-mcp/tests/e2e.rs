@@ -390,6 +390,66 @@ fn a_modern_client_discovers_and_is_told_which_versions_are_spoken() {
     agent.end();
 }
 
+/// A caption lane longer than the summary lists one by one comes back
+/// summed up on its lane, in the answer of the edit that placed it and in
+/// timeline_read alike, and `lane` reads every caption on it in order.
+#[test]
+fn a_long_caption_lane_is_summed_up_and_read_by_its_lane() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let home = scratch.path();
+    let mut agent = Agent::spawn(home, "headless", &[]);
+    agent.ask(
+        "initialize",
+        json!({
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": { "name": "e2e", "version": "1" },
+        }),
+    );
+    agent.send(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
+    agent.tool(
+        "project_create",
+        json!({
+            "location": home.to_string_lossy(),
+            "name": "Word by word",
+            "video": { "width": 320, "height": 180, "rateNum": 30, "rateDen": 1 },
+        }),
+    );
+    let path = home.join("Word by word").to_string_lossy().into_owned();
+    let words: Vec<Value> = (0..40)
+        .map(|index| {
+            let start = f64::from(index) * 0.25;
+            json!({ "start": start, "end": start + 0.25, "text": format!("word{index}") })
+        })
+        .collect();
+    let placed = agent.tool("captions_add", json!({ "path": path, "captions": words }));
+    let summary = &placed["structuredContent"];
+    let lane_id = summary["createdId"].clone();
+    let lane = summary["timeline"]["tracks"]
+        .as_array()
+        .and_then(|lanes| lanes.iter().find(|lane| lane["id"] == lane_id))
+        .unwrap_or_else(|| panic!("the caption lane: {placed}"));
+    assert_eq!(lane["captions"], 40, "{lane}");
+    assert_eq!(lane["first"][0]["text"], "word0");
+    assert_eq!(lane["last"][2]["text"], "word39");
+    assert_eq!(summary["timeline"]["clips"], json!([]), "none listed");
+    let read = agent.tool("timeline_read", json!({ "path": path }));
+    assert_eq!(read["structuredContent"]["timeline"], summary["timeline"]);
+
+    let page = agent.tool("timeline_read", json!({ "path": path, "lane": lane_id }));
+    let page = &page["structuredContent"];
+    let texts: Vec<String> = page["clips"]
+        .as_array()
+        .expect("its clips")
+        .iter()
+        .filter_map(|clip| clip["text"].as_str().map(str::to_owned))
+        .collect();
+    let every: Vec<String> = (0..40).map(|index| format!("word{index}")).collect();
+    assert_eq!(texts, every, "every caption, in order");
+    assert!(page.get("next").is_none(), "forty in one page");
+    agent.end();
+}
+
 #[test]
 fn through_a_running_server_the_agent_shares_its_api() {
     use concat_api::{Api, AppDirs};
