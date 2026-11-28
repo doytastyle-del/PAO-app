@@ -466,9 +466,10 @@ impl Studio {
         self.captions.pace = Default::default();
         self.speech.running = false;
         self.speech.pace = Default::default();
-        // A listen or a read still running is dropped with the project, so
-        // its row must not stay greyed for the next one.
+        // A listen, a look or a read still running is dropped with the
+        // project, so its row must not stay greyed for the next one.
         self.duck_busy = false;
+        self.reframe_busy = false;
         self.silence_busy = false;
         self.read_aloud_busy = false;
         // No dialog about files the project that just closed could not
