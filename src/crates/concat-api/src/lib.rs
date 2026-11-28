@@ -609,7 +609,8 @@ impl Api {
     /// Takes an embedder's choices for the captions its callers place, as
     /// it keeps them: a window's, so they come out as its Captions sheet
     /// would place them at the time - in its look, and where and as large
-    /// as it places them unless a request names a placement or a size.
+    /// as it places them unless a request names a placement, size, length,
+    /// word effect or keyword switch.
     /// Without them captions are placed in the plain look, near the bottom
     /// and medium-sized.
     pub fn caption_by_default(&mut self, captioning: DefaultCaptioning) {
