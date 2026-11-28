@@ -70,8 +70,8 @@ impl AppDirs {
         }
         let os = std::env::consts::OS;
         let dirs = conventional(os, &|name| std::env::var_os(name))?;
-        adopt(&dirs.config);
-        adopt(&dirs.data);
+        tell(adopt(&dirs.config));
+        tell(adopt(&dirs.data));
         if convention(os) == Convention::Windows {
             move_data(&dirs.config, &dirs.data);
         }
@@ -159,38 +159,137 @@ fn move_data(from: &Path, to: &Path) {
 /// once whole, so a copy cut short is never taken for the app's folder: it
 /// is cleared and made again on the next run. A copy that fails leaves the
 /// app starting afresh in `folder`, as a first run does.
-fn adopt(folder: &Path) {
+///
+/// Every process that starts locates the folders - the window, an agent's
+/// server, the command line - and on a first run several can at once. So
+/// the copy is made holding a lock on `<identifier>.copying.lock` beside
+/// `folder` ([`std::fs::File::lock`]: `flock` on a Mac and on Linux,
+/// `LockFileEx` on Windows): one process copies, and the others wait for
+/// it and find its copy in place. The lock is the operating system's, let
+/// go with its process however that ends, so a working copy the holder
+/// finds was cut short by a process that died, and is no one's to finish.
+/// The lock's file goes once the folder is in place.
+///
+/// Returns what happened, for the log: nothing when there was nothing to
+/// do, or another process did it.
+fn adopt(folder: &Path) -> Vec<Note> {
+    let mut notes = Vec::new();
     let (Some(parent), Some(name)) = (folder.parent(), folder.file_name()) else {
-        return;
+        return notes;
     };
     if name != IDENTIFIER || folder.exists() {
-        return;
+        return notes;
     }
     let Some(former) = FORMER_IDENTIFIERS
         .iter()
         .filter_map(|former| std::fs::canonicalize(parent.join(former)).ok())
         .find(|former| former.is_dir())
     else {
-        return;
+        return notes;
     };
-    let working = parent.join(format!("{IDENTIFIER}.copying"));
-    let _ = std::fs::remove_dir_all(&working);
-    if let Err(error) = copy_tree(&former, &working) {
-        log::warn!(
-            "could not copy {} to {}: {error}",
-            former.display(),
-            folder.display()
-        );
-        let _ = std::fs::remove_dir_all(&working);
-        return;
+    let lock = parent.join(format!("{IDENTIFIER}.copying.lock"));
+    let held = hold(&lock);
+    // Another process may have put its copy in place while this one waited.
+    if !folder.exists() {
+        if let Err(error) = &held {
+            // A file system without locks: the copy is still made, as it
+            // was before there was a lock, rather than not at all.
+            notes.push((
+                log::Level::Warn,
+                format!(
+                    "start: could not lock {}: {error}; {} is copied in without it",
+                    lock.display(),
+                    former.display()
+                ),
+            ));
+        }
+        let working = parent.join(format!("{IDENTIFIER}.copying"));
+        notes.push(copy_in(&former, folder, &working));
     }
-    if let Err(error) = std::fs::rename(&working, folder) {
-        log::warn!(
-            "could not put the copy of {} in place at {}: {error}",
-            former.display(),
-            folder.display()
+    // A process that opens the file from here on finds the folder first,
+    // and has no need of it.
+    if folder.exists() {
+        let _ = std::fs::remove_file(&lock);
+    }
+    drop(held);
+    notes
+}
+
+/// The lock at `path`, made if it is not there, and held until the file is
+/// dropped: waits for whoever holds it now.
+fn hold(path: &Path) -> std::io::Result<std::fs::File> {
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)?;
+    file.lock()?;
+    Ok(file)
+}
+
+/// Copies `former` into `folder` by way of `working`, beside it: made whole
+/// there, and only then renamed into place. Made holding the lock, so a
+/// `working` already there was left by a process that died, and is cleared
+/// first. Says how it went.
+fn copy_in(former: &Path, folder: &Path, working: &Path) -> Note {
+    let _ = std::fs::remove_dir_all(working);
+    let started = std::time::Instant::now();
+    if let Err(error) = copy_tree(former, working) {
+        let _ = std::fs::remove_dir_all(working);
+        return (
+            log::Level::Warn,
+            format!(
+                "start: could not copy {} into {}: {error}; PAO starts afresh there",
+                former.display(),
+                folder.display()
+            ),
         );
-        let _ = std::fs::remove_dir_all(&working);
+    }
+    match std::fs::rename(working, folder) {
+        Ok(()) => (
+            log::Level::Info,
+            format!(
+                "start: copied {} into {} in {}",
+                former.display(),
+                folder.display(),
+                concat_log::span(started.elapsed())
+            ),
+        ),
+        Err(error) => {
+            let _ = std::fs::remove_dir_all(working);
+            if folder.exists() {
+                // Made meanwhile by a process that did not wait for the
+                // lock - a build from before it. It is the app's folder
+                // now, and nothing of it is put over.
+                (
+                    log::Level::Warn,
+                    format!(
+                        "start: {} was made while {} was being copied into it; PAO keeps it as it is",
+                        folder.display(),
+                        former.display()
+                    ),
+                )
+            } else {
+                (
+                    log::Level::Warn,
+                    format!(
+                        "start: could not put the copy of {} in place at {}: {error}; PAO starts afresh there",
+                        former.display(),
+                        folder.display()
+                    ),
+                )
+            }
+        }
+    }
+}
+
+/// What copying a former folder in did, at the level it is worth.
+type Note = (log::Level, String);
+
+/// Says in the log what [`adopt`] did.
+fn tell(notes: Vec<Note>) {
+    for (level, text) in notes {
+        log::log!(level, "{text}");
     }
 }
 
@@ -399,7 +498,8 @@ mod tests {
     /// The folder of a former identifier - reached through the link some
     /// of Concat's builds left at the other name - is copied into PAO's,
     /// whole, once; the old one stays as it was, for Concat.app and for
-    /// paths projects hold; and a folder already there is left be.
+    /// paths projects hold; and a folder already there is left be. With no
+    /// former folder, nothing at all is made.
     #[test]
     #[cfg_attr(
         any(target_os = "android", target_os = "ios"),
@@ -408,6 +508,15 @@ mod tests {
     fn the_former_identifiers_folder_is_copied_in() {
         let root = std::env::temp_dir().join(format!("concat-adopt-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let folder = root.join(IDENTIFIER);
+        assert!(adopt(&folder).is_empty());
+        assert_eq!(
+            std::fs::read_dir(&root).unwrap().count(),
+            0,
+            "nothing to copy, and nothing made: no folder, no lock"
+        );
+
         let real = root.join("org.standalones.concat");
         std::fs::create_dir_all(real.join("voices")).unwrap();
         std::fs::create_dir_all(real.join("whisper-models")).unwrap();
@@ -417,8 +526,11 @@ mod tests {
         #[cfg(unix)]
         std::os::unix::fs::symlink(&real, root.join("app.concat.editor")).unwrap();
 
-        let folder = root.join(IDENTIFIER);
-        adopt(&folder);
+        let notes = adopt(&folder);
+        assert!(
+            matches!(notes.as_slice(), [(log::Level::Info, copied)] if copied.contains("copied")),
+            "{notes:?}"
+        );
         assert!(
             folder.is_dir() && !folder.is_symlink(),
             "a folder of its own"
@@ -436,6 +548,10 @@ mod tests {
             !root.join(format!("{IDENTIFIER}.copying")).exists(),
             "no working copy left"
         );
+        assert!(
+            !root.join(format!("{IDENTIFIER}.copying.lock")).exists(),
+            "no lock left"
+        );
         // The old folder is untouched.
         assert_eq!(
             std::fs::read(real.join("voices").join("me.wav")).unwrap(),
@@ -444,7 +560,7 @@ mod tests {
 
         // Run again: what PAO changed in its own folder is kept.
         std::fs::write(folder.join("settings.json"), b"{\"dark\":true}").unwrap();
-        adopt(&folder);
+        assert!(adopt(&folder).is_empty());
         assert_eq!(
             std::fs::read(folder.join("settings.json")).unwrap(),
             b"{\"dark\":true}"
@@ -478,6 +594,104 @@ mod tests {
         );
         assert!(!working.exists());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Every process that starts locates the folders, and on a first run
+    /// several can at once: the window and an agent's server, say. One
+    /// copies, and the others wait for it and find its copy in place: one
+    /// whole copy, with nothing lost and nothing copied into it twice.
+    #[test]
+    #[cfg_attr(
+        any(target_os = "android", target_os = "ios"),
+        ignore = "a phone has no former folder to copy in"
+    )]
+    fn processes_starting_together_make_one_whole_copy() {
+        const STARTING: usize = 8;
+        let root = tempfile::tempdir().expect("scratch");
+        let former = root.path().join("app.concat.editor");
+        for shelf in 0..4 {
+            let models = former.join("whisper-models").join(format!("shelf-{shelf}"));
+            std::fs::create_dir_all(&models).unwrap();
+            for model in 0..50 {
+                let bytes = format!("model {shelf}.{model}");
+                std::fs::write(models.join(format!("{model}.bin")), bytes).unwrap();
+            }
+        }
+        std::fs::write(former.join("settings.json"), b"{}").unwrap();
+
+        let folder = root.path().join(IDENTIFIER);
+        let together = std::sync::Barrier::new(STARTING);
+        let notes: Vec<Note> = std::thread::scope(|scope| {
+            let starts: Vec<_> = (0..STARTING)
+                .map(|_| {
+                    scope.spawn(|| {
+                        together.wait();
+                        adopt(&folder)
+                    })
+                })
+                .collect();
+            starts
+                .into_iter()
+                .flat_map(|start| start.join().expect("a start"))
+                .collect()
+        });
+        assert_eq!(files_in(&folder), files_in(&former), "one whole copy");
+        assert!(
+            matches!(notes.as_slice(), [(log::Level::Info, copied)] if copied.contains("copied")),
+            "copied once, and nothing went wrong: {notes:?}"
+        );
+        assert!(!root.path().join(format!("{IDENTIFIER}.copying")).exists());
+        assert!(
+            !root
+                .path()
+                .join(format!("{IDENTIFIER}.copying.lock"))
+                .exists()
+        );
+    }
+
+    /// Every file under `folder`, by its path inside it, with what it holds.
+    fn files_in(folder: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+        let mut files = std::collections::BTreeMap::new();
+        let mut folders = vec![folder.to_path_buf()];
+        while let Some(at) = folders.pop() {
+            for entry in std::fs::read_dir(&at).expect("a folder") {
+                let path = entry.expect("an entry").path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else {
+                    let inside = path.strip_prefix(folder).expect("inside").to_path_buf();
+                    files.insert(inside, std::fs::read(&path).expect("readable"));
+                }
+            }
+        }
+        files
+    }
+
+    /// A folder that appears while the copy is being made - by a process
+    /// that did not wait for the lock, a build from before it - is the
+    /// app's: it is kept as it is, and the copy is cleared rather than put
+    /// over it.
+    #[test]
+    fn a_folder_made_while_copying_is_kept() {
+        let root = tempfile::tempdir().expect("scratch");
+        let former = root.path().join("former");
+        std::fs::create_dir_all(&former).unwrap();
+        std::fs::write(former.join("settings.json"), b"{}").unwrap();
+        let folder = root.path().join(IDENTIFIER);
+        let ours = folder.join("logs").join("pao-20261129-080000.log");
+        std::fs::create_dir_all(folder.join("logs")).unwrap();
+        std::fs::write(&ours, b"PAO log").unwrap();
+        let working = root.path().join(format!("{IDENTIFIER}.copying"));
+
+        let (level, note) = copy_in(&former, &folder, &working);
+        assert_eq!(level, log::Level::Warn, "{note}");
+        assert!(note.contains("keeps it as it is"), "{note}");
+        assert_eq!(std::fs::read(&ours).unwrap(), b"PAO log");
+        assert!(
+            !folder.join("settings.json").exists(),
+            "nothing put over it"
+        );
+        assert!(!working.exists(), "the copy is cleared");
     }
 
     /// An older layout's models move to the new home once, and the settings
