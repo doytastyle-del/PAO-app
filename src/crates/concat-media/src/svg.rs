@@ -88,7 +88,7 @@ fn drawing_of(path: &Path, metadata: &std::fs::Metadata) -> PathBuf {
     metadata.modified().ok().hash(&mut hasher);
     LONG_SIDE.to_bits().hash(&mut hasher);
     std::env::temp_dir()
-        .join("concat-svg")
+        .join("pao-svg")
         .join(format!("{:016x}.png", hasher.finish()))
 }
 
