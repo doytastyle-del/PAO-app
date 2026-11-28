@@ -263,6 +263,17 @@ pub struct NewMedia {
     pub color_space: ColorSpace,
 }
 
+/// A file to place, and when: one of [`Command::PlaceFiles`].
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileCue {
+    /// The probed file, as described by the host.
+    pub item: NewMedia,
+    /// Where its clip starts, in seconds on the timeline, floored at 0.
+    pub start: f64,
+}
+
 /// Every edit, as the window sends it: a tagged `op` plus camelCase
 /// fields. [`apply`] is the single place each variant's meaning lives; the
 /// notes here state the contract - clamps, tolerances, what gets minted -
@@ -339,6 +350,15 @@ pub enum Command {
         media_id: String,
         /// Timeline position in seconds, floored at 0.
         start: f64,
+    },
+    /// Files put in the bin and on the timeline as one edit. Each is added
+    /// to the bin unless its path is there already, then a clip of it is
+    /// laid at its `start` as [`Command::AddClipAtFirstFree`] lays one:
+    /// what a reading aloud lands as, so one undo takes back every file and
+    /// clip it brought. `createdId` is the last clip's id.
+    PlaceFiles {
+        /// The files, placed in this order.
+        files: Vec<FileCue>,
     },
     /// Several bin items one after another on one lane, as one step: what
     /// a selection of cards dragged from the bin, or added at the playhead,
@@ -1294,6 +1314,9 @@ impl Command {
             Command::AddClip { start, .. }
             | Command::AddClipAtFirstFree { start, .. }
             | Command::AddClipsInSequence { start, .. } => bad([*start]),
+            Command::PlaceFiles { files } => files
+                .iter()
+                .any(|cue| bad([cue.start]) || bad(cue.item.duration) || bad(cue.item.frame_rate)),
             Command::AddShapeClip {
                 start,
                 duration,
@@ -1505,6 +1528,7 @@ pub fn apply(
         | Command::SetMediaBeats { .. }) => media::apply(project, mint, command),
         command @ (Command::AddClip { .. }
         | Command::AddClipAtFirstFree { .. }
+        | Command::PlaceFiles { .. }
         | Command::AddClipsInSequence { .. }
         | Command::AddTextClip { .. }
         | Command::PlaceCaptions { .. }

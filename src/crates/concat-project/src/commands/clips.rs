@@ -66,6 +66,33 @@ pub(super) fn apply(
             })
         }
 
+        Command::PlaceFiles { files } => {
+            let mut last = None;
+            for FileCue { item, start } in files {
+                let path = item.path.clone();
+                // A file the bin has already is placed from there.
+                let added = super::media::apply(project, mint, Command::AddMedia { item })?;
+                let media_id = match added.created_id {
+                    Some(id) => id,
+                    None => project
+                        .media
+                        .iter()
+                        .find(|media| super::media::same_path(&media.path, &path))
+                        .map(|media| media.id.clone())
+                        .ok_or(CommandError::MediaGone)?,
+                };
+                let place = Command::AddClipAtFirstFree {
+                    media_id,
+                    start: start.max(0.0),
+                };
+                last = apply(project, mint, place)?.created_id;
+            }
+            Ok(Outcome {
+                applied: last.is_some(),
+                created_id: last,
+            })
+        }
+
         Command::AddClipsInSequence {
             media_ids,
             track_id,

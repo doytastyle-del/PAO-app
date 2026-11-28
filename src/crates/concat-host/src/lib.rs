@@ -47,6 +47,7 @@ pub mod preview;
 mod project_save_tests;
 pub mod projects;
 pub mod proxy;
+pub mod read_aloud;
 pub mod record;
 pub mod reverse;
 mod route;
