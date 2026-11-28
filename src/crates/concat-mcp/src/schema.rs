@@ -468,14 +468,15 @@ mod tests {
         // caption-restyle tool was left to edit_apply rather than carry a
         // second copy of the title style. 2026-11-27 (PAO): 73 KB a tool,
         // for the keepSpans command edit_apply now describes. 2026-11-28
-        // (PAO): 210 KB in all and 75 KB a tool, for clip_auto_duck, for the
-        // setClipMotion command and clip_animate, the tool that offers it,
-        // for clip_reframe, and for captions_transcribe, captions_cancel and
+        // (PAO): 215 KB in all and 75 KB a tool, measured at 210.4 KB and
+        // 74.7 KB (edit_apply) once these arrived: clip_auto_duck; the
+        // setClipMotion command and clip_animate, the tool that offers it;
+        // clip_reframe; captions_transcribe, captions_cancel and
         // captions_place, speech heard word by word and captioned with a
-        // word effect; what their lengths and effects mean is said once, in
-        // the fields; and for the runs a caption carries, its sales words
-        // picked out; and 75 KB a tool covers the placeFiles command a
-        // reading aloud lands as, and the two tools that read aloud.
+        // word effect, what their lengths and effects mean said once, in
+        // the fields; the runs a caption carries, its sales words picked
+        // out; and the placeFiles command a reading aloud lands as, with
+        // titles_read_aloud and voiceover_add, the two tools that read.
         let toolbox = crate::tools::Toolbox::new();
         let sizes: Vec<(String, usize)> = toolbox
             .list()
@@ -483,7 +484,7 @@ mod tests {
             .map(|tool| (tool["name"].to_string(), tool.to_string().len()))
             .collect();
         let total: usize = sizes.iter().map(|(_, size)| size).sum();
-        assert!(total < 210_000, "{total}: {sizes:?}");
+        assert!(total < 215_000, "{total}: {sizes:?}");
         for (name, size) in &sizes {
             assert!(*size < 75_000, "{name}: {size}");
         }
