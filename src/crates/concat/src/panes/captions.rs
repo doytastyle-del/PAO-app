@@ -159,6 +159,11 @@ pub struct CaptionsPane {
     /// worker of its own, down while it is in this process, through the
     /// transcriber the API's servers share.
     apart: Arc<AtomicBool>,
+    /// The running transcription's own stop flag: raised by Cancel, it
+    /// stops the run still waiting its turn or hearing in this process,
+    /// and drops what it heard should it end anyway - never a hearing of
+    /// a server's sharing the transcriber.
+    stop: Arc<AtomicBool>,
     /// How far the running transcription looks.
     pub pace: Pace,
     /// Why the last run failed, when it did.
@@ -261,12 +266,12 @@ impl CaptionsPane {
             }
             CaptionsMsg::Cancel => {
                 // The transcriber is shared with the API's servers: only a
-                // run of the sheet's own is stopped, where it runs.
+                // run of the sheet's own is stopped - by its own flag, and
+                // in its worker by ending the worker.
                 if self.running {
+                    self.stop.store(true, Ordering::Release);
                     if self.apart.load(Ordering::Acquire) {
                         studio.host.transcriber.cancel_worker();
-                    } else {
-                        studio.host.transcriber.cancel_in_process();
                     }
                 }
                 self.running = false;
@@ -686,8 +691,15 @@ impl CaptionsPane {
         let epoch = crate::host::project_epoch();
         let apart = Arc::new(AtomicBool::new(false));
         self.apart = Arc::clone(&apart);
+        let stop = Arc::new(AtomicBool::new(false));
+        self.stop = Arc::clone(&stop);
+        let stopped = Arc::clone(&stop);
         spawn_long_in_project(
             move || {
+                // Cancelled while it waited its turn on the lane.
+                if stop.load(Ordering::Acquire) {
+                    return Err(Halt::Cancelled);
+                }
                 let report = move |stage: JobStage| {
                     on_ui_in_project(epoch, move |studio, _, _| {
                         studio.handle(Msg::Captions(CaptionsMsg::Progress(stage)));
@@ -702,17 +714,29 @@ impl CaptionsPane {
                     && let Ok(program) = std::env::current_exe()
                 {
                     apart.store(true, Ordering::Release);
+                    if stop.load(Ordering::Acquire) {
+                        return Err(Halt::Cancelled);
+                    }
                     if let Some(heard) =
                         concat_speech::apart::transcribe(&program, &dirs, &request, report)
                     {
                         return heard;
                     }
                 }
-                // No worker: here, through the shared transcriber.
+                // No worker: here, through the shared transcriber, stopped
+                // by this run's flag alone.
                 apart.store(false, Ordering::Release);
-                transcriber.transcribe(&dirs, &request, report)
+                transcriber.transcribe_stopped_by(&dirs, &request, stop, report)
             },
-            |studio, _, _, result| studio.handle(Msg::Captions(CaptionsMsg::Finished(result))),
+            move |studio, _, _, result| {
+                // A run Cancel stopped, ended anyway or ended after a newer
+                // one began: nothing of it lands, and the newer run's state
+                // is not touched.
+                if stopped.load(Ordering::Acquire) {
+                    return;
+                }
+                studio.handle(Msg::Captions(CaptionsMsg::Finished(result)))
+            },
         );
     }
 

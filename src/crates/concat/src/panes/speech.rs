@@ -22,6 +22,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use concat_core::Halt;
 use concat_host::media::{self, MediaSummary};
@@ -249,6 +250,11 @@ pub struct SpeechPane {
     /// a recording is not always where the speaking is.
     pub reference_start: f64,
     pub running: bool,
+    /// The running read's own stop flag: the voice is held for the read
+    /// from the moment it is asked for, so Cancel stops this read, waiting
+    /// its turn or under way, and never one of a server's sharing the
+    /// voice.
+    stop: Option<Arc<AtomicBool>>,
     /// How far the running read looks.
     pub pace: Pace,
     /// The model and the length of the running read: what its timing is
@@ -542,10 +548,10 @@ impl SpeechPane {
             }
             SpeechMsg::Begin => self.run(studio),
             SpeechMsg::Cancel => {
-                // The reading slot is shared with the API's servers: only a
-                // reading of the sheet's own is stopped.
-                if self.running {
-                    studio.host.speech.cancel();
+                // The voice is shared with the API's servers: only the
+                // sheet's own read is stopped, by its own flag.
+                if let Some(stop) = self.stop.take() {
+                    stop.store(true, Ordering::Release);
                 }
                 self.running = false;
                 self.open = false;
@@ -553,6 +559,7 @@ impl SpeechPane {
             SpeechMsg::Progress(stage) => self.pace.report(stage),
             SpeechMsg::Finished(result) => {
                 self.running = false;
+                self.stop = None;
                 if let (Ok(_), Some((model, chars))) = (result.as_ref(), self.reading.take()) {
                     self.timings.keep(&model, self.pace.learned(chars));
                 }
@@ -721,14 +728,25 @@ impl SpeechPane {
             speed: self.rate(),
             project,
         };
+        // The voice, held from now until the read ends - its wait for a
+        // turn on the lane included - so a reading of a server's sharing it
+        // cannot slip in first, and Cancel stops this read and no other.
+        let held = match studio.host.speech.lease() {
+            Ok(lease) => lease,
+            Err(busy) => {
+                self.message = tf("speech.generationFailed", &[&busy]);
+                return;
+            }
+        };
+        let stop = held.stop();
+        self.stop = Some(Arc::clone(&stop));
         let dirs = studio.host.dirs.clone();
-        let speech = Arc::clone(&studio.host.speech);
         self.running = true;
         self.message.clear();
         let epoch = crate::host::project_epoch();
         spawn_long_in_project(
             move || {
-                let spoken = speech.speak(&dirs, &request, move |stage| {
+                let spoken = held.speak(&dirs, &request, move |stage| {
                     on_ui_in_project(epoch, move |studio, _, _| {
                         studio.handle(Msg::Speech(SpeechMsg::Progress(stage)));
                     });
@@ -736,7 +754,13 @@ impl SpeechPane {
                 let summary = media::probe(&spoken.path)?;
                 Ok::<_, Halt>(summary)
             },
-            |studio, _, _, result| {
+            move |studio, _, _, result| {
+                // Cancelled after the voice was read: nothing lands.
+                let result = if stop.load(Ordering::Acquire) {
+                    Err(Halt::Cancelled)
+                } else {
+                    result
+                };
                 studio.handle(Msg::Speech(SpeechMsg::Finished(Box::new(result))))
             },
         );
