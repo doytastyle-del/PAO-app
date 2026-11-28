@@ -31,9 +31,10 @@
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use concat_core::{Frame, FrameRate, Halt, Rational};
-use concat_media::audio::{AudioClip, mix_to_file, mux};
+use concat_media::audio::{AudioClip, mix_to_file_until, mux};
 use concat_media::{
     DecodeOptions, Decoder, EncodeOptions, Encoder, FrameSink, FrameSource, RateMode, VideoCodec,
 };
@@ -114,7 +115,8 @@ impl Reversers {
 
     /// Asks the running reverse to stop after the frame in hand, whoever
     /// started it. A caller sharing the slot with another stops its own
-    /// through the flag [`Reversers::reverse_with`] hands it instead.
+    /// by the flag it began it on ([`Reversers::reverse_stopped_by`])
+    /// instead.
     pub fn cancel(&self) {
         self.gate.cancel();
     }
@@ -127,34 +129,44 @@ impl Reversers {
         request: &ReverseRequest,
         progress: &mut dyn FnMut(f32),
     ) -> Result<PathBuf, Halt> {
-        self.reverse_with(request, progress, &mut |_| {})
+        self.reverse_stopped_by(request, progress, Arc::new(AtomicBool::new(false)))
     }
 
-    /// [`Reversers::reverse`], handing `started` this run's own stop flag
-    /// once it holds the slot: set, it stops this reverse and no other, so
-    /// two callers sharing the slot - a window and the API's server - each
-    /// stop only what they started.
-    pub fn reverse_with(
+    /// [`Reversers::reverse`], stopped by `stop` as well: a flag the caller
+    /// made for this run alone and keeps - an API's job's own, which
+    /// stopping that job raises, waiting its turn or running - so two
+    /// callers sharing the slot, a window and the API's server, each stop
+    /// only what they started. [`Reversers::cancel`] raises it too while
+    /// the run holds the slot. One raised before the run holds the slot
+    /// ends it there, with nothing written and nobody else's run refused
+    /// on its account.
+    pub fn reverse_stopped_by(
         &self,
         request: &ReverseRequest,
         progress: &mut dyn FnMut(f32),
-        started: &mut dyn FnMut(Arc<std::sync::atomic::AtomicBool>),
+        stop: Arc<AtomicBool>,
     ) -> Result<PathBuf, Halt> {
+        if stop.load(Ordering::Relaxed) {
+            return Err(Halt::Cancelled);
+        }
         if request.target.is_file() {
             return Ok(request.target.clone());
         }
         if !request.start.is_finite() || !request.duration.is_finite() || request.duration <= 0.0 {
             return Err("nothing to reverse".into());
         }
-        let job = self.gate.begin("reverse")?;
-        started(job.cancel_handle());
+        let job = self.gate.begin_with("reverse", stop)?;
+        // Raised between the look above and the claim.
+        if job.cancelled() {
+            return Err(Halt::Cancelled);
+        }
         if let Some(folder) = request.target.parent() {
             std::fs::create_dir_all(folder)
                 .map_err(|error| format!("{}: {error}", folder.display()))?;
         }
         progress(0.0);
         if request.audio_only {
-            sound(request)?;
+            sound(request, &job)?;
         } else {
             footage(request, &job, progress)?;
         }
@@ -182,10 +194,10 @@ fn span_clip(request: &ReverseRequest, chain: &str) -> AudioClip {
 }
 
 /// A partial file moved into place, or cleared away with the error.
-fn land(partial: &Path, target: &Path, written: Result<(), String>) -> Result<(), String> {
+fn land(partial: &Path, target: &Path, written: Result<(), Halt>) -> Result<(), Halt> {
     match written {
         Ok(()) => std::fs::rename(partial, target)
-            .map_err(|error| format!("{}: {error}", target.display())),
+            .map_err(|error| format!("{}: {error}", target.display()).into()),
         Err(error) => {
             let _ = std::fs::remove_file(partial);
             Err(error)
@@ -193,16 +205,29 @@ fn land(partial: &Path, target: &Path, written: Result<(), String>) -> Result<()
     }
 }
 
-/// The span's sound, backwards, as a file of its own: the mixer's graph
-/// with `areverse` on it.
-fn sound(request: &ReverseRequest) -> Result<(), String> {
-    let partial = request.target.with_extension("part.m4a");
-    let written = mix_to_file(
+/// The span's sound, backwards, into `partial`: the mixer's graph with
+/// `areverse` on it, stopped by `job`'s flag. `areverse` holds the whole
+/// span before it gives a sample back, so a stop is heard once the span
+/// has been read in; the mixer then takes away what it had of `partial`.
+fn reversed_sound(
+    request: &ReverseRequest,
+    job: &crate::jobs::Job,
+    partial: &Path,
+) -> Result<(), Halt> {
+    mix_to_file_until(
         &[span_clip(request, "areverse")],
+        &[],
         request.duration,
-        &partial,
+        partial,
+        &|| job.cancelled(),
     )
-    .map_err(|error| error.to_string());
+    .map_err(Halt::from)
+}
+
+/// The span's sound, backwards, as a file of its own.
+fn sound(request: &ReverseRequest, job: &crate::jobs::Job) -> Result<(), Halt> {
+    let partial = request.target.with_extension("part.m4a");
+    let written = reversed_sound(request, job, &partial);
     land(&partial, &request.target, written)
 }
 
@@ -319,13 +344,8 @@ fn footage(
     }
     let partial_audio = request.target.with_extension("part.m4a");
     let partial_muxed = request.target.with_extension("muxed.part.mp4");
-    let muxed = mix_to_file(
-        &[span_clip(request, "areverse")],
-        request.duration,
-        &partial_audio,
-    )
-    .and_then(|()| mux(&partial_video, &partial_audio, &partial_muxed))
-    .map_err(|error| error.to_string());
+    let muxed = reversed_sound(request, job, &partial_audio)
+        .and_then(|()| mux(&partial_video, &partial_audio, &partial_muxed).map_err(Halt::from));
     let _ = std::fs::remove_file(&partial_video);
     let _ = std::fs::remove_file(&partial_audio);
     land(&partial_muxed, &request.target, muxed)?;
@@ -454,5 +474,109 @@ mod tests {
         let uhd = RUN_BYTES / (3840 * 2160 * 4);
         assert!(hd > uhd && uhd >= 2, "{hd} {uhd}");
         assert_eq!((RUN_BYTES / (7680 * 4320 * 4)).clamp(2, 240), 3);
+    }
+
+    /// A second of grey picture, 64 by 32 at thirty frames a second, as an
+    /// MP4 at `path`.
+    fn grey_second(path: &Path) {
+        let mut encoder =
+            Encoder::create(path, 64, 32, FrameRate::THIRTY, &EncodeOptions::default())
+                .expect("encodes");
+        for _ in 0..30 {
+            let mut frame = Frame::black(64, 32);
+            frame.fill([120, 120, 120, 255]);
+            encoder.write_frame(&frame).expect("writes");
+        }
+        encoder.finish().expect("finishes");
+    }
+
+    /// A second of silence, 16 kHz mono, as a WAV at `path`.
+    fn silent_second(path: &Path) {
+        let data: u32 = 16_000 * 2;
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&(36 + data).to_le_bytes());
+        bytes.extend_from_slice(b"WAVEfmt ");
+        for field in [16u32.to_le_bytes(), [1, 0, 1, 0], 16_000u32.to_le_bytes()] {
+            bytes.extend_from_slice(&field);
+        }
+        bytes.extend_from_slice(&32_000u32.to_le_bytes());
+        bytes.extend_from_slice(&[2, 0, 16, 0]);
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&data.to_le_bytes());
+        bytes.resize(44 + data as usize, 0);
+        std::fs::write(path, bytes).expect("writes the wav");
+    }
+
+    /// A reverse whose flag was raised before it began writes nothing and
+    /// says it was cancelled, not refused, even while another's run holds
+    /// the slot - which it leaves running.
+    #[test]
+    fn a_reverse_stopped_before_it_begins_takes_nothing() {
+        let dir = tempfile::tempdir().expect("scratch");
+        let request = ReverseRequest {
+            media_path: dir.path().join("take.mp4").to_string_lossy().into_owned(),
+            audio_only: false,
+            start: 0.0,
+            duration: 1.0,
+            target: dir.path().join("cache").join("reverse.mp4"),
+        };
+        let reversers = Reversers::new();
+        let stop = Arc::new(AtomicBool::new(true));
+        let stopped = reversers.reverse_stopped_by(
+            &request,
+            &mut |_| panic!("nothing is written"),
+            Arc::clone(&stop),
+        );
+        assert_eq!(stopped, Err(Halt::Cancelled));
+        assert!(!reversers.is_busy(), "the slot was never taken");
+        assert!(!dir.path().join("cache").exists(), "nothing was written");
+
+        let theirs = reversers.gate.begin("reverse").expect("the slot is free");
+        let stopped = reversers.reverse_stopped_by(&request, &mut |_| {}, stop);
+        assert_eq!(stopped, Err(Halt::Cancelled), "cancelled, not refused");
+        assert!(!theirs.cancelled(), "the other run goes on");
+    }
+
+    /// A span stopped once it holds the slot - here, as it says it has
+    /// begun - ends as cancelled, picture or sound, and leaves nothing in
+    /// the cache: no copy, no segment, no partial. The slot is free again
+    /// for whoever shares it.
+    #[test]
+    fn a_span_stopped_as_it_begins_leaves_nothing_behind() {
+        let dir = tempfile::tempdir().expect("scratch");
+        let picture = dir.path().join("take.mp4");
+        grey_second(&picture);
+        let sound = dir.path().join("take.wav");
+        silent_second(&sound);
+        let cache = dir.path().join("cache");
+        let reversers = Reversers::new();
+        for (media, audio_only, copy) in [
+            (&picture, false, "reverse.mp4"),
+            (&sound, true, "reverse.m4a"),
+        ] {
+            let request = ReverseRequest {
+                media_path: media.to_string_lossy().into_owned(),
+                audio_only,
+                start: 0.0,
+                duration: 1.0,
+                target: cache.join(copy),
+            };
+            let stop = Arc::new(AtomicBool::new(false));
+            let raise = Arc::clone(&stop);
+            let stopped = reversers.reverse_stopped_by(
+                &request,
+                &mut |_| raise.store(true, Ordering::Relaxed),
+                stop,
+            );
+            assert_eq!(stopped, Err(Halt::Cancelled), "{copy}");
+            assert!(!reversers.is_busy(), "{copy}: the slot is free again");
+            let left: Vec<_> = std::fs::read_dir(&cache)
+                .expect("the cache")
+                .flatten()
+                .map(|entry| entry.file_name())
+                .collect();
+            assert!(left.is_empty(), "{copy}: {left:?}");
+        }
     }
 }

@@ -586,10 +586,45 @@ impl Speech {
         &self,
         dirs: &AppDirs,
         id: &str,
-        mut progress: impl FnMut(DownloadProgress),
+        progress: impl FnMut(DownloadProgress),
     ) -> Result<(), Halt> {
         let job = self.downloads.begin("voice model download")?;
-        let cancel = job.cancel_flag();
+        Self::fetch_model_dir(dirs, id, job.cancel_flag(), progress)
+    }
+
+    /// [`Speech::download_model`], stopped by `stop` as well: a flag the
+    /// caller made for this download alone and keeps - an API's job's own,
+    /// which a server stopping raises - and which [`Speech::cancel_download`]
+    /// raises too while the download holds the slot. One raised before it
+    /// holds the slot ends it there, with nothing fetched and nobody's
+    /// download refused on its account. Stopped part-way, it leaves what a
+    /// cancel in Settings leaves: a `.part` for the next download of the
+    /// model to take up from, and nothing that could be taken for a model.
+    pub fn download_model_stopped_by(
+        &self,
+        dirs: &AppDirs,
+        id: &str,
+        stop: Arc<std::sync::atomic::AtomicBool>,
+        progress: impl FnMut(DownloadProgress),
+    ) -> Result<(), Halt> {
+        if stop.load(Ordering::Relaxed) {
+            return Err(Halt::Cancelled);
+        }
+        let job = self.downloads.begin_with("voice model download", stop)?;
+        // Raised between the look above and the claim.
+        if job.cancelled() {
+            return Err(Halt::Cancelled);
+        }
+        Self::fetch_model_dir(dirs, id, job.cancel_flag(), progress)
+    }
+
+    /// The download itself, the slot held and stopped by `cancel`.
+    fn fetch_model_dir(
+        dirs: &AppDirs,
+        id: &str,
+        cancel: &std::sync::atomic::AtomicBool,
+        mut progress: impl FnMut(DownloadProgress),
+    ) -> Result<(), Halt> {
         let destination = model_dir(dirs, id)?;
         match family_of(id) {
             Family::System => Ok(()),
@@ -1577,6 +1612,32 @@ mod tests {
             "the next reading is not stopped by the last one's cancel"
         );
         let _ = std::fs::remove_dir_all(&dirs.data);
+    }
+
+    /// A download whose flag was raised before it began fetches nothing
+    /// and says it was cancelled rather than refused, even while another -
+    /// the window's, in Settings - holds the slot, which it leaves running.
+    #[test]
+    fn a_download_stopped_before_it_begins_fetches_nothing() {
+        let scratch =
+            std::env::temp_dir().join(format!("concat-tts-stopped-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&scratch);
+        let dirs = AppDirs::under(&scratch);
+        let speech = Speech::new();
+        let voice = crate::vits::PIPER_ID;
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let stopped = speech.download_model_stopped_by(&dirs, voice, Arc::clone(&stop), |_| {
+            panic!("nothing is fetched")
+        });
+        assert_eq!(stopped, Err(Halt::Cancelled));
+        let theirs = speech
+            .downloads
+            .begin("voice model download")
+            .expect("the slot was never taken");
+        let stopped = speech.download_model_stopped_by(&dirs, voice, stop, |_| {});
+        assert_eq!(stopped, Err(Halt::Cancelled), "cancelled, not refused");
+        assert!(!theirs.cancelled(), "the other download goes on");
+        assert!(!scratch.exists(), "nothing was written");
     }
 
     /// Reads with a downloaded Vietnamese voice, from the unpacked archive

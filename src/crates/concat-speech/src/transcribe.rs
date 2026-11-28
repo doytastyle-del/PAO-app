@@ -1019,9 +1019,45 @@ impl Transcriber {
         &self,
         dirs: &AppDirs,
         id: &str,
-        mut progress: impl FnMut(DownloadProgress),
+        progress: impl FnMut(DownloadProgress),
     ) -> Result<(), Halt> {
         let job = self.downloads.begin("model download")?;
+        Self::fetch_model_file(dirs, id, job.cancel_flag(), progress)
+    }
+
+    /// [`Transcriber::download_model`], stopped by `stop` as well: a flag
+    /// the caller made for this download alone and keeps - an API's job's
+    /// own, which a server stopping raises - and which
+    /// [`Transcriber::cancel_download`] raises too while the download
+    /// holds the slot. One raised before it holds the slot ends it there,
+    /// with nothing fetched and nobody's download refused on its account.
+    /// Stopped part-way, it leaves what a cancel in Settings leaves: the
+    /// `.part`, for the next download of the model to take up from.
+    pub fn download_model_stopped_by(
+        &self,
+        dirs: &AppDirs,
+        id: &str,
+        stop: Arc<AtomicBool>,
+        progress: impl FnMut(DownloadProgress),
+    ) -> Result<(), Halt> {
+        if stop.load(Ordering::Relaxed) {
+            return Err(Halt::Cancelled);
+        }
+        let job = self.downloads.begin_with("model download", stop)?;
+        // Raised between the look above and the claim.
+        if job.cancelled() {
+            return Err(Halt::Cancelled);
+        }
+        Self::fetch_model_file(dirs, id, job.cancel_flag(), progress)
+    }
+
+    /// The download itself, the slot held and stopped by `cancel`.
+    fn fetch_model_file(
+        dirs: &AppDirs,
+        id: &str,
+        cancel: &AtomicBool,
+        mut progress: impl FnMut(DownloadProgress),
+    ) -> Result<(), Halt> {
         let destination = model_file(dirs, id)?;
         if destination.is_file() {
             return Ok(());
@@ -1035,7 +1071,7 @@ impl Transcriber {
             id,
             estimate,
             known(id).map(|model| model.sha256).unwrap_or(""),
-            job.cancel_flag(),
+            cancel,
             &mut progress,
         )?;
         std::fs::rename(&partial, &destination)
@@ -1729,6 +1765,32 @@ mod tests {
         assert_eq!(status.models.len(), KNOWN_MODELS.len());
         assert!(status.models.iter().all(|model| !model.downloaded));
         let _ = std::fs::remove_dir_all(&scratch);
+    }
+
+    /// A download whose flag was raised before it began fetches nothing
+    /// and says it was cancelled rather than refused, even while another -
+    /// the window's, in Settings - holds the slot, which it leaves running.
+    #[test]
+    fn a_download_stopped_before_it_begins_fetches_nothing() {
+        let scratch =
+            std::env::temp_dir().join(format!("concat-whisper-stopped-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&scratch);
+        let dirs = AppDirs::under(&scratch);
+        let transcriber = Transcriber::new();
+        let stop = Arc::new(AtomicBool::new(true));
+        let stopped =
+            transcriber.download_model_stopped_by(&dirs, "tiny.en", Arc::clone(&stop), |_| {
+                panic!("nothing is fetched")
+            });
+        assert_eq!(stopped, Err(Halt::Cancelled));
+        let theirs = transcriber
+            .downloads
+            .begin("model download")
+            .expect("the slot was never taken");
+        let stopped = transcriber.download_model_stopped_by(&dirs, "tiny.en", stop, |_| {});
+        assert_eq!(stopped, Err(Halt::Cancelled), "cancelled, not refused");
+        assert!(!theirs.cancelled(), "the other download goes on");
+        assert!(!scratch.exists(), "nothing was written");
     }
 
     /// A folder of its own with a file standing where the first model of
