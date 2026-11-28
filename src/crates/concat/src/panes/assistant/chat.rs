@@ -636,6 +636,9 @@ pub fn tool_label(tool: &str) -> String {
         "captions_add" | "captions_place" => t("assistant.toolCaptions"),
         "captions_transcribe" => t("assistant.toolTranscribe"),
         "captions_cancel" => t("assistant.toolTranscribeCancel"),
+        // The window's own words for the same two readings.
+        "titles_read_aloud" => t("readAloud.menu"),
+        "voiceover_add" => t("speech.generateSpeech"),
         "keyframe_set" => t("assistant.toolKeyframe"),
         "keyframe_clear" => t("assistant.toolKeyframeClear"),
         "clip_animate" => t("animation.animating"),
@@ -1184,6 +1187,8 @@ mod tests {
             "captions_transcribe",
             "captions_cancel",
             "captions_place",
+            "titles_read_aloud",
+            "voiceover_add",
             "keyframe_set",
             "clip_animate",
             "effect_layer_add",

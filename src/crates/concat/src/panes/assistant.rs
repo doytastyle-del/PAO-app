@@ -1063,6 +1063,16 @@ pub fn system_prompt(project: &str, exports: &Path, language: &str) -> String {
     // As a JSON string, quoted and escaped: a folder's name can hold a
     // quote, a newline or words that read as an instruction.
     let project = serde_json::to_string(project).unwrap_or_default();
+    // Only where this build has a Vietnamese voice to offer: Apple-silicon
+    // Macs and Linux.
+    let voices = if concat_speech::tts::offers_vietnamese() {
+        "You can voice titles and scripts in Vietnamese: titles_read_aloud reads titles or \
+         captions aloud where they stand, and voiceover_add reads a script at a time on the \
+         timeline.\n\
+         \n"
+    } else {
+        ""
+    };
     format!(
         "You are the editing assistant inside PAO, a video editor built on Concat (its tools \
          still say Concat; it is the same app). The user's project is open in the window at \
@@ -1088,6 +1098,7 @@ pub fn system_prompt(project: &str, exports: &Path, language: &str) -> String {
          number.\n\
          - When you are done, say in a sentence or two what you changed.\n\
          \n\
+         {voices}\
          The project is live in the window: each edit appears on the user's screen at once and \
          the window saves it by itself. Edits do not wait in memory for project_save, so there \
          is no need to call it. The user can take any of your changes back with {undo}.\n\
@@ -1304,6 +1315,17 @@ mod tests {
         assert!(prompt.contains("captions_place lays them down from that hearing's job"));
         assert!(prompt.contains("karaoke"));
         assert!(prompt.contains("as corrections only the lines it misheard"));
+        // Said only by a build with a Vietnamese voice to offer.
+        let vietnamese = concat_speech::tts::offers_vietnamese();
+        assert_eq!(
+            prompt.contains("voice titles and scripts in Vietnamese"),
+            vietnamese
+        );
+        assert_eq!(
+            prompt.contains("titles_read_aloud") && prompt.contains("voiceover_add"),
+            vietnamese
+        );
+        assert!(!prompt.contains("\n\n\n"), "no gap where it is not");
         assert!(prompt.contains("/films/Reel/exports"));
         assert!(prompt.contains("saves it by itself"));
         assert!(prompt.contains("busy, nothing was changed"));

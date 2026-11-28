@@ -178,6 +178,18 @@ pub fn vits_model_of(voice: i32) -> Option<&'static str> {
         .map(|(_, _, model)| *model)
 }
 
+/// Whether this build offers a Vietnamese voice to download: Piper's and
+/// Mimic 3's are on Apple-silicon Macs and Linux only.
+pub fn offers_vietnamese() -> bool {
+    KNOWN_MODELS
+        .iter()
+        .any(|model| family_of(model.id) == Family::Vits)
+}
+
+/// The quickest pace a voice is asked to read at, 1 being its own: a
+/// request for more is read at this.
+pub const FASTEST: f32 = 2.0;
+
 /// The voice a sheet opens on when nobody has chosen one, as a model and
 /// one of its voices: in a Vietnamese interface (`locale` "vi", or "vi-VN"
 /// and the like), a Vietnamese voice that is downloaded - Piper first,
@@ -649,10 +661,31 @@ impl Speech {
         &self,
         dirs: &AppDirs,
         request: &SpeakRequest,
-        mut progress: impl FnMut(JobStage) + Send + 'static,
+        progress: impl FnMut(JobStage) + Send + 'static,
     ) -> Result<SpeakResult, Halt> {
         let job = self.gate.begin("speech generation")?;
-        let cancel = job.cancel_handle();
+        self.synthesize(dirs, request, job.cancel_handle(), progress)
+    }
+
+    /// Holds the voice for a reading of several lines, each read with
+    /// [`Lease::speak`]; see [`Lease`]. Refused, as a read is, while
+    /// another read or reading holds it.
+    pub fn lease(self: &Arc<Self>) -> Result<Lease, String> {
+        Ok(Lease {
+            speech: Arc::clone(self),
+            job: self.gate.begin("speech generation")?,
+        })
+    }
+
+    /// [`Speech::speak`]'s synthesis, with the voice already held: `cancel`
+    /// is the hold's stop flag.
+    fn synthesize(
+        &self,
+        dirs: &AppDirs,
+        request: &SpeakRequest,
+        cancel: Arc<std::sync::atomic::AtomicBool>,
+        mut progress: impl FnMut(JobStage) + Send + 'static,
+    ) -> Result<SpeakResult, Halt> {
         let started = std::time::Instant::now();
 
         let text = request.text.trim();
@@ -699,7 +732,7 @@ impl Speech {
             None => return Err(format!("unknown voice {}", request.voice).into()),
         }
         let speed = if request.speed.is_finite() {
-            request.speed.clamp(0.5, 2.0)
+            request.speed.clamp(0.5, FASTEST)
         } else {
             1.0
         };
@@ -927,6 +960,41 @@ impl Speech {
     /// Whether a synthesis is running.
     pub fn is_busy(&self) -> bool {
         self.gate.is_busy()
+    }
+}
+
+/// The voice held for a reading of several lines, every one read with
+/// [`Lease::speak`], from its first line to its last and not only inside
+/// each: no read of anyone else's - the window's, or a server's sharing
+/// its voice - begins between two lines to fail the reading part-way. Its
+/// stop flag is the reading's own ([`Lease::stop`]), raised by
+/// [`Speech::cancel`] as a read's is; raised, it stops the line under way
+/// and every line after it. Let go on drop.
+pub struct Lease {
+    speech: Arc<Speech>,
+    job: concat_host::Job,
+}
+
+impl Lease {
+    /// The reading's stop flag, for its caller to stop it by: a cancel that
+    /// never reaches a read of anyone else's.
+    pub fn stop(&self) -> Arc<std::sync::atomic::AtomicBool> {
+        self.job.cancel_handle()
+    }
+
+    /// Reads `request` as [`Speech::speak`] does, in the voice held;
+    /// cancelled before it begins once the reading has been stopped.
+    pub fn speak(
+        &self,
+        dirs: &AppDirs,
+        request: &SpeakRequest,
+        progress: impl FnMut(JobStage) + Send + 'static,
+    ) -> Result<SpeakResult, Halt> {
+        if self.job.cancelled() {
+            return Err(Halt::Cancelled);
+        }
+        self.speech
+            .synthesize(dirs, request, self.job.cancel_handle(), progress)
     }
 }
 
@@ -1327,6 +1395,14 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dirs.data);
     }
 
+    /// The Vietnamese voices are offered by a build that has them, and by
+    /// no other.
+    #[test]
+    fn the_vietnamese_voices_are_offered_only_by_a_build_with_them() {
+        assert_eq!(offers_vietnamese(), cfg!(feature = "vits"));
+        assert_eq!(known(crate::vits::PIPER_ID).is_some(), offers_vietnamese());
+    }
+
     #[test]
     fn the_clone_voice_needs_a_recording_and_a_named_voice_has_one() {
         let dir = std::env::temp_dir().join(format!("concat-voices-{}", std::process::id()));
@@ -1429,6 +1505,77 @@ mod tests {
             .speak(&dirs, &request("chatterbox-turbo-q8", 3100), |_| {})
             .expect_err("Piper's voice");
         assert!(refused.to_string().contains("does not belong"), "{refused}");
+        let _ = std::fs::remove_dir_all(&dirs.data);
+    }
+
+    /// A reading of several lines holds the voice from the first to the
+    /// last: no read and no other reading begins while it does, between
+    /// its lines as much as inside them, and once it is let go the voice
+    /// is free again.
+    #[test]
+    fn a_reading_holds_the_voice_between_its_lines() {
+        let dirs = AppDirs {
+            config: std::env::temp_dir().join(format!("concat-tts-lease-{}", std::process::id())),
+            data: std::env::temp_dir().join(format!("concat-tts-lease-{}", std::process::id())),
+        };
+        let speech = Arc::new(Speech::new());
+        let request = SpeakRequest {
+            model_id: crate::vits::PIPER_ID.to_owned(),
+            voice: 3100,
+            reference: None,
+            text: "Xin chào".to_owned(),
+            speed: 1.0,
+            project: String::new(),
+        };
+        let reading = speech.lease().expect("the voice is free");
+        assert!(speech.is_busy(), "held with no line being read");
+        let refused = speech
+            .speak(&dirs, &request, |_| {})
+            .expect_err("the voice is held");
+        assert!(refused.to_string().contains("already running"), "{refused}");
+        assert!(speech.lease().is_err(), "another reading waits its turn");
+        drop(reading);
+        assert!(!speech.is_busy());
+        assert!(speech.lease().is_ok(), "free once let go");
+        let _ = std::fs::remove_dir_all(&dirs.data);
+    }
+
+    /// A reading's stop flag is its own, and a cancel of the voice raises
+    /// it as it would a read's: every line still to read is then cancelled
+    /// before it begins.
+    #[test]
+    fn a_stopped_reading_reads_no_more_lines() {
+        let dirs = AppDirs {
+            config: std::env::temp_dir().join(format!("concat-tts-stop-{}", std::process::id())),
+            data: std::env::temp_dir().join(format!("concat-tts-stop-{}", std::process::id())),
+        };
+        let speech = Arc::new(Speech::new());
+        let request = SpeakRequest {
+            model_id: crate::vits::MIMIC_ID.to_owned(),
+            voice: 3101,
+            reference: None,
+            text: "Giảm 50% hôm nay".to_owned(),
+            speed: 1.0,
+            project: String::new(),
+        };
+        let reading = speech.lease().expect("the voice is free");
+        let stop = reading.stop();
+        assert!(!stop.load(Ordering::Relaxed));
+        speech.cancel();
+        assert!(
+            stop.load(Ordering::Relaxed),
+            "the voice's cancel is the reading's"
+        );
+        assert_eq!(
+            reading.speak(&dirs, &request, |_| {}).expect_err("stopped"),
+            Halt::Cancelled
+        );
+        drop(reading);
+        let again = speech.lease().expect("free again");
+        assert!(
+            !again.stop().load(Ordering::Relaxed),
+            "the next reading is not stopped by the last one's cancel"
+        );
         let _ = std::fs::remove_dir_all(&dirs.data);
     }
 

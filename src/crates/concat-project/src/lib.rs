@@ -5190,6 +5190,75 @@ mod tests {
         );
     }
 
+    /// Files placed as a reading aloud lands them: each in the bin once,
+    /// each a clip at its start on the lowest lane free there, and the lot
+    /// one undo step.
+    #[test]
+    fn placed_files_land_in_the_bin_and_on_free_lanes_as_one_undo_step() {
+        let (mut editor, _, _) = fixture();
+        let cue = |path: &str, start: f64| {
+            let Command::AddMedia { mut item } = media(path, 2.0, true) else {
+                unreachable!()
+            };
+            item.kind = MediaKind::Audio;
+            item.origin = Some(MediaOrigin::Speech);
+            crate::commands::FileCue { item, start }
+        };
+        let bin = editor.project().media.len();
+        let clips = editor.project().active().clips.len();
+        let last = editor
+            .apply(Command::PlaceFiles {
+                files: vec![
+                    cue("/voice/one.wav", 1.0),
+                    cue("/voice/two.wav", 2.0),
+                    cue("/a.mp4", 12.0),
+                ],
+            })
+            .expect("placed")
+            .created_id
+            .expect("the last clip");
+        let project = editor.project();
+        assert_eq!(
+            project.media.len(),
+            bin + 2,
+            "a file in the bin is not added twice"
+        );
+        assert!(
+            project
+                .media
+                .iter()
+                .any(|item| item.path == "/voice/one.wav"
+                    && item.origin == Some(MediaOrigin::Speech))
+        );
+        let timeline = project.active();
+        assert_eq!(timeline.clips.len(), clips + 3);
+        let at = |start: f64| {
+            timeline
+                .clips
+                .iter()
+                .find(|clip| (clip.start - start).abs() < 1e-9)
+                .expect("placed")
+        };
+        // The fixture's clip holds the first lane for [0, 10): the reads
+        // over it, and over each other, go a lane up each.
+        assert_eq!(at(1.0).track_id, timeline.tracks[1].id);
+        assert_eq!(at(1.0).kind, ClipKind::Audio);
+        assert_eq!(at(2.0).track_id, timeline.tracks[2].id);
+        assert_eq!(at(12.0).track_id, timeline.tracks[0].id);
+        assert_eq!(at(12.0).id, last);
+        assert!(editor.undo());
+        assert_eq!(
+            editor.project().media.len(),
+            bin,
+            "one undo takes the files back"
+        );
+        assert_eq!(
+            editor.project().active().clips.len(),
+            clips,
+            "and the clips"
+        );
+    }
+
     #[test]
     fn removing_a_track_takes_its_clips_and_stops_at_the_floor_of_one() {
         let (mut editor, _, _) = fixture();

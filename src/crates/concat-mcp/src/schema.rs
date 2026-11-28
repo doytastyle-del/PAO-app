@@ -474,7 +474,8 @@ mod tests {
         // captions_place, speech heard word by word and captioned with a
         // word effect; what their lengths and effects mean is said once, in
         // the fields; and for the runs a caption carries, its sales words
-        // picked out.
+        // picked out; and 75 KB a tool covers the placeFiles command a
+        // reading aloud lands as, and the two tools that read aloud.
         let toolbox = crate::tools::Toolbox::new();
         let sizes: Vec<(String, usize)> = toolbox
             .list()
