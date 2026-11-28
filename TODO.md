@@ -35,6 +35,12 @@
 | 19 | Tự canh khung 9:16 theo người (video quay ngang) | xong: menu chuột phải "Tự canh khung theo người" / "Bỏ canh khung" trên clip video; tìm người bằng model selfie có sẵn (không tải gì), keyframe vị trí ngang lướt mượt; `clips.reframe` cho API, MCP `clip_reframe` cho Trợ lý |
 | 20 | Hướng dẫn dùng PAO bằng tiếng Việt | xong: `docs/HUONG-DAN-PAO.md` |
 
+**Còn hạn chế (từ các đợt soát, chưa sửa):**
+- Phụ đề do Trợ lý đặt dùng kiểu chữ phụ đề mặc định, không theo kiểu đang chọn trong bảng Phụ đề (API không đọc được tuỳ chọn của cửa sổ); Trợ lý đổi kiểu cả làn được bằng `setCaptionLook`.
+- Trợ lý lồng tiếng khi máy chỉ có giọng tiếng Anh thì vẫn đọc bằng giọng đó; kết quả không ghi giọng nào đã đọc.
+- Phụ đề rất dài kiểu Từng từ làm các câu trả lời `timeline_read` của Trợ lý dài theo.
+- Mẫu có sẵn, canh khung theo người, vùng an toàn mới kiểm bằng test và qua MCP; chưa có người bấm thử trong cửa sổ.
+
 **Hoãn:** cập nhật lên upstream sau 0.2.12. Upstream đã thay mô hình dự án bằng `concat-doc`, nên phải chuyển live mode và Trợ lý sang mô hình mới. Việc này làm thành một đợt riêng.
 
 ---
