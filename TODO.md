@@ -1,6 +1,6 @@
 # TODO: tính năng CapCut cho người làm video ngắn Việt Nam
 
-## Trạng thái (cập nhật 2026-11-28, nhánh `vi-capcut`, app tên PAO)
+## Trạng thái (cập nhật 2026-11-29, nhánh `vi-capcut`, app tên PAO)
 
 **Đã xong (ngoài danh sách gốc):**
 - Giao diện tiếng Việt hoàn chỉnh; app tự mở theo ngôn ngữ hệ thống.
@@ -42,10 +42,15 @@
 - Lấy các tính năng mới nhìn thấy được của Concat 0.2.13 trở về sau (port tay, không gộp mô hình `concat-doc`): tab Phụ đề riêng có biểu tượng, Cài đặt › Chung › "Nhấp chuột di chuyển đầu phát", xem trước toàn màn hình (⌘⇧F), nút "Đầu phát bám dính". Không lấy thẻ "Concat Hub".
 - Đổi tên còn sót sang PAO: bản dịch (tiếng Hàn, Hungary, Croatia, Ba Lan), lời Trợ lý và máy chủ MCP, thông báo của bộ máy, nhật ký và tên tệp nhật ký, thư mục dữ liệu riêng `app.pao.editor` (lần đầu chạy sao từ thư mục của Concat bằng bản nhân bản APFS), chỗ lưu dự án mới không còn gợi ý `~/Desktop/Concat`. Giữ tên Concat có chủ ý: dòng ghi công AGPL, `concat.json` / `concat.lock`, mã hiệu ứng `concat.*`, khoá `concat` trong tệp và trong câu trả lời phiên bản, biến `CONCAT_*`.
 
+**Đã làm thêm (2026-11-29):**
+- `captions_add` (Trợ lý tự gõ phụ đề) theo bảng Phụ đề như `captions_place`: kiểu chữ, cỡ, vị trí, hiệu ứng chữ, công tắc tô từ khoá, trừ khi Trợ lý tự nêu. Đi qua phương thức API mới `captions.add`; nhập SRT trong cửa sổ và Trợ lý dùng chung một hàm dựng phụ đề (`written_cues`).
+- Dừng nhanh hơn: tải model đang treo mạng nhận lệnh Dừng trong khoảng 0,1 giây (kết nối và đọc mạng chạy trên luồng riêng), không còn chờ 30 giây; đảo ngược clip dừng được cả lúc đọc âm thanh vào lẫn lúc ghép hình với tiếng, bỏ tệp dở.
+- Đổi tên nốt: chữ của công cụ dòng lệnh `concat-cli` (PAO API), tên ứng dụng gửi kèm yêu cầu mạng, dòng nhật ký Android (và bài chạy thử Android tìm đúng dòng đó), thông báo của bài chạy thử Trợ lý.
+- Sửa theo vòng soát: trạng thái "đang xem Phụ đề / Âm thanh" của thư viện được xoá cả khi thu về dock hẹp hay bỏ, đổi ô thư viện (thả tệp âm thanh không còn đi nhầm chỗ); bản nháp Trợ lý mở lại thì con trỏ ở cuối; lệnh "nhảy tới Media" lúc không có thư viện trên màn hình được giữ cho thư viện mở sau; trên Windows, liên kết trỏ ngược vào thư mục của Concat không còn làm việc sao chép lặp vô tận.
+
 **Còn hạn chế:**
 - Các nút trong cửa sổ và vùng an toàn chưa có người bấm thử; mọi tính năng chạy thật qua MCP trên bản cài (kèm Whisper large-v3-turbo và giọng Piper thật).
-- Dừng giữa chừng: một lượt tải model đang treo mạng chỉ nhận lệnh dừng sau 30 giây chờ đọc; bước ghép cuối của việc đảo ngược clip không dừng giữa chừng được.
-- `captions_add` (Trợ lý tự gõ phụ đề) vẫn dùng kiểu chữ mặc định.
+- Đảo ngược clip: bước ghi phần cuối tệp (đưa chỉ mục lên đầu tệp, vài giây) không dừng giữa chừng.
 
 **Hoãn:** gộp hẳn upstream từ 0.2.13. Upstream đã xoá `concat-project` và thay bằng `concat-doc` (67 tệp xung đột khi gộp thử); PAO sửa nhiều trên `concat-project`, nên phải chuyển toàn bộ phần của PAO sang mô hình mới. Các tính năng nhìn thấy được của upstream đã port tay ở trên; phần còn lại là tái cấu trúc bên trong (Android, Windows, API chỉ JSON-RPC), làm thành một đợt riêng nếu cần.
 
