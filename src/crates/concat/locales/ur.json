@@ -715,6 +715,8 @@
   "settings.claudeCode": "Where Claude Code is",
   "settings.claudeCodeAuto": "Found by itself",
   "settings.claudeCodeHint": "The claude program the assistant runs. Leave it empty to find it where it installs.",
+  "settings.clickMovesPlayhead": "Click moves the playhead",
+  "settings.clickMovesPlayheadHint": "On, a click anywhere on the timeline moves the playhead there, on a clip or on an empty track. Off, only a click on the ruler moves it, and a click on a clip just selects it.",
   "settings.concat": "PAO {0}",
   "settings.copySystemInformation": "سسٹم کی معلومات کاپی کریں",
   "settings.copyTheToken": "ٹوکن کاپی کریں",

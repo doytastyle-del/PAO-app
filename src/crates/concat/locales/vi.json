@@ -715,6 +715,8 @@
   "settings.claudeCode": "Vị trí Claude Code",
   "settings.claudeCodeAuto": "Tự tìm",
   "settings.claudeCodeHint": "Chương trình claude mà Trợ lý chạy. Để trống để tự tìm ở nơi nó được cài.",
+  "settings.clickMovesPlayhead": "Nhấp chuột di chuyển đầu phát",
+  "settings.clickMovesPlayheadHint": "Khi bật, nhấp vào bất kỳ đâu trên dòng thời gian sẽ đưa đầu phát đến đó, dù là trên một clip hay trên một track trống. Khi tắt, chỉ nhấp vào thước mới di chuyển đầu phát, còn nhấp vào clip thì chỉ chọn clip đó.",
   "settings.concat": "PAO {0}",
   "settings.copySystemInformation": "Sao chép thông tin hệ thống",
   "settings.copyTheToken": "Sao chép mã thông báo",
