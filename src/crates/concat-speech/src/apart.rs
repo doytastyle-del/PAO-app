@@ -17,8 +17,7 @@
 //! starts no worker, keeps it loaded between runs as before.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use concat_core::Halt;
@@ -44,9 +43,6 @@ pub struct Order {
     pub request: TranscribeRequest,
 }
 
-/// Raised by [`cancel`], read by the run in flight.
-static CANCEL: AtomicBool = AtomicBool::new(false);
-
 impl concat_worker::Job for Transcribe {
     const NAME: &'static str = "transcribe";
     type Request = Order;
@@ -58,32 +54,18 @@ impl concat_worker::Job for Transcribe {
             config: order.config,
             data: order.data,
         };
-        let transcriber = Arc::new(Transcriber::new());
-        // The window's cancel reaches the worker as its stop flag; whisper
-        // looks at its own, so the one is handed on to the other.
-        let watch = {
-            let transcriber = Arc::clone(&transcriber);
-            let flag = context.cancel_handle();
-            std::thread::Builder::new()
-                .name("concat transcribe cancel".into())
-                .spawn(move || {
-                    while Arc::strong_count(&transcriber) > 1 {
-                        if flag.load(Ordering::Relaxed) {
-                            transcriber.cancel();
-                            return;
-                        }
-                        std::thread::sleep(Duration::from_millis(100));
-                    }
-                })
-                .ok()
-        };
+        // The window's cancel reaches the worker as its stop flag, and that
+        // flag is the run's own: whisper looks at it as it hears, and one
+        // raised before the run began ends it there. A thread that passed
+        // it on to the transcriber's lost one raised before the run had
+        // claimed the transcriber.
         let report = context.reporter();
-        let heard = transcriber.transcribe(&dirs, &order.request, move |stage| report(&stage));
-        drop(transcriber);
-        if let Some(watch) = watch {
-            let _ = watch.join();
-        }
-        heard
+        Transcriber::new().transcribe_stopped_by(
+            &dirs,
+            &order.request,
+            context.cancel_handle(),
+            move |stage| report(&stage),
+        )
     }
 
     /// whisper reports once per thirty seconds of sound, and on a slow CPU
@@ -96,20 +78,26 @@ impl concat_worker::Job for Transcribe {
 /// The window's side: hears `request` in a worker of `program`, reporting
 /// each stage, and hands back what was heard. `None` when no worker could
 /// be started, and the caller transcribes in its own process.
+///
+/// Stopped by `stop`: a flag the caller made for this run alone and keeps,
+/// raised to cancel it. The worker is told within a tenth of a second of
+/// its being raised - while the worker is still starting, too - and killed
+/// if it does not stop in time. Nothing here lowers it, so a cancel is
+/// never lost to the run it was raised for, nor reaches any other.
 pub fn transcribe(
     program: &Path,
     dirs: &AppDirs,
     request: &TranscribeRequest,
+    stop: &AtomicBool,
     mut progress: impl FnMut(JobStage),
 ) -> Option<Result<Vec<Segment>, Halt>> {
-    CANCEL.store(false, Ordering::Relaxed);
     let order = Order {
         config: dirs.config.clone(),
         data: dirs.data.clone(),
         request: request.clone(),
     };
     let heard =
-        concat_worker::run::<Transcribe>(program, &order, &Policy::once(), &CANCEL, |event| {
+        concat_worker::run::<Transcribe>(program, &order, &Policy::once(), stop, |event| {
             if let Event::Progress(stage) = event {
                 progress(stage);
             }
@@ -122,7 +110,109 @@ pub fn transcribe(
     }))
 }
 
-/// Stops the transcription running in a worker, if one is.
-pub fn cancel() {
-    CANCEL.store(true, Ordering::Relaxed);
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::Ordering;
+    use std::sync::{Arc, Mutex};
+
+    use super::*;
+    use crate::transcribe::tests::{
+        a_clip_under_a_folder_named_cancelled, a_second_of_tone, speech_was_looked_for,
+    };
+
+    /// The order a worker is handed for a second of tone, with a stand-in
+    /// where the model would be - a run gets as far as loading the model,
+    /// which fails - and the folders it is under.
+    fn a_tone_to_hear(tag: &str) -> (PathBuf, AppDirs, Order) {
+        let (scratch, dirs, request) = a_clip_under_a_folder_named_cancelled(tag);
+        a_second_of_tone(&request);
+        let order = Order {
+            config: dirs.config.clone(),
+            data: dirs.data.clone(),
+            request,
+        };
+        (scratch, dirs, order)
+    }
+
+    /// The job as its worker runs it, on the flag the worker is handed:
+    /// raised before the run began - the window's cancel landing as the
+    /// worker started - it ends the run before anything is read.
+    #[test]
+    fn a_worker_told_to_stop_as_it_starts_reads_nothing() {
+        let (scratch, _, order) = a_tone_to_hear("apart-starting");
+        let said = Arc::new(Mutex::new(Vec::new()));
+        let into = Arc::clone(&said);
+        let stopped = concat_worker::run_here::<Transcribe>(
+            order,
+            Arc::new(AtomicBool::new(true)),
+            move |stage| {
+                into.lock().expect("the reports").push(*stage);
+            },
+        );
+        assert_eq!(stopped, Err(Halt::Cancelled));
+        assert!(
+            said.lock().expect("the reports").is_empty(),
+            "nothing was read"
+        );
+        let _ = std::fs::remove_dir_all(&scratch);
+    }
+
+    /// Raised as the run reads, the worker's flag stops it at its next
+    /// look, once the sound is in - before the speech is looked for, let
+    /// alone the model loaded - and not after a thread watching the flag
+    /// has got round to passing it on.
+    #[test]
+    fn a_worker_told_to_stop_as_it_reads_loads_no_model() {
+        let (scratch, dirs, order) = a_tone_to_hear("apart-reading");
+        let stop = Arc::new(AtomicBool::new(false));
+        let said = Arc::new(Mutex::new(Vec::new()));
+        let (stopper, into) = (Arc::clone(&stop), Arc::clone(&said));
+        let stopped = concat_worker::run_here::<Transcribe>(order, stop, move |stage| {
+            into.lock().expect("the reports").push(*stage);
+            if *stage == JobStage::Reading {
+                stopper.store(true, Ordering::Relaxed);
+            }
+        });
+        assert_eq!(stopped, Err(Halt::Cancelled));
+        assert_eq!(
+            *said.lock().expect("the reports"),
+            [JobStage::Reading],
+            "no load was begun"
+        );
+        assert!(
+            !speech_was_looked_for(&dirs),
+            "nor was the speech looked for"
+        );
+        let _ = std::fs::remove_dir_all(&scratch);
+    }
+
+    /// Left alone, the worker's run reports each stage it reaches and ends
+    /// as the run does: here the stand-in model will not load, and that is
+    /// what it hands back.
+    #[test]
+    fn a_worker_left_alone_reports_as_it_goes_and_says_how_it_ended() {
+        let (scratch, dirs, order) = a_tone_to_hear("apart-alone");
+        let said = Arc::new(Mutex::new(Vec::new()));
+        let into = Arc::clone(&said);
+        let ended = concat_worker::run_here::<Transcribe>(
+            order,
+            Arc::new(AtomicBool::new(false)),
+            move |stage| {
+                into.lock().expect("the reports").push(*stage);
+            },
+        );
+        let failed = ended.expect_err("a stand-in is no model");
+        assert!(
+            failed
+                .failure()
+                .is_some_and(|why| why.contains("could not load the model")),
+            "{failed:?}"
+        );
+        assert_eq!(
+            *said.lock().expect("the reports"),
+            [JobStage::Reading, JobStage::Loading]
+        );
+        assert!(speech_was_looked_for(&dirs), "the speech was looked for");
+        let _ = std::fs::remove_dir_all(&scratch);
+    }
 }

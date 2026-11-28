@@ -1426,11 +1426,11 @@ impl Transcriber {
             lines
         })
     }
-    /// Asks the running transcription to stop at its next check.
+    /// Asks the running transcription to stop at its next check. One in a
+    /// worker of the window's is not this gate's: it stops by the flag it
+    /// was handed (see [`crate::apart::transcribe`]).
     pub fn cancel(&self) {
         self.gate.cancel();
-        // And one in a worker of the window's, which this gate does not see.
-        crate::apart::cancel();
     }
 
     /// Asks the transcription running through this gate, in this process,
@@ -1439,14 +1439,6 @@ impl Transcriber {
     /// window's captions running.
     pub fn cancel_in_process(&self) {
         self.gate.cancel();
-    }
-
-    /// Asks the transcription running in a worker of the window's to stop,
-    /// and not one running through this gate in this process: how the
-    /// window stops its captions' run there, and leaves running an API's
-    /// that shares the transcriber.
-    pub fn cancel_worker(&self) {
-        crate::apart::cancel();
     }
 
     /// Whether a transcription is running.
@@ -1670,7 +1662,7 @@ fn drop_repeats(lines: Vec<Segment>) -> Vec<Segment> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// Prints the captions a downloaded model makes of a file, for timing
@@ -1801,9 +1793,12 @@ mod tests {
     /// A folder of its own with a file standing where the first model of
     /// the table would be, and a request for a clip under a folder named
     /// `cancelled` in it: enough for a run to get as far as reading the
-    /// clip's sound, which is as far as these tests take one. The stand-in
-    /// is never opened as a model.
-    fn a_clip_under_a_folder_named_cancelled(tag: &str) -> (PathBuf, AppDirs, TranscribeRequest) {
+    /// clip's sound and, given one ([`a_second_of_tone`]), as far as
+    /// loading the model - where the stand-in fails, which is as far as
+    /// these tests take one.
+    pub(crate) fn a_clip_under_a_folder_named_cancelled(
+        tag: &str,
+    ) -> (PathBuf, AppDirs, TranscribeRequest) {
         let scratch =
             std::env::temp_dir().join(format!("concat-whisper-halt-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&scratch);
@@ -1828,6 +1823,25 @@ mod tests {
             language: None,
         };
         (scratch, dirs, request)
+    }
+
+    /// A second of a tone where `request` looks for its clip: sound to
+    /// read, too loud to be taken for silence, so whisper is asked for it.
+    pub(crate) fn a_second_of_tone(request: &TranscribeRequest) {
+        let tone: Vec<f32> = (0..SAMPLE_RATE)
+            .map(|index| (index as f32 * 0.05).sin() * 0.25)
+            .collect();
+        std::fs::write(&request.path, crate::tts::wav_bytes(&tone, SAMPLE_RATE)).expect("the clip");
+    }
+
+    /// Whether a run under `dirs` looked for the speech in its sound: the
+    /// voice detector is written beside the models the first time it is
+    /// wanted (`vad_model`).
+    pub(crate) fn speech_was_looked_for(dirs: &AppDirs) -> bool {
+        models_dir(dirs)
+            .expect("the models folder")
+            .join("ggml-silero-v6.2.0.bin")
+            .is_file()
     }
 
     #[test]
