@@ -150,7 +150,7 @@ impl Bench {
                 let name = entry.file_name().to_string_lossy().into_owned();
                 if entry.path().is_dir() {
                     folders.push(entry.path());
-                } else if name.starts_with('.') && name.contains(".concat-") {
+                } else if name.starts_with('.') && name.contains(".pao-") {
                     found.push(name);
                 }
             }

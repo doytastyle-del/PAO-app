@@ -508,7 +508,7 @@ fn unity() -> f64 {
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportRequest {
-    /// The file to write. Siblings named `.{stem}.concat-*` are used as
+    /// The file to write. Siblings named `.{stem}.pao-*` are used as
     /// scratch during the render and removed afterwards.
     pub output: String,
     /// Output frame width in pixels.
@@ -1159,7 +1159,7 @@ pub fn render_on(
     // filesystem, then clean up whatever we made.
     let stem = output
         .file_stem()
-        .map_or_else(|| "concat".into(), |s| s.to_string_lossy());
+        .map_or_else(|| "pao".into(), |s| s.to_string_lossy());
     let directory = output.parent().unwrap_or(Path::new("."));
     // The folder the file goes in is made when it is not there. A phone's
     // Movies folder under the app's own files does not exist until the
@@ -1178,7 +1178,7 @@ pub fn render_on(
     // takes the AAC an MP4 does.
     let container = request.codec.container();
     let sound_container = if container == "webm" { "webm" } else { "m4a" };
-    let silent = directory.join(format!(".{stem}.concat-video.{container}"));
+    let silent = directory.join(format!(".{stem}.pao-video.{container}"));
     // Written in parts when whoever flattened the edit can say what it
     // is, so an export that stops is taken up where it stopped.
     let plan = request.resume.as_ref().map(|resume| parts::Plan {
@@ -1198,8 +1198,8 @@ pub fn render_on(
         ),
         stop_after: resume.stop_after,
     });
-    let mixed = directory.join(format!(".{stem}.concat-audio.{sound_container}"));
-    let muxed = directory.join(format!(".{stem}.concat-muxed.{container}"));
+    let mixed = directory.join(format!(".{stem}.pao-audio.{sound_container}"));
+    let muxed = directory.join(format!(".{stem}.pao-muxed.{container}"));
 
     // The export's one line, written when it ends however it ends: done,
     // cancelled or failed, with where its time went (see `Spent`). It is
@@ -5320,7 +5320,7 @@ mod tests {
             let leftovers: Vec<_> = std::fs::read_dir(&dir)
                 .expect("lists")
                 .filter_map(|entry| entry.ok())
-                .filter(|entry| entry.file_name().to_string_lossy().contains(".concat-"))
+                .filter(|entry| entry.file_name().to_string_lossy().contains(".pao-"))
                 .collect();
             assert!(leftovers.is_empty(), "scratch files are removed");
         }

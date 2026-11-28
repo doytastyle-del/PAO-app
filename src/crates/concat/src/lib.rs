@@ -3437,7 +3437,7 @@ pub(crate) fn add_pane(state: &mut Studio, kind: PaneKind) {
 const EXPORT_PATIENCE: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Ends what is still rendering before the process goes, so a quit in the
-/// middle of an export leaves no half-written `.{name}.concat-*` file
+/// middle of an export leaves no half-written `.{name}.pao-*` file
 /// beside the output: the window's export is cancelled, and the API's
 /// server is stopped - its jobs cancelled, the caller of each told
 /// `export.failed`, the callers hung up (#431). A render stops at its next
