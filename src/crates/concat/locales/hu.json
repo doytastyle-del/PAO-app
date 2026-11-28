@@ -137,6 +137,8 @@
   "captions.exportedCaptions": "{0} felirat kiírva ide: {1}",
   "captions.generateCaptions": "Feliratok készítése",
   "captions.importSrt": "SRT importálása…",
+  "captions.keywords": "Colour sales keywords",
+  "captions.keywordsHint": "For example: sale, freeship, 199k, 50%",
   "captions.language": "Nyelv",
   "captions.length": "Length",
   "captions.lengthLine": "Whole line",

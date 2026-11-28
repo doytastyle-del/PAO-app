@@ -137,6 +137,8 @@
   "captions.exportedCaptions": "{0} subtitr {1} faylına yazıldı",
   "captions.generateCaptions": "Subtitrlər yarat",
   "captions.importSrt": "SRT idxal et…",
+  "captions.keywords": "Colour sales keywords",
+  "captions.keywordsHint": "For example: sale, freeship, 199k, 50%",
   "captions.language": "Dil",
   "captions.length": "Length",
   "captions.lengthLine": "Whole line",

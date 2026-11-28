@@ -1410,6 +1410,7 @@ dependencies = [
  "concat-vision",
  "concat-worker",
  "cpal",
+ "icu_normalizer",
  "libc",
  "log",
  "memmap2",

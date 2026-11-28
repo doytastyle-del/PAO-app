@@ -137,6 +137,8 @@
   "captions.exportedCaptions": "{0} ondertitels geschreven naar {1}",
   "captions.generateCaptions": "Ondertitels genereren",
   "captions.importSrt": "SRT importeren…",
+  "captions.keywords": "Colour sales keywords",
+  "captions.keywordsHint": "For example: sale, freeship, 199k, 50%",
   "captions.language": "Taal",
   "captions.length": "Length",
   "captions.lengthLine": "Whole line",

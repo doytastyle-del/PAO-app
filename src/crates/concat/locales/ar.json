@@ -137,6 +137,8 @@
   "captions.exportedCaptions": "تمت كتابة {0} من التسميات التوضيحية إلى {1}",
   "captions.generateCaptions": "إنشاء تسميات توضيحية",
   "captions.importSrt": "استيراد SRT…",
+  "captions.keywords": "Colour sales keywords",
+  "captions.keywordsHint": "For example: sale, freeship, 199k, 50%",
   "captions.language": "اللغة",
   "captions.length": "Length",
   "captions.lengthLine": "Whole line",

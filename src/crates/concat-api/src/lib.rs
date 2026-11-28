@@ -1649,7 +1649,7 @@ impl Api {
             .collect();
         let look = (offset, font_size);
         let style = caption_look(look, None).style;
-        let cues = heard_cues(&heard, start, speed, length, effect, &style);
+        let cues = heard_cues(&heard, start, speed, length, effect, &style, false);
         let Some(command) = place_captions(cues, look, None) else {
             return Err(ApiError::invalid("there are no words to place"));
         };

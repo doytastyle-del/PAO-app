@@ -137,6 +137,8 @@
   "captions.exportedCaptions": "{0} 件の字幕を {1} に書き出しました",
   "captions.generateCaptions": "字幕を生成",
   "captions.importSrt": "SRT を読み込む…",
+  "captions.keywords": "Colour sales keywords",
+  "captions.keywordsHint": "For example: sale, freeship, 199k, 50%",
   "captions.language": "言語",
   "captions.length": "Length",
   "captions.lengthLine": "Whole line",

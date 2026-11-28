@@ -137,6 +137,8 @@
   "captions.exportedCaptions": "{0} کیپشن {1} میں لکھے گئے",
   "captions.generateCaptions": "کیپشن بنائیں",
   "captions.importSrt": "SRT امپورٹ کریں…",
+  "captions.keywords": "Colour sales keywords",
+  "captions.keywordsHint": "For example: sale, freeship, 199k, 50%",
   "captions.language": "زبان",
   "captions.length": "Length",
   "captions.lengthLine": "Whole line",

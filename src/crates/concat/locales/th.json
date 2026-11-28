@@ -137,6 +137,8 @@
   "captions.exportedCaptions": "เขียนคำบรรยาย {0} รายการไปที่ {1} แล้ว",
   "captions.generateCaptions": "สร้างคำบรรยาย",
   "captions.importSrt": "นำเข้า SRT…",
+  "captions.keywords": "Colour sales keywords",
+  "captions.keywordsHint": "For example: sale, freeship, 199k, 50%",
   "captions.language": "ภาษา",
   "captions.length": "Length",
   "captions.lengthLine": "Whole line",

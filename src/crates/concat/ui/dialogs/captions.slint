@@ -9,6 +9,7 @@ import { Button, CopyChip, DialogRow, DialogSection, Modal, Progress } from "../
 import { SegmentedControl } from "../primitives/segmented-control.slint";
 import { Select } from "../primitives/select.slint";
 import { StylePicker, TextPresetData } from "../inspector/style-picker.slint";
+import { Switch } from "../inspector/controls.slint";
 
 /// The captions' look: a text preset, searched for in the list the Text
 /// page's Styles and Languages draw from. A global, as the font picker's
@@ -73,6 +74,9 @@ export struct CaptionsSheetData {
     /// 1 the word being said lit, 2 every word said so far lit, 3 a box
     /// behind the word being said, 4 the words coming in one by one.
     effect: int,
+    /// Each caption's sales words and prices picked out in a colour of
+    /// their own.
+    keywords: bool,
     running: bool,
     /// 0..1: where the transcription surely is.
     progress: float,
@@ -111,6 +115,7 @@ export component CaptionsForm inherits VerticalLayout {
     callback size-changed(index: int);
     callback length-changed(index: int);
     callback effect-changed(index: int);
+    callback keywords-toggled(on: bool);
     callback begin();
     callback cancel();
     callback import-srt();
@@ -299,6 +304,38 @@ export component CaptionsForm inherits VerticalLayout {
                 }
             }
 
+            // Sales words and prices in a colour of their own, as sellers
+            // caption their videos: "giảm giá", "freeship", 199k, 50%. The
+            // words under the switch say which, so nobody has to guess.
+            DialogRow {
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+
+                    Text {
+                        text: I18n.t("captions.keywords");
+                        color: Theme.fg-muted;
+                        font-size: Theme.fs;
+                        wrap: word-wrap;
+                    }
+
+                    Text {
+                        text: I18n.t("captions.keywordsHint");
+                        color: Theme.fg-dim;
+                        font-size: Theme.fs-sm;
+                        wrap: word-wrap;
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    Switch {
+                        checked: root.data.keywords;
+                        toggled(on) => { root.keywords-toggled(on); }
+                    }
+                }
+            }
+
             Text {
                 text: root.from-voice
                     ? I18n.t("captions.oneTitlePerPhrase")
@@ -450,6 +487,7 @@ export component CaptionsDialog inherits Modal {
     callback size-changed(index: int);
     callback length-changed(index: int);
     callback effect-changed(index: int);
+    callback keywords-toggled(on: bool);
     callback begin();
     callback cancel();
     callback import-srt();
@@ -474,6 +512,7 @@ export component CaptionsDialog inherits Modal {
         size-changed(index) => { root.size-changed(index); }
         length-changed(index) => { root.length-changed(index); }
         effect-changed(index) => { root.effect-changed(index); }
+        keywords-toggled(on) => { root.keywords-toggled(on); }
         begin => { root.begin(); }
         cancel => { root.cancel(); }
         import-srt => { root.import-srt(); }

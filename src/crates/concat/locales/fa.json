@@ -137,6 +137,8 @@
   "captions.exportedCaptions": "{0} زیرنویس در {1} نوشته شد",
   "captions.generateCaptions": "ساخت زیرنویس‌ها",
   "captions.importSrt": "وارد کردن SRT…",
+  "captions.keywords": "Colour sales keywords",
+  "captions.keywordsHint": "For example: sale, freeship, 199k, 50%",
   "captions.language": "زبان",
   "captions.length": "Length",
   "captions.lengthLine": "Whole line",

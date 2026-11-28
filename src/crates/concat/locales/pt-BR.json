@@ -137,6 +137,8 @@
   "captions.exportedCaptions": "{0} legendas gravadas em {1}",
   "captions.generateCaptions": "Gerar legendas",
   "captions.importSrt": "Importar SRT…",
+  "captions.keywords": "Colour sales keywords",
+  "captions.keywordsHint": "For example: sale, freeship, 199k, 50%",
   "captions.language": "Idioma",
   "captions.length": "Length",
   "captions.lengthLine": "Whole line",

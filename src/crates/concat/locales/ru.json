@@ -137,6 +137,8 @@
   "captions.exportedCaptions": "Субтитры ({0}) записаны в {1}",
   "captions.generateCaptions": "Создать субтитры",
   "captions.importSrt": "Импорт SRT…",
+  "captions.keywords": "Colour sales keywords",
+  "captions.keywordsHint": "For example: sale, freeship, 199k, 50%",
   "captions.language": "Язык",
   "captions.length": "Length",
   "captions.lengthLine": "Whole line",

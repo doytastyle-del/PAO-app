@@ -137,6 +137,8 @@
   "captions.exportedCaptions": "Zapisano {0} titlova u {1}",
   "captions.generateCaptions": "Generiraj titlove",
   "captions.importSrt": "Uvezi SRT…",
+  "captions.keywords": "Colour sales keywords",
+  "captions.keywordsHint": "For example: sale, freeship, 199k, 50%",
   "captions.language": "Jezik",
   "captions.length": "Length",
   "captions.lengthLine": "Whole line",

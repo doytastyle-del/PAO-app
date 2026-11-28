@@ -343,6 +343,11 @@ pub struct CaptionCue {
     /// absent, as in every document and call written before.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub effects: Vec<AppliedFilter>,
+    /// Words of `text` in a look of their own - a sales word or a price
+    /// picked out in a colour - counted in its characters, as a title's
+    /// runs are. None when absent, as in every call written before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub runs: Vec<TextRun>,
 }
 
 /// One applied audio filter or video effect: a catalogue id plus whatever

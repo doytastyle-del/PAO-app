@@ -137,6 +137,8 @@
   "captions.exportedCaptions": "{0}টি ক্যাপশন {1}-এ লেখা হয়েছে",
   "captions.generateCaptions": "ক্যাপশন তৈরি করুন",
   "captions.importSrt": "SRT ইমপোর্ট…",
+  "captions.keywords": "Colour sales keywords",
+  "captions.keywordsHint": "For example: sale, freeship, 199k, 50%",
   "captions.language": "ভাষা",
   "captions.length": "Length",
   "captions.lengthLine": "Whole line",

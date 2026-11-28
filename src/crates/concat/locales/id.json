@@ -137,6 +137,8 @@
   "captions.exportedCaptions": "{0} subtitel ditulis ke {1}",
   "captions.generateCaptions": "Buat subtitel",
   "captions.importSrt": "Impor SRT…",
+  "captions.keywords": "Colour sales keywords",
+  "captions.keywordsHint": "For example: sale, freeship, 199k, 50%",
   "captions.language": "Bahasa",
   "captions.length": "Length",
   "captions.lengthLine": "Whole line",

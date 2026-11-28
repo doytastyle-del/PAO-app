@@ -91,7 +91,10 @@ impl Length {
 /// `length` asks, each where it was said and never shorter than a word can
 /// be read, carrying `effect` keyed to when each of its words is said, in
 /// `look` - the caption lane's style, which a highlight's colour is suited
-/// to. Stretches with no words are left out.
+/// to - and, while `keywords` is on, its sales words and prices picked out
+/// (see [`sales_words_across`]): found in the whole stretch, so a phrase
+/// Length cuts in two is picked out in both captions. Stretches with no
+/// words are left out.
 pub fn heard_cues(
     heard: &[Heard],
     clip_start: f64,
@@ -99,6 +102,7 @@ pub fn heard_cues(
     length: Length,
     effect: WordEffect,
     look: &TextStyle,
+    keywords: bool,
 ) -> Vec<CaptionCue> {
     let speed = if speed > 0.0 { speed } else { 1.0 };
     let on_timeline = |seconds: f64| clip_start + seconds / speed;
@@ -106,11 +110,18 @@ pub fn heard_cues(
         .iter()
         .filter(|stretch| !stretch.text.trim().is_empty())
         .flat_map(|stretch| {
-            caption_runs(stretch, length)
-                .into_iter()
+            let runs = caption_runs(stretch, length);
+            let found = if keywords {
+                let texts: Vec<&str> = runs.iter().map(|run| run.text.as_str()).collect();
+                sales_words_across(&texts)
+            } else {
+                vec![Vec::new(); runs.len()]
+            };
+            runs.into_iter()
                 .zip(caption_groups(stretch, length))
+                .zip(found)
         })
-        .map(|(run, words)| {
+        .map(|((run, words), found)| {
             let start = on_timeline(run.start);
             let duration = ((run.end - run.start) / speed).max(SHORTEST);
             let said: Vec<SaidWord> = words
@@ -120,12 +131,15 @@ pub fn heard_cues(
                     text: word.text,
                 })
                 .collect();
+            let effects: Vec<AppliedFilter> =
+                word_effect(effect, look, &run.text, &said, start, duration)
+                    .into_iter()
+                    .collect();
             CaptionCue {
                 start,
                 duration,
-                effects: word_effect(effect, look, &run.text, &said, start, duration)
-                    .into_iter()
-                    .collect(),
+                runs: sales_word_runs(look, &effects, &found),
+                effects,
                 text: run.text,
             }
         })
@@ -525,6 +539,364 @@ pub fn place_captions(
     })
 }
 
+/// What a seller has stand out in a caption, written as [`sales_words`]
+/// reads a caption: in lower case, each letter and its marks one
+/// character, one space between words. Matched whole and in any case.
+const SALES_WORDS: &[&str] = &[
+    // A price cut.
+    "giảm giá",
+    "giá sốc",
+    "giá rẻ",
+    "giá tốt",
+    "đồng giá",
+    "xả kho",
+    "sale",
+    "flash sale",
+    "khuyến mãi",
+    "khuyến mại",
+    "ưu đãi",
+    "voucher",
+    "combo",
+    // Something for nothing.
+    "miễn phí",
+    "freeship",
+    "free ship",
+    "quà tặng",
+    "tặng kèm",
+    "hoàn tiền",
+    // A hurry.
+    "chỉ hôm nay",
+    "hôm nay",
+    "duy nhất",
+    // The call.
+    "mua ngay",
+    "đặt hàng",
+    "đặt ngay",
+    // Trust.
+    "chính hãng",
+    "bảo hành",
+    "giao nhanh",
+    "độc quyền",
+];
+
+/// Thousands and millions after an amount, written as [`SALES_WORDS`] are:
+/// "199k", "1,5tr", "2 triệu", "150 nghìn".
+const SCALES: [&str; 5] = ["k", "tr", "triệu", "nghìn", "ngàn"];
+
+/// Currency marks after an amount: "1.290.000đ", "99.000 VNĐ".
+const CURRENCIES: [&str; 4] = ["đ", "₫", "vnđ", "vnd"];
+
+/// The currency written out, which counts only after an amount that is
+/// plainly money - grouped in thousands, four digits or more, or after one
+/// of [`SCALES`] - since "2 đồng hồ" is two clocks.
+const DONG: &str = "đồng";
+
+/// Per cent written out: "50 phần trăm".
+const PER_CENT: &str = "phần trăm";
+
+/// The stretches of a caption's `text` a seller has stand out, in order and
+/// apart, as the characters they run over - characters, as a title's runs
+/// count them, not bytes: the sales words ("giảm giá", "freeship", "mua
+/// ngay"), and prices, percentages and multiples ("199k", "1.290.000đ",
+/// "1,5tr", "50%", "-30%", "x2").
+///
+/// A word is found whole, never inside another - "sale" is not found in
+/// "wholesale" - in any case, and however its letters were typed: "GIẢM
+/// GIÁ", and "giảm giá" with each mark typed after its letter, are the
+/// words "giảm giá". A word's marks are part of it, so "giam gia" is not
+/// "giảm giá". A number with nothing after it to say what it counts is
+/// left alone.
+pub fn sales_words(text: &str) -> Vec<std::ops::Range<usize>> {
+    let letters = letters(text);
+    let count = text.chars().count();
+    let char_at = |index: usize| letters.get(index).map_or(count, |letter| letter.at);
+    let mut found: Vec<std::ops::Range<usize>> = Vec::new();
+    for at in 0..letters.len() {
+        if at > 0 && letters[at - 1].in_word() {
+            continue;
+        }
+        let longest = SALES_WORDS
+            .iter()
+            .filter_map(|phrase| phrase_at(&letters, at, phrase))
+            .chain(figure_at(&letters, at))
+            .max();
+        let Some(end) = longest else {
+            continue;
+        };
+        let (start, end) = (char_at(at), char_at(end));
+        match found.last_mut() {
+            // "giảm giá sốc": two that overlap are one stretch.
+            Some(last) if start < last.end => last.end = last.end.max(end),
+            _ => found.push(start..end),
+        }
+    }
+    found
+}
+
+/// [`sales_words`] for captions cut in order from one line, each holding
+/// the next of its words, a space apart in the line - a voice's line as
+/// Length shares it out, a script's sentence as it wraps - found in the
+/// whole line, so a phrase cut between two captions is picked out in both:
+/// "Giảm" | "giá" as much as "Giảm giá". For each caption, the stretches it
+/// holds, or the parts of them, counted in its own characters.
+pub fn sales_words_across(captions: &[&str]) -> Vec<Vec<std::ops::Range<usize>>> {
+    let found = sales_words(&captions.join(" "));
+    let mut start = 0;
+    captions
+        .iter()
+        .map(|caption| {
+            let end = start + caption.chars().count();
+            let held = found
+                .iter()
+                .map(|stretch| stretch.start.max(start)..stretch.end.min(end))
+                .filter(|held| !held.is_empty())
+                .map(|held| held.start - start..held.end - start)
+                .collect();
+            start = end + 1;
+            held
+        })
+        .collect()
+}
+
+/// The runs that pick out `found`, stretches of a caption's text (see
+/// [`sales_words`] and [`sales_words_across`]), on a caption in `look`
+/// carrying `effects` (see [`word_effect`]): each in the accent
+/// `concat_project::word_look::accent` gives - a colour apart from the
+/// caption's own and from what lights its words as they are said, on its
+/// letters or, where a highlight lights only the dark fill inside an
+/// outline, on the outline - and heavier where the look is not bold
+/// already. None when nothing was found.
+pub fn sales_word_runs(
+    look: &TextStyle,
+    effects: &[AppliedFilter],
+    found: &[std::ops::Range<usize>],
+) -> Vec<concat_project::model::TextRun> {
+    if found.is_empty() {
+        return Vec::new();
+    }
+    let style = concat_project::word_look::accent(look, effects);
+    found
+        .iter()
+        .map(|range| concat_project::model::TextRun {
+            start: range.start,
+            end: range.end,
+            style: style.clone(),
+        })
+        .collect()
+}
+
+/// One letter of a caption as [`sales_words`] reads it: a character and
+/// the marks typed after it, in lower case and composed - "Ả", "ả", and an
+/// "a" with a hook above typed after it are one letter - and the character
+/// of the text it starts at.
+struct Letter {
+    folded: String,
+    at: usize,
+}
+
+impl Letter {
+    /// Whether the letter is `ch` and nothing more.
+    fn is(&self, ch: char) -> bool {
+        let mut chars = self.folded.chars();
+        chars.next() == Some(ch) && chars.next().is_none()
+    }
+
+    /// Whether the letter belongs to a word: a letter of any alphabet, or
+    /// a digit.
+    fn in_word(&self) -> bool {
+        self.folded
+            .chars()
+            .next()
+            .is_some_and(char::is_alphanumeric)
+    }
+
+    /// Whether the letter is a space of any kind, a line break among them.
+    fn is_space(&self) -> bool {
+        self.folded.chars().next().is_some_and(char::is_whitespace)
+    }
+
+    /// Whether the letter is a digit, 0 to 9.
+    fn is_digit(&self) -> bool {
+        self.folded.len() == 1 && self.folded.as_bytes()[0].is_ascii_digit()
+    }
+}
+
+/// Whether `ch` is a mark typed after the letter it sits on: the tones,
+/// hats, breves and horns of Vietnamese written apart from their letters,
+/// as some keyboards and subtitle files write them.
+fn is_mark(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{300}'..='\u{36f}'
+            | '\u{1ab0}'..='\u{1aff}'
+            | '\u{1dc0}'..='\u{1dff}'
+            | '\u{20d0}'..='\u{20ff}'
+            | '\u{fe20}'..='\u{fe2f}'
+    )
+}
+
+/// `text` as [`Letter`]s.
+fn letters(text: &str) -> Vec<Letter> {
+    let nfc = icu_normalizer::ComposingNormalizerBorrowed::new_nfc();
+    let fold = |typed: &str| nfc.normalize(&typed.to_lowercase()).into_owned();
+    let mut letters = Vec::new();
+    let mut typed = String::new();
+    let mut at = 0;
+    for (index, ch) in text.chars().enumerate() {
+        if !is_mark(ch) && !typed.is_empty() {
+            letters.push(Letter {
+                folded: fold(&typed),
+                at,
+            });
+            typed.clear();
+        }
+        if typed.is_empty() {
+            at = index;
+        }
+        typed.push(ch);
+    }
+    if !typed.is_empty() {
+        letters.push(Letter {
+            folded: fold(&typed),
+            at,
+        });
+    }
+    letters
+}
+
+/// Where `word` ends if its letters are read at `at`, one for one.
+fn read(letters: &[Letter], at: usize, word: &str) -> Option<usize> {
+    let mut end = at;
+    for ch in word.chars() {
+        if !letters.get(end)?.is(ch) {
+            return None;
+        }
+        end += 1;
+    }
+    Some(end)
+}
+
+/// `end`, when a word read up to it ends there whole: no letter or digit
+/// straight after.
+fn whole(letters: &[Letter], end: usize) -> Option<usize> {
+    (!letters.get(end).is_some_and(Letter::in_word)).then_some(end)
+}
+
+/// Where `phrase` ends if it is read whole at `at`: its words letter for
+/// letter, with spaces or a hyphen between them - "free ship",
+/// "flash-sale".
+fn phrase_at(letters: &[Letter], at: usize, phrase: &str) -> Option<usize> {
+    let mut end = at;
+    for (index, word) in phrase.split(' ').enumerate() {
+        if index > 0 {
+            end = gap(letters, end)?;
+        }
+        end = read(letters, end, word)?;
+    }
+    whole(letters, end)
+}
+
+/// Past what parts two words of a phrase at `at`: spaces, or a hyphen.
+fn gap(letters: &[Letter], at: usize) -> Option<usize> {
+    if letters.get(at)?.is('-') {
+        return Some(at + 1);
+    }
+    let spaces = letters[at..]
+        .iter()
+        .take_while(|letter| letter.is_space())
+        .count();
+    (spaces > 0).then_some(at + spaces)
+}
+
+/// How many digits are read from `at` on.
+fn digits(letters: &[Letter], at: usize) -> usize {
+    letters.get(at..).map_or(0, |rest| {
+        rest.iter().take_while(|letter| letter.is_digit()).count()
+    })
+}
+
+/// `at`, or one past it when a space is there: what may part an amount
+/// from the word that says what it counts.
+fn past_a_space(letters: &[Letter], at: usize) -> usize {
+    at + usize::from(letters.get(at).is_some_and(Letter::is_space))
+}
+
+/// Where a price, a percentage or a multiple read at `at` ends: "199k",
+/// "1.290.000đ", "1,5tr", "2 triệu đồng", "50%", "-30%", "10-50%", "x2".
+fn figure_at(letters: &[Letter], at: usize) -> Option<usize> {
+    let first = letters.get(at)?;
+    if first.is('x') || first.is('×') {
+        let count = digits(letters, at + 1);
+        return whole(letters, at + 1 + count).filter(|_| count > 0);
+    }
+    let signed = first.is('-') || first.is('−') || first.is('+');
+    let (mut end, money) = amount(letters, at + usize::from(signed))?;
+    // A span between two: "10-50%".
+    if letters
+        .get(end)
+        .is_some_and(|letter| letter.is('-') || letter.is('–'))
+        && let Some((past, _)) = amount(letters, end + 1)
+    {
+        end = past;
+    }
+    unit(letters, end, money)
+}
+
+/// The number read at `at` - digits, and more after each "." or "," among
+/// them: "1.290.000", "1,5" - where it ends, and whether it is plainly
+/// money: grouped in thousands, or four digits or more.
+fn amount(letters: &[Letter], at: usize) -> Option<(usize, bool)> {
+    let lead = digits(letters, at);
+    if lead == 0 {
+        return None;
+    }
+    let mut end = at + lead;
+    let mut money = lead >= 4;
+    while letters
+        .get(end)
+        .is_some_and(|letter| letter.is('.') || letter.is(','))
+    {
+        let group = digits(letters, end + 1);
+        if group == 0 {
+            break;
+        }
+        money |= group == 3;
+        end += 1 + group;
+    }
+    Some((end, money))
+}
+
+/// Where what an amount counts ends, read at `at` straight after the
+/// amount or a space on: "%" or "phần trăm"; a currency; or thousands or
+/// millions, the rest of the amount after them ("1tr5") and the currency
+/// after that ("2 triệu đồng"). None when nothing there says what it
+/// counts.
+fn unit(letters: &[Letter], at: usize, money: bool) -> Option<usize> {
+    let start = past_a_space(letters, at);
+    if letters.get(start)?.is('%') {
+        return Some(start + 1);
+    }
+    if let Some(end) =
+        phrase_at(letters, start, PER_CENT).or_else(|| currency(letters, start, money))
+    {
+        return Some(end);
+    }
+    let end = SCALES.iter().find_map(|scale| {
+        let end = read(letters, start, scale)?;
+        whole(letters, end + digits(letters, end))
+    })?;
+    Some(currency(letters, past_a_space(letters, end), true).unwrap_or(end))
+}
+
+/// Where a currency read whole at `at` ends: one of [`CURRENCIES`], or
+/// [`DONG`] after an amount that is plainly `money`.
+fn currency(letters: &[Letter], at: usize, money: bool) -> Option<usize> {
+    CURRENCIES
+        .iter()
+        .chain(money.then_some(&DONG))
+        .find_map(|mark| phrase_at(letters, at, mark))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -547,6 +919,7 @@ mod tests {
             Length::Line,
             WordEffect::None,
             &TextStyle::default(),
+            false,
         )
     }
 
@@ -686,6 +1059,7 @@ mod tests {
             Length::Short,
             WordEffect::Karaoke,
             &look,
+            false,
         );
         assert_eq!(cues.len(), 1);
         assert_eq!(
@@ -699,7 +1073,15 @@ mod tests {
             [(0.0, 1.0), (0.25, 2.0), (1.0, 3.0)]
         );
 
-        let words = heard_cues(&[said], 10.0, 2.0, Length::Word, WordEffect::None, &look);
+        let words = heard_cues(
+            &[said],
+            10.0,
+            2.0,
+            Length::Word,
+            WordEffect::None,
+            &look,
+            false,
+        );
         let texts: Vec<(f64, &str)> = words
             .iter()
             .map(|cue| (cue.start, cue.text.as_str()))
@@ -1068,12 +1450,14 @@ mod tests {
                 duration: 2.0,
                 text: "một hai".to_owned(),
                 effects: vec![effect.clone()],
+                runs: Vec::new(),
             },
             CaptionCue {
                 start: 1.5,
                 duration: 1.0,
                 text: "ba".to_owned(),
                 effects: Vec::new(),
+                runs: Vec::new(),
             },
         ];
         let mut editor = concat_project::Editor::new();
@@ -1112,6 +1496,286 @@ mod tests {
         assert!(placed[1].video_effects.is_empty());
     }
 
+    /// What `sales_words` finds in `text`, as the text it runs over.
+    fn found(text: &str) -> Vec<String> {
+        sales_words(text)
+            .into_iter()
+            .map(|range| text.chars().skip(range.start).take(range.len()).collect())
+            .collect()
+    }
+
+    /// Sales words are found whole and in any case, never inside another
+    /// word; two that overlap are found as one stretch.
+    #[test]
+    fn sales_words_are_found_whole_in_any_case() {
+        assert_eq!(found("Giảm Giá sốc hôm nay"), ["Giảm Giá sốc", "hôm nay"]);
+        assert_eq!(found("GIẢM GIÁ 50%"), ["GIẢM GIÁ", "50%"]);
+        assert_eq!(found("Mua ngay, freeship!"), ["Mua ngay", "freeship"]);
+        assert_eq!(found("Chỉ hôm nay"), ["Chỉ hôm nay"]);
+        assert_eq!(
+            found("Flash-sale và Free ship"),
+            ["Flash-sale", "Free ship"]
+        );
+        assert_eq!(found("KHUYẾN MẠI combo"), ["KHUYẾN MẠI", "combo"]);
+        assert!(found("wholesale salesman combos").is_empty());
+        assert!(found("Hàng mới về").is_empty());
+    }
+
+    /// A word's marks are part of it, typed with the letter or after it:
+    /// "giảm giá" written as base letters and marks is found, its
+    /// stretch running over every character typed, and "giam gia" is not
+    /// "giảm giá".
+    #[test]
+    fn a_words_marks_count_however_they_were_typed() {
+        let typed_apart = "Gia\u{309}m gia\u{301} ngay";
+        assert_eq!(found(typed_apart), ["Gia\u{309}m gia\u{301}"]);
+        let marks_before = "a\u{323}\u{302}";
+        let marks_after = "a\u{302}\u{323}";
+        assert_eq!(
+            letters(marks_before)[0].folded,
+            letters(marks_after)[0].folded,
+            "ậ however its marks were ordered"
+        );
+        assert!(found("giam gia hom nay").is_empty());
+    }
+
+    /// Every word read letter for letter is written as a caption is read -
+    /// lower case, its letters composed, one space between words - or it
+    /// could never be found.
+    #[test]
+    fn every_word_looked_for_is_written_as_it_is_read() {
+        let words = SALES_WORDS
+            .iter()
+            .chain(&SCALES)
+            .chain(&CURRENCIES)
+            .chain([&DONG, &PER_CENT]);
+        for word in words {
+            let read: String = letters(word)
+                .iter()
+                .map(|letter| letter.folded.as_str())
+                .collect();
+            assert_eq!(read.as_str(), *word);
+            assert!(word.trim() == *word && !word.contains("  "), "{word:?}");
+        }
+    }
+
+    /// Prices, percentages and multiples are found by their shape, the
+    /// sign and the currency with them; a number that says nothing of
+    /// what it counts is not.
+    #[test]
+    fn prices_percentages_and_multiples_are_found_by_their_shape() {
+        assert_eq!(found("Chỉ 199k, còn 199K"), ["199k", "199K"]);
+        assert_eq!(found("Giá 1.290.000đ"), ["1.290.000đ"]);
+        assert_eq!(found("1,5tr thôi"), ["1,5tr"]);
+        assert_eq!(found("1tr5 hay 2 triệu đồng"), ["1tr5", "2 triệu đồng"]);
+        assert_eq!(found("99.000 VNĐ"), ["99.000 VNĐ"]);
+        assert_eq!(found("199.000 đồng"), ["199.000 đồng"]);
+        assert_eq!(found("Giảm 50% hoặc -30%"), ["50%", "-30%"]);
+        assert_eq!(found("giảm 10-50%"), ["10-50%"]);
+        assert_eq!(found("50 phần trăm"), ["50 phần trăm"]);
+        assert_eq!(found("Combo x2"), ["Combo", "x2"]);
+        for none in [
+            "iPhone 15 Pro",
+            "2 đồng hồ",
+            "Năm 2026",
+            "Túi 5kg",
+            "x2y",
+            "Gọi 0912.345.678",
+            "Size 38",
+        ] {
+            assert!(found(none).is_empty(), "{none}");
+        }
+    }
+
+    /// Stretches count characters, as a title's runs do, not bytes.
+    #[test]
+    fn stretches_count_characters_not_bytes() {
+        let text = "Giá 1.290.000đ";
+        let spans: Vec<(usize, usize)> = sales_words(text)
+            .iter()
+            .map(|stretch| (stretch.start, stretch.end))
+            .collect();
+        assert_eq!(spans, [(4, 14)]);
+        assert_eq!(text.chars().count(), 14);
+        assert_ne!(text.len(), 14);
+    }
+
+    /// Captions cut from one line, as Length cuts a voice's line into words
+    /// or short runs, are read as the line: a phrase or a price cut between
+    /// two is picked out in both, each its own part of it, counted in its
+    /// own characters.
+    #[test]
+    fn a_phrase_cut_between_captions_is_picked_out_in_both() {
+        let parts = |captions: &[&str]| -> Vec<Vec<String>> {
+            sales_words_across(captions)
+                .iter()
+                .zip(captions)
+                .map(|(held, caption)| {
+                    held.iter()
+                        .map(|part| caption.chars().skip(part.start).take(part.len()).collect())
+                        .collect()
+                })
+                .collect()
+        };
+        assert_eq!(
+            parts(&["Giảm", "giá", "50%,", "mua", "ngay"]),
+            [["Giảm"], ["giá"], ["50%"], ["mua"], ["ngay"]]
+        );
+        assert_eq!(
+            parts(&["Hôm nay shop giảm", "giá cực sốc"]),
+            [vec!["Hôm nay", "giảm"], vec!["giá"]]
+        );
+        assert_eq!(
+            parts(&["chỉ 2 triệu", "đồng thôi"]),
+            [["2 triệu"], ["đồng"]]
+        );
+        assert!(parts(&["Hàng", "mới", "về"]).iter().all(Vec::is_empty));
+        assert_eq!(
+            sales_words_across(&["Giảm giá 50%"]),
+            [sales_words("Giảm giá 50%")]
+        );
+    }
+
+    /// The runs wear the accent the caption's look gives a picked-out word,
+    /// kept apart from the colour its word effect lights a word in; with no
+    /// sales word, none.
+    #[test]
+    fn sales_word_runs_wear_the_looks_accent() {
+        use concat_project::word_look::accent;
+        let semi_bold = TextStyle {
+            font_weight: 600.0,
+            ..look("#ffffff", 0.004, true)
+        };
+        let text = "Giảm giá chỉ 199k";
+        let runs = sales_word_runs(&semi_bold, &[], &sales_words(text));
+        let spans: Vec<(usize, usize)> = runs.iter().map(|run| (run.start, run.end)).collect();
+        assert_eq!(spans, [(0, 8), (13, 17)]);
+        assert!(runs.iter().all(|run| run.style == accent(&semi_bold, &[])));
+        assert!(runs[0].style.font_weight > Some(semi_bold.font_weight));
+
+        let words = [
+            said(0.0, "Giảm"),
+            said(0.4, "giá"),
+            said(0.8, "chỉ"),
+            said(1.2, "199k"),
+        ];
+        let karaoke: Vec<AppliedFilter> =
+            word_effect(WordEffect::Karaoke, &semi_bold, text, &words, 0.0, 2.0)
+                .into_iter()
+                .collect();
+        let lit = sales_word_runs(&semi_bold, &karaoke, &sales_words(text));
+        assert_eq!(lit[0].style, accent(&semi_bold, &karaoke));
+        assert_ne!(lit[0].style.color, runs[0].style.color);
+        assert!(sales_word_runs(&semi_bold, &[], &sales_words("Xin chào")).is_empty());
+    }
+
+    /// A caption placed with runs wears them over the lane's look, moved
+    /// onto its words as they are trimmed. Restyling the lane keeps them on
+    /// the same words, in a colour suited to the new look: off a yellow
+    /// plate's yellow. A run whose weight is not a number is refused.
+    #[test]
+    fn a_placed_caption_wears_its_runs_and_a_restyle_keeps_and_suits_them() {
+        use concat_project::Command;
+        use concat_project::model::TextRun;
+        use concat_project::word_look::accent;
+        let white = look("#ffffff", 0.004, true);
+        let text = " Giảm giá chỉ 199k";
+        let runs = sales_word_runs(&white, &[], &sales_words(text));
+        let cue = |runs: Vec<TextRun>| CaptionCue {
+            start: 0.0,
+            duration: 2.0,
+            text: text.to_owned(),
+            effects: Vec::new(),
+            runs,
+        };
+        let mut editor = concat_project::Editor::new();
+        let lane = editor
+            .apply(
+                place_captions(
+                    vec![cue(runs.clone())],
+                    (CAPTION_OFFSETS[0], CAPTION_SIZES[1]),
+                    Some(&white),
+                )
+                .expect("words"),
+            )
+            .expect("placed")
+            .created_id
+            .expect("the lane");
+        let title = |editor: &concat_project::Editor| {
+            editor
+                .project()
+                .active()
+                .clips
+                .iter()
+                .find(|clip| clip.track_id == lane)
+                .and_then(|clip| clip.text.clone())
+                .expect("the caption")
+        };
+        let placed = title(&editor);
+        assert_eq!(placed.content, "Giảm giá chỉ 199k");
+        let worn: Vec<String> = placed
+            .runs
+            .iter()
+            .map(|run| {
+                placed
+                    .content
+                    .chars()
+                    .skip(run.start)
+                    .take(run.end - run.start)
+                    .collect()
+            })
+            .collect();
+        assert_eq!(worn, ["Giảm giá", "199k"]);
+        assert!(placed.runs.iter().all(|run| run.style == runs[0].style));
+
+        let mut look = caption_look((CAPTION_OFFSETS[0], CAPTION_SIZES[1]), Some(&white));
+        look.style.font_size = CAPTION_SIZES[2];
+        look.offset_y = CAPTION_OFFSETS[2];
+        editor
+            .apply(Command::SetCaptionLook {
+                track_id: lane.clone(),
+                look: Some(look.clone()),
+            })
+            .expect("restyled");
+        let restyled = title(&editor);
+        assert_eq!(restyled.font_size, CAPTION_SIZES[2]);
+        assert_eq!(restyled.runs, placed.runs, "each caption keeps its runs");
+
+        look.style.color = "#1a1a1a".to_owned();
+        look.style.background = "#ffd400".to_owned();
+        editor
+            .apply(Command::SetCaptionLook {
+                track_id: lane.clone(),
+                look: Some(look.clone()),
+            })
+            .expect("restyled");
+        let plated = title(&editor);
+        let places = |text: &TextStyle| -> Vec<(usize, usize)> {
+            text.runs.iter().map(|run| (run.start, run.end)).collect()
+        };
+        assert_eq!(places(&plated), places(&placed), "on the same words");
+        assert!(
+            plated
+                .runs
+                .iter()
+                .all(|run| run.style == accent(&look.style, &[]))
+        );
+        assert_ne!(plated.runs[0].style.color, placed.runs[0].style.color);
+
+        let mut heavy = runs[0].clone();
+        heavy.style.font_weight = Some(f64::NAN);
+        let refused = place_captions(
+            vec![cue(vec![heavy])],
+            (CAPTION_OFFSETS[0], CAPTION_SIZES[1]),
+            None,
+        )
+        .expect("words");
+        assert_eq!(
+            editor.apply(refused).expect_err("refused"),
+            concat_project::CommandError::NotANumber
+        );
+    }
+
     /// Restyling a caption lane suits its word highlights to the new look:
     /// white captions lit yellow, restyled to dark letters on a yellow
     /// plate, are lit in a colour that reads on the plate.
@@ -1128,6 +1792,7 @@ mod tests {
             duration: 1.0,
             text: "Mua ngay".to_owned(),
             effects: vec![effect],
+            runs: Vec::new(),
         };
         let mut editor = concat_project::Editor::new();
         let lane = editor

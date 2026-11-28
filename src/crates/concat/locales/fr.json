@@ -137,6 +137,8 @@
   "captions.exportedCaptions": "{0} sous-titres écrits dans {1}",
   "captions.generateCaptions": "Générer les sous-titres",
   "captions.importSrt": "Importer un SRT…",
+  "captions.keywords": "Colour sales keywords",
+  "captions.keywordsHint": "For example: sale, freeship, 199k, 50%",
   "captions.language": "Langue",
   "captions.length": "Length",
   "captions.lengthLine": "Whole line",
