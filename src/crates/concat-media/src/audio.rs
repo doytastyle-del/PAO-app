@@ -245,7 +245,11 @@ const EASE_STEPS: usize = 12;
 /// The shape is `Track::value_at` written out: hold the first key's value
 /// before it, hold the last key's after it, and run straight between
 /// neighbours. Nested `if`s rather than anything cleverer, because that is
-/// what the expression language has.
+/// what the expression language has - but nested as a balanced tree that
+/// halves the keys at each `if`, not one `if` per key in a chain: FFmpeg's
+/// expression parser gives up past a hundred levels, which a chain reached
+/// at about ninety-six keys - a song ducked under a few minutes of speech -
+/// and the export failed. A tree is as deep as the keys' count's logarithm.
 ///
 /// Straight, and never eased, because an ease is a cubic bezier and solving
 /// one for y at a given x takes a loop the expression language does not
@@ -265,14 +269,15 @@ fn volume_expr(track: &Track, duration: f64) -> Option<String> {
     }
     let gain = |value: f64| format!("{:.6}", value.max(0.0));
     let x = format!("(t/{duration:.6})");
-
-    // From the tail back: each step wraps what it has in "before this key,
-    // ride this segment".
-    let mut expr = gain(keys[keys.len() - 1].value);
-    for pair in keys.windows(2).rev() {
+    // The ride's pieces: piece i runs from key i to key i + 1, and the last
+    // holds the last key's value after it.
+    let piece = |index: usize| -> String {
+        let Some(pair) = keys.get(index..index + 2) else {
+            return gain(keys[keys.len() - 1].value);
+        };
         let (a, b) = (pair[0], pair[1]);
         let span = b.at - a.at;
-        let segment = if span <= 0.0 {
+        if span <= 0.0 {
             gain(b.value)
         } else {
             format!(
@@ -281,11 +286,31 @@ fn volume_expr(track: &Track, duration: f64) -> Option<String> {
                 format_args!("{:.6}", b.value.max(0.0) - a.value.max(0.0)),
                 a.at
             )
-        };
-        expr = format!("if(lte({x},{:.6}),{segment},{expr})", b.at);
+        }
+    };
+    // Pieces `lo..hi`: halved at the key between the halves, so a piece is
+    // reached through as many `if`s as the logarithm of their count.
+    fn tree(
+        lo: usize,
+        hi: usize,
+        x: &str,
+        keys: &[concat_core::animate::Key],
+        piece: &dyn Fn(usize) -> String,
+    ) -> String {
+        if hi - lo == 1 {
+            return piece(lo);
+        }
+        let mid = (lo + hi) / 2;
+        format!(
+            "if(lte({x},{:.6}),{},{})",
+            keys[mid].at,
+            tree(lo, mid, x, keys, piece),
+            tree(mid, hi, x, keys, piece)
+        )
     }
+    let body = tree(0, keys.len(), &x, keys, &piece);
     Some(format!(
-        "if(lte({x},{:.6}),{},{expr})",
+        "if(lte({x},{:.6}),{},{body})",
         first.at,
         gain(first.value)
     ))
@@ -1798,6 +1823,93 @@ mod tests {
             chain_at < volume_at && volume_at < fade_at,
             "graph was: {graph}"
         );
+    }
+
+    /// A ride of hundreds of keys - a song ducked under minutes of speech -
+    /// nests no deeper than a few dozen `if`s, and reads as the chain it
+    /// replaces did: before the first key, along each piece, after the last.
+    #[test]
+    fn a_long_ride_nests_shallow_and_reads_as_before() {
+        use concat_core::animate::{Ease, Key};
+        let keys: Vec<Key> = (0..300)
+            .map(|index| Key {
+                at: index as f64 / 299.0,
+                value: if index % 2 == 0 { 1.0 } else { 0.25 },
+                ease: Ease::LINEAR,
+            })
+            .collect();
+        let expr = volume_expr(&Track::new(keys), 120.0).expect("an expression");
+        let (mut depth, mut deepest) = (0_i32, 0_i32);
+        for (at, ch) in expr.char_indices() {
+            match ch {
+                '(' if expr[..at].ends_with("if") => {
+                    depth += 1;
+                    deepest = deepest.max(depth);
+                }
+                '(' => depth += 1,
+                ')' => depth -= 1,
+                _ => {}
+            }
+        }
+        assert!(deepest < 40, "{deepest} levels of if");
+        // Three keys: the chain's own shape, unchanged.
+        let three = Track::new(vec![
+            Key {
+                at: 0.2,
+                value: 1.0,
+                ease: Ease::LINEAR,
+            },
+            Key {
+                at: 0.5,
+                value: 0.5,
+                ease: Ease::LINEAR,
+            },
+            Key {
+                at: 0.8,
+                value: 1.0,
+                ease: Ease::LINEAR,
+            },
+        ]);
+        let x = "(t/10.000000)";
+        assert_eq!(
+            volume_expr(&three, 10.0).expect("an expression"),
+            format!(
+                "if(lte({x},0.200000),1.000000,if(lte({x},0.500000),(1.000000+(-0.500000)*clip(({x}-0.200000)/0.300000,0,1)),if(lte({x},0.800000),(0.500000+(0.500000)*clip(({x}-0.500000)/0.300000,0,1)),1.000000)))"
+            )
+        );
+    }
+
+    /// FFmpeg takes a ride of hundreds of keys: a clip ducked under a long
+    /// voice-over mixes rather than failing the export.
+    #[test]
+    fn ffmpeg_takes_a_ride_of_hundreds_of_keys() {
+        use concat_core::animate::{Ease, Key};
+        let dir = std::env::temp_dir().join(format!("concat-long-ride-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a folder");
+        let source = dir.join("tone.wav");
+        tone_wav(&source, 2.0);
+        let keys: Vec<Key> = (0..400)
+            .map(|index| Key {
+                at: index as f64 / 399.0,
+                value: if index % 2 == 0 { 1.0 } else { 0.25 },
+                ease: Ease::LINEAR,
+            })
+            .collect();
+        let ridden = AudioClip {
+            path: source.clone(),
+            duration: 2.0,
+            volume_curve: Track::new(keys),
+            ..clip("")
+        };
+        let output = dir.join("ridden.wav");
+        mix_to_file(&[ridden], 2.0, &output).expect("FFmpeg parses and mixes the ride");
+        assert!(
+            std::fs::metadata(&output)
+                .map(|meta| meta.len())
+                .unwrap_or(0)
+                > 1000
+        );
+        std::fs::remove_dir_all(dir).expect("removes test files");
     }
 
     #[test]

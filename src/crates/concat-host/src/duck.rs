@@ -144,6 +144,130 @@ pub fn duck_keys(speech: &[(f64, f64)], clip: (f64, f64), own: f64, dip: Dip) ->
         .collect()
 }
 
+/// The keys that duck `clip` under `speech`, minding a level it already
+/// rides: where its volume has keys of its own - a fade, a ride, an earlier
+/// duck - the dip is laid over them, the lower of the two at every moment,
+/// so the ride stays wherever the speech does not take it lower. A clip with
+/// no volume keys ducks from its volume, as [`duck_keys`] does. None when
+/// the dip lowers nothing: no speech over the clip, or a level already at or
+/// under the dip's wherever the speech is.
+pub fn duck_clip(speech: &[(f64, f64)], clip: &Clip, dip: Dip) -> Vec<ClipKey> {
+    if !clip.is_keyed(KeyProperty::Volume) {
+        return duck_keys(speech, (clip.start, clip.duration), clip.volume, dip);
+    }
+    // The ride, its eases cut into the straight pieces the export plays
+    // them as, so every stretch between two points below is straight.
+    let ride = clip.track_on(KeyProperty::Volume).resample(12);
+    let ride_keys = ride.keys();
+    let top = loudest(clip);
+    // The dip as a ceiling: at `top` away from speech, down over each
+    // attack, at the level under the words, back up over each release.
+    let ceiling = duck_keys(speech, (clip.start, clip.duration), top, dip);
+    if ceiling.is_empty() {
+        return Vec::new();
+    }
+    let ride_at = |at: f64| ride.value_at(at, clip.volume);
+    let ceiling_at = |at: f64| line_at(&ceiling, at, top);
+    let mut times: Vec<f64> = ride_keys
+        .iter()
+        .map(|key| key.at)
+        .chain(ceiling.iter().map(|key| key.at))
+        .chain([0.0, 1.0])
+        .filter(|at| (0.0..=1.0).contains(at))
+        .collect();
+    times.sort_by(f64::total_cmp);
+    times.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+    // Where the ride and the ceiling cross between two points, the lower of
+    // the two turns a corner too.
+    let mut points: Vec<f64> = Vec::with_capacity(times.len() * 2);
+    for pair in times.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        points.push(a);
+        let (gap_a, gap_b) = (ride_at(a) - ceiling_at(a), ride_at(b) - ceiling_at(b));
+        if gap_a * gap_b < 0.0 {
+            points.push(a + (b - a) * gap_a / (gap_a - gap_b));
+        }
+    }
+    points.extend(times.last());
+    let lowered = points.iter().any(|&at| ceiling_at(at) < ride_at(at) - 1e-6);
+    if !lowered {
+        return Vec::new();
+    }
+    // The lower line, without the points that only continue a straight
+    // stretch, and none nearer the last kept than the editor keeps apart.
+    let width = KEY_EPSILON * 1.05;
+    let line: Vec<(f64, f64)> = points
+        .iter()
+        .map(|&at| (at, ride_at(at).min(ceiling_at(at)).max(0.0)))
+        .collect();
+    let mut kept: Vec<(f64, f64)> = Vec::with_capacity(line.len());
+    for (index, &(at, value)) in line.iter().enumerate() {
+        let straight = match (kept.last(), line.get(index + 1)) {
+            (Some(&(t0, v0)), Some(&(t1, v1))) if t1 > t0 => {
+                (v0 + (v1 - v0) * (at - t0) / (t1 - t0) - value).abs() < 1e-6
+            }
+            _ => false,
+        };
+        let crowded = kept.last().is_some_and(|&(t0, _)| at - t0 < width) && index + 1 < line.len();
+        if !straight && !crowded {
+            kept.push((at, value));
+        }
+    }
+    kept.into_iter()
+        .map(|(at, value)| ClipKey {
+            property: KeyProperty::Volume,
+            at,
+            value,
+            ease: KeyEase::LINEAR,
+        })
+        .collect()
+}
+
+/// The loudest `clip` plays: its volume, or the highest of the keys its
+/// volume rides on. What a dip has to be under to lower it at all.
+pub fn loudest(clip: &Clip) -> f64 {
+    clip.track_on(KeyProperty::Volume)
+        .keys()
+        .iter()
+        .map(|key| key.value)
+        .fold(clip.volume, f64::max)
+}
+
+/// How many dips the keys of [`duck_clip`] make on `clip`: those its
+/// ceiling made under the speech.
+pub fn dips_on(speech: &[(f64, f64)], clip: &Clip, dip: Dip) -> usize {
+    let top = loudest(clip);
+    dips(
+        &duck_keys(speech, (clip.start, clip.duration), top, dip),
+        top,
+    )
+}
+
+/// The level `keys` (in `at` order) give at `at`: the first key's before
+/// it, the last's after it, and straight between neighbours; `rest` with no
+/// keys.
+fn line_at(keys: &[ClipKey], at: f64, rest: f64) -> f64 {
+    let (Some(first), Some(last)) = (keys.first(), keys.last()) else {
+        return rest;
+    };
+    if at <= first.at {
+        return first.value;
+    }
+    if at >= last.at {
+        return last.value;
+    }
+    for pair in keys.windows(2) {
+        let (a, b) = (&pair[0], &pair[1]);
+        if at <= b.at {
+            if b.at <= a.at {
+                return b.value;
+            }
+            return a.value + (b.value - a.value) * (at - a.at) / (b.at - a.at);
+        }
+    }
+    last.value
+}
+
 /// The level the line through `corners`, in time order, is at at `time`:
 /// `own` before the first corner and after the last, and straight between
 /// neighbours.
@@ -480,6 +604,57 @@ mod tests {
             .expect("the dips land");
         let clip = editor.project().active().clip(&music).expect("there");
         assert_eq!(clip.keys_on(KeyProperty::Volume).count(), keys.len());
+    }
+
+    /// A clip whose volume already rides - a fade in - keeps its ride
+    /// where the speech does not take it lower, and dips under the words.
+    #[test]
+    fn a_dip_is_laid_over_the_ride_a_clip_already_has() {
+        let mut clip = Clip::blank("c1", "t1", ClipKind::Audio, "song", 0.0, 10.0);
+        clip.volume = 1.0;
+        for (at, value) in [(0.0, 0.0), (0.2, 1.0)] {
+            clip.set_key(KeyProperty::Volume, at, value, KeyEase::LINEAR);
+        }
+        let keys = duck_clip(&[(5.0, 7.0)], &clip, Dip::default());
+        let line = timed(&keys, 10.0);
+        let at = |time: f64| -> f64 {
+            let next = line
+                .iter()
+                .position(|&(t, _)| t >= time)
+                .unwrap_or(line.len() - 1);
+            if next == 0 {
+                return line[0].1;
+            }
+            let ((t0, v0), (t1, v1)) = (line[next - 1], line[next]);
+            if t1 <= t0 {
+                v1
+            } else {
+                v0 + (v1 - v0) * (time - t0) / (t1 - t0)
+            }
+        };
+        assert!(at(0.0).abs() < 1e-6, "the fade starts silent: {line:?}");
+        assert!((at(2.0) - 1.0).abs() < 1e-6, "and is up by 2 s: {line:?}");
+        assert!((at(6.0) - LEVEL).abs() < 1e-6, "under the words: {line:?}");
+        assert!((at(9.0) - 1.0).abs() < 1e-6, "back up after: {line:?}");
+        assert_eq!(dips_on(&[(5.0, 7.0)], &clip, Dip::default()), 1);
+    }
+
+    /// A ride already under the dip's level wherever the speech is lowers
+    /// nothing; a clip with no ride ducks from its volume as before.
+    #[test]
+    fn a_ride_already_quiet_under_the_speech_lowers_nothing() {
+        let mut quiet = Clip::blank("c1", "t1", ClipKind::Audio, "song", 0.0, 10.0);
+        for (at, value) in [(0.0, 1.0), (0.3, 0.1), (0.9, 0.1), (1.0, 1.0)] {
+            quiet.set_key(KeyProperty::Volume, at, value, KeyEase::LINEAR);
+        }
+        assert!(duck_clip(&[(5.0, 7.0)], &quiet, Dip::default()).is_empty());
+
+        let plain = Clip::blank("c2", "t1", ClipKind::Audio, "song", 0.0, 10.0);
+        assert_eq!(
+            duck_clip(&[(5.0, 7.0)], &plain, Dip::default()),
+            duck_keys(&[(5.0, 7.0)], (0.0, 10.0), plain.volume, Dip::default())
+        );
+        assert_eq!(loudest(&quiet), 1.0);
     }
 
     #[test]

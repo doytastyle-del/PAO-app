@@ -45,7 +45,7 @@ impl Studio {
             return;
         }
         let dip = Dip::default();
-        if !dip.lowers(clip.volume) {
+        if !dip.lowers(duck::loudest(&clip)) {
             self.notify(&t("duck.alreadyQuiet"), true);
             return;
         }
@@ -106,12 +106,13 @@ impl Studio {
             self.notify(&t("duck.clipChanged"), true);
             return;
         }
-        let keys = duck::duck_keys(&speech, (clip.start, clip.duration), clip.volume, dip);
+        // Laid over any ride the clip's volume already has, not in place of it.
+        let keys = duck::duck_clip(&speech, &clip, dip);
         if keys.is_empty() {
             self.notify(&t("duck.nothing"), false);
             return;
         }
-        let dips = duck::dips(&keys, clip.volume);
+        let dips = duck::dips_on(&speech, &clip, dip);
         log::info!("duck: {dips} dip(s) under the speech over {}", clip.id);
         match self.try_apply(duck::duck_command(&clip.id, &keys)) {
             Some(Ok(_)) => self.notify(&tf("duck.done", &[&dips]), false),

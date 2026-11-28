@@ -1888,14 +1888,15 @@ impl Api {
                     "clip {clip_id} is not a sound clip: only music or another sound is ducked under speech"
                 )));
             }
-            if !dip.lowers(clip.volume) {
+            let loudest = duck::loudest(clip);
+            if !dip.lowers(loudest) {
                 return Err(ApiError::invalid(format!(
-                    "clip {clip_id} plays at volume {}, no louder than level {}: there is nothing to lower",
-                    clip.volume, dip.level
+                    "clip {clip_id} plays at volume {loudest} at the loudest, no louder than level {}: there is nothing to lower",
+                    dip.level
                 )));
             }
             let voices = duck::voices(project, clip_id, (dip.release, dip.attack));
-            (voices, (clip.start, clip.duration, clip.volume))
+            (voices, (clip.start, clip.duration))
         };
         if voices.is_empty() {
             return Err(ApiError::invalid(format!(
@@ -1908,8 +1909,26 @@ impl Api {
             &std::sync::atomic::AtomicBool::new(false),
         )
         .map_err(|halt| ApiError::failed(halt.to_string()))?;
-        let (start, length, own) = place;
-        let keys = duck::duck_keys(&speech, (start, length), own, dip);
+        // Listening takes seconds and, live, the window may have moved on:
+        // the clip is looked up again and the dips land only on the clip and
+        // the voices they were worked out for.
+        let clip = {
+            let session = self.session(path)?;
+            let project = session.project();
+            let clip = project.active().clip(clip_id).cloned();
+            let moved = clip.as_ref().is_none_or(|clip| {
+                (clip.start - place.0).abs() > 1e-6
+                    || (clip.duration - place.1).abs() > 1e-6
+                    || duck::voices(project, clip_id, (dip.release, dip.attack)) != voices
+            });
+            if moved {
+                return Err(ApiError::invalid(format!(
+                    "clip {clip_id} or the clips heard with it changed while they were being listened to; nothing was ducked"
+                )));
+            }
+            clip.expect("checked above")
+        };
+        let keys = duck::duck_clip(&speech, &clip, dip);
         if keys.is_empty() {
             return self.view_of(path);
         }
