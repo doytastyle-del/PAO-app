@@ -164,6 +164,8 @@
   "captions.wordEffectKaraoke": "Karaoke (tô dần chữ đã đọc)",
   "captions.wordEffectNone": "Không",
   "captions.wordEffectReveal": "Hiện dần từng chữ",
+  "assistant.toolTranscribe": "Nghe lời nói trong clip",
+  "assistant.toolTranscribeCancel": "Dừng nghe lời nói",
   "clipInspector.add": "Thêm",
   "clipInspector.analysis": "Phân tích",
   "clipInspector.audioTrack": "Luồng âm thanh",

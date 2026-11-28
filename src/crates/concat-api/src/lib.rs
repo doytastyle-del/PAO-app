@@ -58,9 +58,10 @@ use concat_project::Command;
 use concat_project::model::{Cover, VideoSettings};
 
 pub use message::{
-    API_VERSION, ApiError, CaptionSegment, ClipBounds, Dirs, Done, ErrorCode, Event, ExportSpec,
-    Fill, JobState, JobStatus, ModelInfo, ModelsInfo, PackageInfo, ParamInfo, PeaksInfo, Picture,
-    Reply, Request, Response, ShapeCard, Started, VersionInfo, VoiceItem, Written,
+    API_VERSION, ApiError, CaptionSegment, CaptionWord, ClipBounds, Dirs, Done, ErrorCode, Event,
+    ExportSpec, Fill, JobState, JobStatus, ModelInfo, ModelsInfo, PackageInfo, ParamInfo,
+    PeaksInfo, Picture, Reply, Request, Response, ShapeCard, Started, VersionInfo, VoiceItem,
+    Written,
 };
 
 /// The export sheet's middle quality, and what an export gets when the
@@ -297,6 +298,46 @@ impl std::ops::Deref for Held<'_> {
     }
 }
 
+/// What a transcription that names no speech model, or no language, is
+/// heard with: the choices of the window this API is embedded in, so an
+/// agent's captions are heard as the window would hear them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Hearing {
+    /// The speech model the window's Settings chose, by id. Taken while
+    /// it is installed and hears the language; otherwise the most accurate
+    /// installed model that does.
+    pub model: Option<String>,
+    /// The language the window would have a clip heard in, by whisper's
+    /// code: Vietnamese in a Vietnamese window. `None` is whisper's to
+    /// hear.
+    pub language: Option<String>,
+}
+
+/// [`Hearing`] as an embedder keeps it: set there whenever a choice it is
+/// made of changes, and read at each transcription, so a server started
+/// before a model or a language was picked hears with the one picked.
+/// Cheap to clone; every clone is the same.
+#[derive(Clone, Debug, Default)]
+pub struct DefaultHearing(Arc<Mutex<Hearing>>);
+
+impl DefaultHearing {
+    /// The choices from now on.
+    pub fn set(&self, hearing: Hearing) {
+        *self.held() = hearing;
+    }
+
+    /// The choices as they stand.
+    pub fn get(&self) -> Hearing {
+        self.held().clone()
+    }
+
+    fn held(&self) -> std::sync::MutexGuard<'_, Hearing> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
 /// The dispatcher: the open sessions and the services behind them.
 pub struct Api {
     dirs: AppDirs,
@@ -323,6 +364,9 @@ pub struct Api {
     capabilities: Vec<String>,
     /// The speech model, kept loaded between transcriptions.
     transcriber: Arc<concat_speech::Transcriber>,
+    /// What a transcription that names no model or language is heard
+    /// with, as the embedder keeps it; see [`Api::hear_by_default`].
+    hearing: DefaultHearing,
     /// The reading-aloud model, kept loaded between readings.
     speech: Arc<concat_speech::Speech>,
     /// The one-at-a-time slot reversed copies are written through.
@@ -401,6 +445,7 @@ impl Api {
             dirs,
             capabilities: CAPABILITIES.iter().map(|name| (*name).to_owned()).collect(),
             transcriber: Arc::new(concat_speech::Transcriber::new()),
+            hearing: DefaultHearing::default(),
             speech: Arc::new(concat_speech::Speech::new()),
             reversers: Arc::new(concat_host::Reversers::new()),
             reverse_stops: ReverseStops::default(),
@@ -459,6 +504,15 @@ impl Api {
     /// window and this API.
     pub fn share_transcriber(&mut self, transcriber: Arc<concat_speech::Transcriber>) {
         self.transcriber = transcriber;
+    }
+
+    /// Takes an embedder's choices for a transcription that names no
+    /// speech model or no language, as it keeps them: a window's, so its
+    /// callers' captions are heard as the window would hear them at the
+    /// time. Without them such a transcription is heard by the most
+    /// accurate installed model, its language by ear.
+    pub fn hear_by_default(&mut self, hearing: DefaultHearing) {
+        self.hearing = hearing;
     }
 
     /// Takes an embedder's reading-aloud model in place of its own, on the
@@ -683,12 +737,16 @@ impl Api {
                 segments,
                 placement,
                 size,
+                length,
+                word_effect,
             } => view(self.place_captions(
                 &path,
                 &clip_id,
                 &segments,
                 placement.as_deref(),
                 size.as_deref(),
+                length.as_deref(),
+                word_effect.as_deref(),
             )?),
             Request::CaptionsCancel { job } => {
                 self.cancel_transcription(&job)?;
@@ -1376,12 +1434,16 @@ impl Api {
     }
 
     /// [`Request::CaptionsTranscribe`]: the clip's sound heard on the
-    /// scheduler's background lane, its words coming back as an event.
+    /// scheduler's background lane, its words coming back as an event. A
+    /// request that names no model or no language is heard as
+    /// [`Api::hear_by_default`] says. The run is stopped by its job's own
+    /// flag, so a cancel of the job and a server stopping end it, and
+    /// never a run that is not this API's.
     fn transcribe(
         &mut self,
         path: &str,
         clip_id: &str,
-        model: String,
+        model: Option<String>,
         language: Option<String>,
     ) -> Result<Started, ApiError> {
         let (request, project_path) = {
@@ -1394,6 +1456,12 @@ impl Api {
             let media = project
                 .media_by_id(&clip.media_id)
                 .ok_or_else(|| ApiError::invalid(format!("clip {clip_id} has no file to hear")))?;
+            let hearing = self.hearing.get();
+            let language = language.or(hearing.language);
+            let model = match model {
+                Some(model) => model,
+                None => self.default_transcriber(hearing.model.as_deref(), language.as_deref())?,
+            };
             let request = concat_speech::transcribe::TranscribeRequest {
                 path: media.path.clone(),
                 audio_stream: clip.audio_stream,
@@ -1416,7 +1484,8 @@ impl Api {
         let transcriber = Arc::clone(&self.transcriber);
         let dirs = self.dirs.clone();
         let events = Arc::clone(&self.events);
-        self.background(started, "transcription", move || {
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.background_stopped_by(started, "transcription", Arc::clone(&stop), move || {
             let said = {
                 let (job, path, events) = (job.clone(), project_path.clone(), Arc::clone(&events));
                 move |stage: concat_speech::JobStage| {
@@ -1433,7 +1502,7 @@ impl Api {
                     });
                 }
             };
-            match transcriber.transcribe(&dirs, &request, said) {
+            match transcriber.transcribe_stopped_by(&dirs, &request, stop, said) {
                 Ok(segments) => Event::CaptionsDone {
                     job,
                     path: project_path,
@@ -1444,6 +1513,15 @@ impl Api {
                             start: segment.start,
                             end: segment.end,
                             text: segment.text,
+                            words: segment
+                                .words
+                                .into_iter()
+                                .map(|word| CaptionWord {
+                                    start: word.start,
+                                    end: word.end,
+                                    text: word.text,
+                                })
+                                .collect(),
                         })
                         .collect(),
                 },
@@ -1456,8 +1534,38 @@ impl Api {
         })
     }
 
-    /// [`Request::CaptionsPlace`]: one title a stretch of speech, over the
-    /// clip it was heard in, in one undo step.
+    /// The speech model a transcription of `language` that names none is
+    /// heard with, of those on this machine, the embedder having `chosen`
+    /// one; see [`pick_transcriber`].
+    fn default_transcriber(
+        &self,
+        chosen: Option<&str>,
+        language: Option<&str>,
+    ) -> Result<String, ApiError> {
+        let status = concat_speech::Transcriber::status(&self.dirs).map_err(ApiError::failed)?;
+        let installed: Vec<(&str, bool)> = status
+            .models
+            .iter()
+            .filter(|model| model.downloaded)
+            .map(|model| (model.id.as_str(), model.english_only))
+            .collect();
+        pick_transcriber(&installed, chosen, language).ok_or_else(|| {
+            let message = if installed.is_empty() {
+                "no speech model is downloaded - see Settings > Transcriber".to_owned()
+            } else {
+                format!(
+                    "no downloaded speech model hears {} - see Settings > Transcriber",
+                    language.unwrap_or_default()
+                )
+            };
+            ApiError::new(ErrorCode::NotFound, message)
+        })
+    }
+
+    /// [`Request::CaptionsPlace`]: heard words as captions over the clip
+    /// they were heard in, cut and lit as the window's Captions sheet
+    /// would, in one undo step.
+    #[allow(clippy::too_many_arguments)]
     fn place_captions(
         &mut self,
         path: &str,
@@ -1465,9 +1573,12 @@ impl Api {
         segments: &[CaptionSegment],
         placement: Option<&str>,
         size: Option<&str>,
+        length: Option<&str>,
+        word_effect: Option<&str>,
     ) -> Result<EditorView, ApiError> {
         use concat_host::captions::{
-            CAPTION_OFFSETS, CAPTION_SIZES, Heard, heard_cues, place_captions,
+            CAPTION_OFFSETS, CAPTION_SIZES, Heard, Length, Word, WordEffect, caption_look,
+            heard_cues, place_captions,
         };
         let offset = match placement.unwrap_or("bottom") {
             "bottom" => CAPTION_OFFSETS[0],
@@ -1489,6 +1600,28 @@ impl Api {
                 )));
             }
         };
+        let length = match length.unwrap_or("short") {
+            "line" => Length::Line,
+            "short" => Length::Short,
+            "word" => Length::Word,
+            other => {
+                return Err(ApiError::invalid(format!(
+                    "unknown length {other:?}: line, short or word"
+                )));
+            }
+        };
+        let effect = match word_effect.unwrap_or("none") {
+            "none" => WordEffect::None,
+            "highlight" => WordEffect::Highlight,
+            "karaoke" => WordEffect::Karaoke,
+            "box" => WordEffect::Box,
+            "reveal" => WordEffect::Reveal,
+            other => {
+                return Err(ApiError::invalid(format!(
+                    "unknown word effect {other:?}: none, highlight, karaoke, box or reveal"
+                )));
+            }
+        };
         let (start, speed) = {
             let session = self.session(path)?;
             let clip =
@@ -1503,11 +1636,21 @@ impl Api {
                 start: segment.start,
                 end: segment.end,
                 text: segment.text.clone(),
+                words: segment
+                    .words
+                    .iter()
+                    .map(|word| Word {
+                        start: word.start,
+                        end: word.end,
+                        text: word.text.clone(),
+                    })
+                    .collect(),
             })
             .collect();
-        let Some(command) =
-            place_captions(heard_cues(&heard, start, speed), (offset, font_size), None)
-        else {
+        let look = (offset, font_size);
+        let style = caption_look(look, None).style;
+        let cues = heard_cues(&heard, start, speed, length, effect, &style);
+        let Some(command) = place_captions(cues, look, None) else {
             return Err(ApiError::invalid("there are no words to place"));
         };
         self.apply(path, command)
@@ -1570,8 +1713,21 @@ impl Api {
         work: impl FnOnce() -> Event + Send + 'static,
     ) -> Result<Started, ApiError> {
         let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.background_stopped_by(started, label, cancel, work)
+    }
+
+    /// [`Api::background`], the job stopped by `stop`: the flag `work`
+    /// looks at, which a cancel of this job and [`Stopper::cancel_all`] -
+    /// a server stopping - raise.
+    fn background_stopped_by(
+        &mut self,
+        started: Started,
+        label: &'static str,
+        stop: Arc<std::sync::atomic::AtomicBool>,
+        work: impl FnOnce() -> Event + Send + 'static,
+    ) -> Result<Started, ApiError> {
         self.book
-            .start(JobStatus::running(&started.job, &started.path, ""), cancel);
+            .start(JobStatus::running(&started.job, &started.path, ""), stop);
         let events = Arc::clone(&self.events);
         use concat_host::jobs::sched::{End, Job, Lane};
         let ticket = concat_host::jobs::scheduler().submit_then(
@@ -2180,12 +2336,13 @@ impl Api {
         Ok(())
     }
 
-    /// [`Request::CaptionsCancel`]: this API's transcription, run in this
-    /// process through the slot - never the window's captions, which run
-    /// in a worker of their own.
+    /// [`Request::CaptionsCancel`]: this API's transcription, by its job's
+    /// own flag, whether it runs or still waits its turn - never another
+    /// server's holding the transcriber this API shares, nor the window's
+    /// captions.
     fn cancel_transcription(&mut self, job: &str) -> Result<(), ApiError> {
         self.no_such_job(job, "transcription")?;
-        self.transcriber.cancel_in_process();
+        self.book.cancel(job);
         Ok(())
     }
 
@@ -2322,6 +2479,44 @@ fn halt_error(halt: Halt, cancelled: &str) -> ApiError {
         Halt::Cancelled => ApiError::new(ErrorCode::Cancelled, cancelled),
         Halt::Failed(message) => ApiError::failed(message),
     }
+}
+
+/// The speech model to hear `language` with, of the `installed` ones -
+/// each an id and whether it hears English alone, in the models list's
+/// order, fastest and roughest first: `chosen` while it is installed and
+/// will do; else the most accurate that hears every language, or for
+/// English any; else, with the language left to be heard, an English-only
+/// one. An English-only model never does for another language asked for.
+/// `None` when nothing installed will do.
+fn pick_transcriber(
+    installed: &[(&str, bool)],
+    chosen: Option<&str>,
+    language: Option<&str>,
+) -> Option<String> {
+    let code = language
+        .map(str::trim)
+        .filter(|code| !code.is_empty() && !code.eq_ignore_ascii_case("auto"));
+    let english = code.is_some_and(|code| code.eq_ignore_ascii_case("en"));
+    let will_do = |english_only: bool| !english_only || english || code.is_none();
+    chosen
+        .and_then(|chosen| {
+            installed
+                .iter()
+                .find(|(id, english_only)| *id == chosen && will_do(*english_only))
+        })
+        .or_else(|| {
+            installed
+                .iter()
+                .rev()
+                .find(|(_, english_only)| !english_only || english)
+        })
+        .or_else(|| {
+            installed
+                .iter()
+                .rev()
+                .find(|(_, english_only)| will_do(*english_only))
+        })
+        .map(|(id, _)| (*id).to_owned())
 }
 
 /// The jobs the API has begun, by name, with the scheduler's ticket for
@@ -3423,6 +3618,8 @@ mod tests {
             segments: Vec::new(),
             placement: None,
             size: None,
+            length: None,
+            word_effect: None,
         }));
         err(api.dispatch(Request::CaptionsPlace {
             path,
@@ -3431,10 +3628,312 @@ mod tests {
                 start: 0.0,
                 end: 1.0,
                 text: "hi".to_owned(),
+                words: Vec::new(),
             }],
             placement: None,
             size: None,
+            length: None,
+            word_effect: None,
         }));
+    }
+
+    /// Heard words are cut as long as the request asks - short runs when
+    /// it says nothing, as the window's sheet - and each caption is lit by
+    /// the word effect asked for, keyed to when its own words were said; a
+    /// length or an effect the API does not know is refused, and nothing
+    /// is placed.
+    #[test]
+    fn heard_words_are_cut_and_lit_as_the_request_asks() {
+        let (mut api, scratch, _) = api();
+        let path = project(&mut api, &scratch, "Karaoke");
+        let added = view(ok(api.dispatch(Request::EditApply {
+            path: path.clone(),
+            command: Box::new(Command::AddMedia {
+                item: still("/nowhere/still.png"),
+            }),
+        })));
+        let placed = view(ok(api.dispatch(Request::EditApply {
+            path: path.clone(),
+            command: Box::new(Command::AddClipAtFirstFree {
+                media_id: added.created_id.expect("minted"),
+                start: 2.0,
+            }),
+        })));
+        let clip_id = placed.project.active().clips[0].id.clone();
+        let said = ["Mua", "ngay", "hôm", "nay", "nhé", "bạn"];
+        let words: Vec<serde_json::Value> = said
+            .iter()
+            .enumerate()
+            .map(|(index, text)| {
+                let start = index as f64 * 0.5;
+                json!({ "start": start, "end": start + 0.5, "text": text })
+            })
+            .collect();
+        let place = |length: Option<&str>, effect: Option<&str>| -> Request {
+            let mut request = json!({
+                "method": "captions.place", "path": path, "clipId": clip_id,
+                "segments": [{ "start": 0.0, "end": 3.0, "text": said.join(" "), "words": words }]
+            });
+            if let Some(length) = length {
+                request["length"] = json!(length);
+            }
+            if let Some(effect) = effect {
+                request["wordEffect"] = json!(effect);
+            }
+            serde_json::from_value(request).expect("parses")
+        };
+        let captions = |view: EditorView| {
+            let mut titles: Vec<concat_project::model::Clip> = view
+                .project
+                .active()
+                .clips
+                .iter()
+                .filter(|clip| clip.kind == concat_project::model::ClipKind::Text)
+                .map(|clip| concat_project::model::Clip::clone(clip))
+                .collect();
+            titles.sort_by(|a, b| a.start.total_cmp(&b.start));
+            titles
+        };
+        let words_of = |clip: &concat_project::model::Clip| {
+            clip.text
+                .as_ref()
+                .map(|text| text.content.clone())
+                .unwrap_or_default()
+        };
+
+        let short = captions(view(ok(api.dispatch(place(None, None)))));
+        let texts: Vec<String> = short.iter().map(words_of).collect();
+        assert_eq!(texts, ["Mua ngay hôm nay", "nhé bạn"], "four words at most");
+        assert!(short.iter().all(|clip| clip.video_effects.is_empty()));
+        ok(api.dispatch(Request::EditUndo { path: path.clone() }));
+
+        let lit = captions(view(ok(api.dispatch(place(Some("word"), Some("karaoke"))))));
+        assert_eq!(lit.len(), said.len(), "one word at a time");
+        assert!(
+            (lit[1].start - 2.5).abs() < 1e-9,
+            "the second word is said half a second into the clip at 2 s"
+        );
+        for clip in &lit {
+            assert_eq!(clip.video_effects.len(), 1, "{}", words_of(clip));
+            assert_eq!(
+                clip.video_effects[0].id,
+                concat_host::captions::WORD_HIGHLIGHT
+            );
+            assert_eq!(clip.video_effects[0].params.get("mode"), Some(&1.0));
+        }
+        ok(api.dispatch(Request::EditUndo { path: path.clone() }));
+
+        let line = captions(view(ok(
+            api.dispatch(place(Some("line"), Some("highlight")))
+        )));
+        assert_eq!(line.len(), 1);
+        let keys = &line[0].video_effects[0].keys["word"];
+        assert_eq!(keys.len(), said.len() + 1, "a key a word, and the end");
+        assert!(
+            (keys[1].at - 0.5 / 3.0).abs() < 1e-9,
+            "the second word's key where it was said: {keys:?}"
+        );
+        ok(api.dispatch(Request::EditUndo { path: path.clone() }));
+
+        let wrong = err(api.dispatch(place(Some("paragraph"), None)));
+        assert_eq!(wrong.code, ErrorCode::Invalid);
+        assert!(wrong.message.contains("line, short or word"), "{wrong}");
+        let wrong = err(api.dispatch(place(None, Some("sparkle"))));
+        assert!(wrong.message.contains("karaoke"), "{wrong}");
+        let project = view(ok(api.dispatch(Request::ProjectGet { path })));
+        assert!(captions(project).is_empty(), "nothing placed");
+    }
+
+    /// A transcription that names no model is heard by the one the window
+    /// chose while it is installed and will do, else by the most accurate
+    /// installed one that hears the language; an English-only model never
+    /// hears another language asked for.
+    #[test]
+    fn a_transcription_naming_no_model_takes_the_windows_or_the_best_that_hears_it() {
+        let installed = [
+            ("base.en", true),
+            ("small", false),
+            ("large-v3-turbo-q5_0", false),
+        ];
+        let pick = |chosen, language| pick_transcriber(&installed, chosen, language);
+        assert_eq!(pick(Some("small"), Some("vi")).as_deref(), Some("small"));
+        assert_eq!(
+            pick(None, Some("vi")).as_deref(),
+            Some("large-v3-turbo-q5_0")
+        );
+        assert_eq!(
+            pick(Some("base.en"), Some("vi")).as_deref(),
+            Some("large-v3-turbo-q5_0"),
+            "English alone does not hear Vietnamese"
+        );
+        assert_eq!(
+            pick(Some("base.en"), None).as_deref(),
+            Some("base.en"),
+            "by ear, as the window's sheet would"
+        );
+        assert_eq!(
+            pick(Some("base.en"), Some("en")).as_deref(),
+            Some("base.en")
+        );
+        assert_eq!(
+            pick(Some("medium"), Some("auto")).as_deref(),
+            Some("large-v3-turbo-q5_0"),
+            "a choice no longer installed"
+        );
+        let english = [("tiny.en", true), ("base.en", true)];
+        assert_eq!(
+            pick_transcriber(&english, None, None).as_deref(),
+            Some("base.en")
+        );
+        assert_eq!(pick_transcriber(&english, None, Some("vi")), None);
+        assert_eq!(pick_transcriber(&[], None, None), None);
+    }
+
+    /// The window's language reaches a transcription that names none, as
+    /// the window has it at the time: with only an English model
+    /// installed, Vietnamese - the window's - finds nothing to hear it
+    /// with and says where models are downloaded, and a language the
+    /// window picks after its server began is the one asked for next.
+    #[test]
+    fn a_transcription_naming_no_language_is_heard_in_the_windows() {
+        let (mut api, scratch, _) = api();
+        let path = project(&mut api, &scratch, "Heard");
+        let added = view(ok(api.dispatch(Request::EditApply {
+            path: path.clone(),
+            command: Box::new(Command::AddMedia {
+                item: still("/nowhere/still.png"),
+            }),
+        })));
+        let placed = view(ok(api.dispatch(Request::EditApply {
+            path: path.clone(),
+            command: Box::new(Command::AddClipAtFirstFree {
+                media_id: added.created_id.expect("minted"),
+                start: 0.0,
+            }),
+        })));
+        let clip_id = placed.project.active().clips[0].id.clone();
+        let transcribe = || Request::CaptionsTranscribe {
+            path: path.clone(),
+            clip_id: clip_id.clone(),
+            model: None,
+            language: None,
+        };
+        let none = err(api.dispatch(transcribe()));
+        assert_eq!(none.code, ErrorCode::NotFound);
+        assert!(none.message.contains("Settings > Transcriber"), "{none}");
+
+        let models = scratch.path().join("data").join("whisper-models");
+        std::fs::create_dir_all(&models).expect("a models folder");
+        std::fs::write(models.join("ggml-base.en.bin"), b"").expect("an English model");
+        let hearing = DefaultHearing::default();
+        api.hear_by_default(hearing.clone());
+        let window = |language: &str| Hearing {
+            model: Some("base.en".to_owned()),
+            language: Some(language.to_owned()),
+        };
+        hearing.set(window("vi"));
+        let english = err(api.dispatch(transcribe()));
+        assert_eq!(english.code, ErrorCode::NotFound);
+        assert!(english.message.contains("hears vi"), "{english}");
+        hearing.set(window("fr"));
+        let later = err(api.dispatch(transcribe()));
+        assert!(later.message.contains("hears fr"), "{later}");
+    }
+
+    /// A hearing this API began stops when its job is cancelled, and when
+    /// the server around it stops - as one does when the assistant's
+    /// conversation ends - wherever the run had got to: here, reading the
+    /// clip's sound. Each ends as cancelled, not heard to its end.
+    #[test]
+    fn a_hearing_ends_when_its_job_is_cancelled_or_its_server_stops() {
+        let scratch = tempfile::tempdir().expect("scratch");
+        let dirs = AppDirs {
+            config: scratch.path().join("config"),
+            data: scratch.path().join("data"),
+        };
+        // Each hearing waits as it begins to read, until the test has
+        // stopped it.
+        let (reading, read) = std::sync::mpsc::channel::<String>();
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let wait = Mutex::new(wait);
+        let patience = std::time::Duration::from_secs(60);
+        let mut api = Api::with_dirs(
+            dirs,
+            Arc::new(move |event| {
+                if let Event::CaptionsProgress { job, stage, .. } = &event
+                    && stage == "reading"
+                {
+                    let _ = reading.send(job.clone());
+                    let _ = wait.lock().expect("the wait").recv_timeout(patience);
+                }
+            }),
+        );
+        let path = project(&mut api, &scratch, "Stopped");
+        // A second of silence, 16 kHz mono.
+        let take = scratch.path().join("take.wav");
+        let data: u32 = 16_000 * 2;
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&(36 + data).to_le_bytes());
+        bytes.extend_from_slice(b"WAVEfmt ");
+        for field in [16u32.to_le_bytes(), [1, 0, 1, 0], 16_000u32.to_le_bytes()] {
+            bytes.extend_from_slice(&field);
+        }
+        bytes.extend_from_slice(&32_000u32.to_le_bytes());
+        bytes.extend_from_slice(&[2, 0, 16, 0]);
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&data.to_le_bytes());
+        bytes.resize(44 + data as usize, 0);
+        std::fs::write(&take, bytes).expect("writes the take");
+        let mut sound = still(&take.to_string_lossy());
+        sound.kind = MediaKind::Audio;
+        sound.duration = Some(1.0);
+        sound.has_audio = true;
+        let added = view(ok(api.dispatch(Request::EditApply {
+            path: path.clone(),
+            command: Box::new(Command::AddMedia { item: sound }),
+        })));
+        let placed = view(ok(api.dispatch(Request::EditApply {
+            path: path.clone(),
+            command: Box::new(Command::AddClipAtFirstFree {
+                media_id: added.created_id.expect("minted"),
+                start: 0.0,
+            }),
+        })));
+        let clip_id = placed.project.active().clips[0].id.clone();
+        // Never loaded: each hearing is stopped before it would be.
+        let models = scratch.path().join("data").join("whisper-models");
+        std::fs::create_dir_all(&models).expect("a models folder");
+        std::fs::write(models.join("ggml-base.en.bin"), b"stand-in").expect("a model");
+        let hear = |api: &mut Api| match ok(api.dispatch(Request::CaptionsTranscribe {
+            path: path.clone(),
+            clip_id: clip_id.clone(),
+            model: Some("base.en".to_owned()),
+            language: None,
+        })) {
+            Reply::Started(started) => started.job,
+            _ => panic!("not a job"),
+        };
+        let ended = |api: &mut Api, job: &str| match ok(api.dispatch(Request::ExportStatus {
+            job: job.to_owned(),
+        })) {
+            Reply::Job(status) => status.state,
+            _ => panic!("not a job's status"),
+        };
+
+        let first = hear(&mut api);
+        assert_eq!(read.recv_timeout(patience).as_deref(), Ok(first.as_str()));
+        ok(api.dispatch(Request::CaptionsCancel { job: first.clone() }));
+        go.send(()).expect("reads on");
+        api.finish();
+        assert_eq!(ended(&mut api, &first), JobState::Cancelled);
+
+        let second = hear(&mut api);
+        assert_eq!(read.recv_timeout(patience).as_deref(), Ok(second.as_str()));
+        assert_eq!(api.stopper().cancel_all(), 1);
+        go.send(()).expect("reads on");
+        api.finish();
+        assert_eq!(ended(&mut api, &second), JobState::Cancelled);
     }
 
     /// Freeze splits a picture and holds it in one undo step; reverse and
@@ -4308,9 +4807,12 @@ mod tests {
                 start: 0.0,
                 end: 1.0,
                 text: "hello".to_owned(),
+                words: Vec::new(),
             }],
             placement: None,
             size: None,
+            length: None,
+            word_effect: None,
         }));
         assert_eq!(edits(), 3, "captions");
         ok(api.dispatch(Request::ClipsFreeze {
@@ -4393,9 +4895,12 @@ mod tests {
                     start: 0.0,
                     end: 1.0,
                     text: "hi".to_owned(),
+                    words: Vec::new(),
                 }],
                 placement: None,
                 size: None,
+                length: None,
+                word_effect: None,
             },
             Request::MediaPeaks {
                 path: Some(path.clone()),

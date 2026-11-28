@@ -22,10 +22,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use concat_core::Halt;
 use concat_host::captions::{
-    CAPTION_OFFSETS, CAPTION_SIZES, SaidWord, WordEffect, caption_look, place_captions, word_effect,
+    CAPTION_OFFSETS, CAPTION_SIZES, Heard, Length, WordEffect, caption_look,
+    effects_shared_by_length, heard_cues, place_captions,
 };
 use concat_project::Command;
-use concat_project::model::{AppliedFilter, CaptionCue};
+use concat_project::model::CaptionCue;
 use concat_project::model::{ClipKind, TextStyle};
 use concat_project::srt;
 use concat_speech::JobStage;
@@ -231,6 +232,7 @@ impl CaptionsPane {
                 studio.prefs.caption_language = self.language.clone();
                 studio.prefs.caption_language_chosen = true;
                 studio.prefs.save(&studio.host.dirs);
+                share_hearing(studio);
             }
             CaptionsMsg::PlacementChanged(index) => {
                 self.placement = (index.max(0) as usize).min(2);
@@ -277,39 +279,26 @@ impl CaptionsPane {
                         };
                         let look = subject.look;
                         let (base, font) = caption_base(studio);
-                        let length = self.length.unwrap_or(SHORT_RUNS);
+                        let length = Length::from_row(self.length.unwrap_or(SHORT_RUNS));
                         let effect = WordEffect::from_row(self.effect);
                         let style = caption_look(look, base.as_ref()).style;
-                        let cues: Vec<CaptionCue> = segments
-                            .iter()
-                            .filter(|segment| !segment.text.trim().is_empty())
-                            .flat_map(|segment| {
-                                caption_runs(segment, length)
-                                    .into_iter()
-                                    .zip(caption_groups(segment, length))
-                            })
-                            .map(|(run, words)| {
-                                let start = subject.start + run.start / subject.speed;
-                                let duration = ((run.end - run.start) / subject.speed).max(0.2);
-                                let said: Vec<SaidWord> = words
-                                    .into_iter()
-                                    .map(|word| SaidWord {
-                                        start: subject.start + word.start / subject.speed,
-                                        text: word.text,
-                                    })
-                                    .collect();
-                                CaptionCue {
-                                    start,
-                                    duration,
-                                    effects: word_effect(
-                                        effect, &style, &run.text, &said, start, duration,
-                                    )
-                                    .into_iter()
-                                    .collect(),
-                                    text: run.text,
-                                }
+                        let heard: Vec<Heard> = segments
+                            .into_iter()
+                            .map(|segment| Heard {
+                                start: segment.start,
+                                end: segment.end,
+                                text: segment.text,
+                                words: segment.words,
                             })
                             .collect();
+                        let cues = heard_cues(
+                            &heard,
+                            subject.start,
+                            subject.speed,
+                            length,
+                            effect,
+                            &style,
+                        );
                         let count = cues.len();
                         let commands: Vec<Command> = place_captions(cues, look, base.as_ref())
                             .into_iter()
@@ -831,92 +820,49 @@ fn opening_language(remembered: Option<&str>, chosen: bool, interface: &str) -> 
     if let Some(code) = remembered {
         return (language_row(Some(code)) > 0).then(|| code.to_owned());
     }
-    let vietnamese = interface
+    (!chosen && vietnamese(interface)).then(|| "vi".to_owned())
+}
+
+/// Whether the `interface`'s locale code is Vietnamese.
+fn vietnamese(interface: &str) -> bool {
+    interface
         .split(['-', '_'])
         .next()
-        .is_some_and(|language| language.eq_ignore_ascii_case("vi"));
-    (!chosen && vietnamese).then(|| "vi".to_owned())
+        .is_some_and(|language| language.eq_ignore_ascii_case("vi"))
+}
+
+/// The language an agent's clip is heard in when its caller names none,
+/// given what the sheet `remembered`, whether a pick was ever made and the
+/// `interface`'s locale code: Vietnamese in a Vietnamese window whatever
+/// the sheet last asked for - a clip there is Vietnamese unless the person
+/// says otherwise, and an agent told so names the language - and in any
+/// other window the language the sheet would open on.
+fn agents_language(remembered: Option<&str>, chosen: bool, interface: &str) -> Option<String> {
+    if vietnamese(interface) {
+        return Some("vi".to_owned());
+    }
+    opening_language(remembered, chosen, interface)
+}
+
+/// Brings what the window's servers hear a clip with, when their caller
+/// names no speech model or no language, up to date: the transcriber
+/// chosen in Settings, and [`agents_language`]. Called as a server starts
+/// and wherever one of the choices it is made of changes, so a server
+/// started long before hears with the window's choices of the moment.
+pub fn share_hearing(studio: &Studio) {
+    studio.host.hearing.set(concat_api::Hearing {
+        model: studio.prefs.transcriber_model.clone(),
+        language: agents_language(
+            studio.prefs.caption_language.as_deref(),
+            studio.prefs.caption_language_chosen,
+            &crate::i18n::current(),
+        ),
+    });
 }
 
 /// Length's row for a short run of words: what the sheet opens on the
 /// first time.
 const SHORT_RUNS: usize = 1;
-
-/// The captions one line of speech becomes, in seconds of the window: the
-/// whole line for Length's row 0; for row 1 runs of at most four words
-/// and some twenty letters, as short videos caption speech; for row 2 one
-/// word each. Words are the line's own times where whisper kept them, its
-/// span shared by length where it did not. Each run ends where the next
-/// begins at the latest, so a short word padded to a readable length does
-/// not stand over the next.
-fn caption_runs(segment: &Segment, length: usize) -> Vec<concat_speech::words::Word> {
-    use concat_speech::words::{Word, join};
-    if length == 0 {
-        return vec![Word {
-            start: segment.start,
-            end: segment.end,
-            text: segment.text.trim().to_owned(),
-        }];
-    }
-    let mut runs: Vec<Word> = caption_groups(segment, length)
-        .iter()
-        .filter_map(|group| join(group))
-        .collect();
-    for index in 1..runs.len() {
-        let next = runs[index].start;
-        if runs[index - 1].end > next {
-            runs[index - 1].end = next;
-        }
-    }
-    runs
-}
-
-/// The words of each caption [`caption_runs`] makes of one line, in the
-/// same order, each with its own time: what a caption lit word by word as
-/// it is said is keyed to. The line's own word times where whisper kept
-/// them, its span shared by length where it did not.
-fn caption_groups(segment: &Segment, length: usize) -> Vec<Vec<concat_speech::words::Word>> {
-    use concat_speech::words::{chunk_groups, share_by_length};
-    let words = if segment.words.is_empty() {
-        let texts: Vec<String> = segment.text.split_whitespace().map(str::to_owned).collect();
-        share_by_length(&texts, segment.start, segment.end)
-    } else {
-        segment.words.clone()
-    };
-    match length {
-        0 => vec![words],
-        1 => chunk_groups(&words, 4, 22),
-        _ => chunk_groups(&words, 1, usize::MAX),
-    }
-}
-
-/// The effect Word effect's row puts on a caption from `start` lasting
-/// `duration` saying `text`, with no times for its words: a script typed
-/// in, a subtitle file. Its span is shared among its words by their
-/// length, as speech with no word times is.
-fn effects_shared_by_length(
-    effect: WordEffect,
-    style: &TextStyle,
-    text: &str,
-    start: f64,
-    duration: f64,
-) -> Vec<AppliedFilter> {
-    if effect == WordEffect::None {
-        return Vec::new();
-    }
-    let texts: Vec<String> = text.split_whitespace().map(str::to_owned).collect();
-    let said: Vec<SaidWord> =
-        concat_speech::words::share_by_length(&texts, start, start + duration)
-            .into_iter()
-            .map(|word| SaidWord {
-                start: word.start,
-                text: word.text,
-            })
-            .collect();
-    word_effect(effect, style, text, &said, start, duration)
-        .into_iter()
-        .collect()
-}
 
 /// The language at row `index` of the list; `None` for "Auto-detect" and
 /// for a row past its end.
@@ -1321,58 +1267,25 @@ mod tests {
         );
     }
 
-    /// A line becomes itself, runs of at most four words, or one word a
-    /// caption, in order, each ending where the next begins at the latest.
+    /// An agent's clip is heard in Vietnamese in a Vietnamese window
+    /// whatever the sheet last asked for, Auto-detect included; any other
+    /// window hears it in the language the sheet would open on.
     #[test]
-    fn a_line_is_cut_into_short_runs_or_words_as_length_asks() {
-        use super::caption_runs;
-        let line = concat_speech::transcribe::Segment {
-            start: 1.0,
-            end: 5.0,
-            text: "Hôm nay mình giới thiệu sản phẩm mới".to_owned(),
-            words: Vec::new(),
-        };
-        let whole = caption_runs(&line, 0);
-        assert_eq!(whole.len(), 1);
-        assert_eq!((whole[0].start, whole[0].end), (1.0, 5.0));
-        let short = caption_runs(&line, 1);
-        assert!(short.len() >= 2);
-        assert!(short.iter().all(|run| run.text.split(' ').count() <= 4));
-        let joined: Vec<&str> = short.iter().flat_map(|run| run.text.split(' ')).collect();
-        assert_eq!(joined, line.text.split(' ').collect::<Vec<_>>());
-        let words = caption_runs(&line, 2);
-        assert_eq!(words.len(), 8);
-        assert!(
-            words
-                .windows(2)
-                .all(|pair| pair[0].end <= pair[1].start + 1e-12)
-        );
-        assert_eq!(words.first().map(|w| w.start), Some(1.0));
-        assert_eq!(words.last().map(|w| w.end), Some(5.0));
-    }
-
-    /// Each caption's words come in the same order as the captions, the
-    /// words of each the ones its text is made of, so a caption lit word
-    /// by word is keyed to its own words.
-    #[test]
-    fn each_captions_words_are_its_own() {
-        use super::{caption_groups, caption_runs};
-        let line = concat_speech::transcribe::Segment {
-            start: 1.0,
-            end: 5.0,
-            text: "Hôm nay mình giới thiệu sản phẩm mới".to_owned(),
-            words: Vec::new(),
-        };
-        for length in 0..3 {
-            let runs = caption_runs(&line, length);
-            let groups = caption_groups(&line, length);
-            assert_eq!(runs.len(), groups.len(), "length {length}");
-            for (run, group) in runs.iter().zip(&groups) {
-                let words: Vec<&str> = group.iter().map(|word| word.text.as_str()).collect();
-                assert_eq!(run.text, words.join(" "), "length {length}");
-                assert_eq!(group.first().map(|word| word.start), Some(run.start));
-            }
+    fn an_agents_clip_is_heard_in_vietnamese_in_a_vietnamese_window() {
+        use super::agents_language;
+        for (remembered, chosen) in [(None, false), (Some("en"), true), (None, true)] {
+            assert_eq!(
+                agents_language(remembered, chosen, "vi").as_deref(),
+                Some("vi"),
+                "{remembered:?}"
+            );
         }
+        assert_eq!(agents_language(None, false, "vi_VN").as_deref(), Some("vi"));
+        assert_eq!(
+            agents_language(Some("id"), true, "en").as_deref(),
+            Some("id")
+        );
+        assert_eq!(agents_language(None, false, "en"), None);
     }
 
     /// A subtitle file read in with a word effect chosen gives each caption

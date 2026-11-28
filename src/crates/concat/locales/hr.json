@@ -164,6 +164,8 @@
   "captions.wordEffectKaraoke": "Karaoke",
   "captions.wordEffectNone": "None",
   "captions.wordEffectReveal": "Words come in one by one",
+  "assistant.toolTranscribe": "Hearing what is said",
+  "assistant.toolTranscribeCancel": "Cancelling the hearing",
   "clipInspector.add": "Dodaj",
   "clipInspector.analysis": "Analiza",
   "clipInspector.audioTrack": "Zvučna traka",

@@ -781,6 +781,8 @@ fn start_server(
     let exporter = studio.host.exporter.clone();
     let open_projects = studio.host.open_projects.clone();
     let transcriber = Arc::clone(&studio.host.transcriber);
+    crate::panes::captions::share_hearing(studio);
+    let hearing = studio.host.hearing.clone();
     let speech = Arc::clone(&studio.host.speech);
     let reversers = Arc::clone(&studio.host.reversers);
     let config = concat_server::Config {
@@ -796,6 +798,7 @@ fn start_server(
         api.share_exporter(exporter);
         api.share_open_projects(open_projects);
         api.share_transcriber(transcriber);
+        api.hear_by_default(hearing);
         api.share_speech(speech);
         api.share_reversers(reversers);
         // Always lent: this server exists to edit the project on screen.
@@ -1076,6 +1079,12 @@ pub fn system_prompt(project: &str, exports: &Path, language: &str) -> String {
          - Make one small change at a time. After a change that shows, look at it with \
          preview_frame.\n\
          - Do not export unless the user asks you to. An export goes in {exports}.\n\
+         - You can caption a clip from what is said in it: captions_transcribe hears its words, \
+         each with its time - in Vietnamese by default in a Vietnamese window, or pass language - \
+         and captions_place lays them down from that hearing's job, in short runs, whole lines or \
+         one word at a time, with a word effect such as karaoke or highlight when the user wants \
+         one. Give it as corrections only the lines it misheard, such as a brand, a price or a \
+         phone number.\n\
          - When you are done, say in a sentence or two what you changed.\n\
          \n\
          The project is live in the window: each edit appears on the user's screen at once and \
@@ -1289,6 +1298,11 @@ mod tests {
         assert!(prompt.contains("timeline_read before you change anything"));
         assert!(prompt.contains("preview_frame"));
         assert!(prompt.contains("Do not export unless the user asks"));
+        assert!(prompt.contains("captions_transcribe hears its words"));
+        assert!(prompt.contains("in Vietnamese by default in a Vietnamese window"));
+        assert!(prompt.contains("captions_place lays them down from that hearing's job"));
+        assert!(prompt.contains("karaoke"));
+        assert!(prompt.contains("as corrections only the lines it misheard"));
         assert!(prompt.contains("/films/Reel/exports"));
         assert!(prompt.contains("saves it by itself"));
         assert!(prompt.contains("busy, nothing was changed"));

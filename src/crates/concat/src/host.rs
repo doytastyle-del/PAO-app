@@ -42,6 +42,10 @@ pub struct Host {
     pub exporter: Exporter,
     /// whisper.cpp, and its model downloads.
     pub transcriber: Arc<Transcriber>,
+    /// What the window's servers hear a clip with when their caller names
+    /// no speech model or no language, kept up to date with the window's
+    /// choices (`crate::panes::captions::share_hearing`).
+    pub hearing: concat_api::DefaultHearing,
     /// Text to speech, and its model downloads.
     pub speech: Arc<Speech>,
     /// Titles painted to pictures, and the cache of them.
@@ -119,6 +123,7 @@ impl Host {
             },
             exporter: Exporter::new(),
             transcriber: Arc::new(Transcriber::new()),
+            hearing: concat_api::DefaultHearing::default(),
             speech: Arc::new(Speech::new()),
             server: None,
             open_projects: concat_api::OpenProjects::default(),

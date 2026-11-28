@@ -9,11 +9,16 @@
 //! Captions go on a caption lane, laid by one `PlaceCaptions`: one edit
 //! however many there are, and one look the lane keeps, so restyling them
 //! all is one `SetCaptionLook` rather than an edit to every caption.
+//!
+//! What was heard is cut into captions as the sheet's Length asks - whole
+//! lines, short runs, one word - and each caption can carry a word effect
+//! keyed to when each of its words is said.
 
 use std::collections::BTreeMap;
 
 use concat_project::Command;
 use concat_project::model::{AppliedFilter, CaptionCue, CaptionLook, KeyEase, ParamKey, TextStyle};
+use serde::{Deserialize, Serialize};
 
 /// Where a caption sits, by the sheet's row: a frame-height fraction from
 /// the centre, positive down. Bottom, centre, top.
@@ -37,24 +42,249 @@ pub struct Heard {
     pub end: f64,
     /// What was said.
     pub text: String,
+    /// Its words and when each was said, in seconds of the clip's sound
+    /// like the stretch's: what short captions and a word effect are cut
+    /// from. Taken while they are the text's words in number and lie in
+    /// order inside the stretch; otherwise, and when there are none, its
+    /// span is shared among the text's words by their length.
+    pub words: Vec<Word>,
+}
+
+/// One word said, and when, in seconds of the clip's sound like the
+/// stretch it was said in.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Word {
+    /// When the word starts.
+    pub start: f64,
+    /// When it ends.
+    pub end: f64,
+    /// The word, with any punctuation that follows it.
+    pub text: String,
+}
+
+/// How much each caption holds, by the Captions sheet's Length row.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Length {
+    /// A whole stretch, as it was said.
+    Line,
+    /// Runs of at most four words and some twenty letters, ending at a
+    /// sentence's end, as short videos caption speech: what the sheet
+    /// opens on the first time.
+    #[default]
+    Short,
+    /// One word each.
+    Word,
+}
+
+impl Length {
+    /// Every length, in the order the sheet lists them.
+    pub const ALL: [Length; 3] = [Length::Line, Length::Short, Length::Word];
+
+    /// The length at row `row` of the sheet's list; one word past its end.
+    pub fn from_row(row: usize) -> Length {
+        Length::ALL.get(row).copied().unwrap_or(Length::Word)
+    }
 }
 
 /// The cues for what was heard in a clip that starts at `clip_start` on
-/// the timeline and plays at `speed`: one a stretch, where it was said and
-/// never shorter than a word can be read. Stretches with no words are left
-/// out.
-pub fn heard_cues(heard: &[Heard], clip_start: f64, speed: f64) -> Vec<CaptionCue> {
+/// the timeline and plays at `speed`: each stretch cut into captions as
+/// `length` asks, each where it was said and never shorter than a word can
+/// be read, carrying `effect` keyed to when each of its words is said, in
+/// `look` - the caption lane's style, which a highlight's colour is suited
+/// to. Stretches with no words are left out.
+pub fn heard_cues(
+    heard: &[Heard],
+    clip_start: f64,
+    speed: f64,
+    length: Length,
+    effect: WordEffect,
+    look: &TextStyle,
+) -> Vec<CaptionCue> {
     let speed = if speed > 0.0 { speed } else { 1.0 };
+    let on_timeline = |seconds: f64| clip_start + seconds / speed;
     heard
         .iter()
         .filter(|stretch| !stretch.text.trim().is_empty())
-        .map(|stretch| CaptionCue {
-            start: clip_start + stretch.start / speed,
-            duration: ((stretch.end - stretch.start) / speed).max(SHORTEST),
-            text: stretch.text.trim().to_owned(),
-            effects: Vec::new(),
+        .flat_map(|stretch| {
+            caption_runs(stretch, length)
+                .into_iter()
+                .zip(caption_groups(stretch, length))
+        })
+        .map(|(run, words)| {
+            let start = on_timeline(run.start);
+            let duration = ((run.end - run.start) / speed).max(SHORTEST);
+            let said: Vec<SaidWord> = words
+                .into_iter()
+                .map(|word| SaidWord {
+                    start: on_timeline(word.start),
+                    text: word.text,
+                })
+                .collect();
+            CaptionCue {
+                start,
+                duration,
+                effects: word_effect(effect, look, &run.text, &said, start, duration)
+                    .into_iter()
+                    .collect(),
+                text: run.text,
+            }
         })
         .collect()
+}
+
+/// The captions one stretch becomes, as `length` asks, in seconds of the
+/// clip's sound: the whole stretch for [`Length::Line`]; for
+/// [`Length::Short`] runs of at most four words and some twenty letters,
+/// as short videos caption speech; for [`Length::Word`] one word each.
+/// Each run ends where the next begins at the latest, so a short word
+/// padded to a readable length does not stand over the next.
+pub fn caption_runs(heard: &Heard, length: Length) -> Vec<Word> {
+    if length == Length::Line {
+        return vec![Word {
+            start: heard.start,
+            end: heard.end,
+            text: heard.text.trim().to_owned(),
+        }];
+    }
+    let mut runs: Vec<Word> = caption_groups(heard, length)
+        .iter()
+        .filter_map(|group| join(group))
+        .collect();
+    for index in 1..runs.len() {
+        let next = runs[index].start;
+        if runs[index - 1].end > next {
+            runs[index - 1].end = next;
+        }
+    }
+    runs
+}
+
+/// The words of each caption [`caption_runs`] makes of one stretch, in the
+/// same order, each with its own time: what a caption lit word by word as
+/// it is said is keyed to.
+pub fn caption_groups(heard: &Heard, length: Length) -> Vec<Vec<Word>> {
+    let words = timed_words(heard);
+    match length {
+        Length::Line => vec![words],
+        Length::Short => chunk_groups(&words, 4, 22),
+        Length::Word => chunk_groups(&words, 1, usize::MAX),
+    }
+}
+
+/// A stretch's words, each with its time: its own while they are its
+/// text's words in number and lie in order inside it - spelled as the text
+/// spells them, so a word corrected there keeps the moment it was said -
+/// and its span shared among the text's words by their length otherwise.
+fn timed_words(heard: &Heard) -> Vec<Word> {
+    let texts: Vec<String> = heard.text.split_whitespace().map(str::to_owned).collect();
+    let inside =
+        |word: &Word| heard.start <= word.start && word.start <= word.end && word.end <= heard.end;
+    let own = heard.words.len() == texts.len()
+        && heard.words.iter().all(inside)
+        && heard
+            .words
+            .windows(2)
+            .all(|pair| pair[0].end <= pair[1].start);
+    if !own {
+        return share_by_length(&texts, heard.start, heard.end);
+    }
+    heard
+        .words
+        .iter()
+        .zip(texts)
+        .map(|(word, text)| Word {
+            start: word.start,
+            end: word.end,
+            text,
+        })
+        .collect()
+}
+
+/// `texts` laid end to end over `[start, end]`, each as long as its share
+/// of the letters: what a line with no word times becomes.
+pub fn share_by_length(texts: &[String], start: f64, end: f64) -> Vec<Word> {
+    let weight = |text: &String| text.chars().count().max(1) as f64;
+    let total: f64 = texts.iter().map(weight).sum();
+    let span = (end - start).max(0.0);
+    let mut at = start;
+    let count = texts.len();
+    texts
+        .iter()
+        .enumerate()
+        .map(|(index, text)| {
+            let to = if index + 1 == count {
+                end
+            } else {
+                at + span * weight(text) / total
+            };
+            let word = Word {
+                start: at,
+                end: to,
+                text: text.clone(),
+            };
+            at = to;
+            word
+        })
+        .collect()
+}
+
+/// `words` cut into short captions, in order: each holds at most
+/// `max_words` words and, where it can, at most `max_chars` letters with
+/// the spaces between, starting where its first word starts and ending
+/// where its last ends. A word longer than `max_chars` is a caption of its
+/// own. A sentence's end ends a caption too.
+pub fn chunk_words(words: &[Word], max_words: usize, max_chars: usize) -> Vec<Word> {
+    chunk_groups(words, max_words, max_chars)
+        .iter()
+        .filter_map(|group| join(group))
+        .collect()
+}
+
+/// The words of each short caption [`chunk_words`] makes, in order: what a
+/// caption keyed word by word needs, each word with its own time.
+pub fn chunk_groups(words: &[Word], max_words: usize, max_chars: usize) -> Vec<Vec<Word>> {
+    let max_words = max_words.max(1);
+    let mut groups: Vec<Vec<Word>> = Vec::new();
+    let mut current: Vec<Word> = Vec::new();
+    let length = |run: &[Word]| -> usize {
+        run.iter()
+            .map(|word| word.text.chars().count())
+            .sum::<usize>()
+            + run.len().saturating_sub(1)
+    };
+    let close = |run: &mut Vec<Word>, groups: &mut Vec<Vec<Word>>| {
+        if !run.is_empty() {
+            groups.push(std::mem::take(run));
+        }
+    };
+    for word in words {
+        let mut tried = current.clone();
+        tried.push(word.clone());
+        if !current.is_empty() && (tried.len() > max_words || length(&tried) > max_chars) {
+            close(&mut current, &mut groups);
+        }
+        current.push(word.clone());
+        if word.text.ends_with(['.', '!', '?', '…']) {
+            close(&mut current, &mut groups);
+        }
+    }
+    close(&mut current, &mut groups);
+    groups
+}
+
+/// `group` as one caption: from its first word's start to its last's end,
+/// the words with a space between. None for no words.
+pub fn join(group: &[Word]) -> Option<Word> {
+    let (first, last) = (group.first()?, group.last()?);
+    Some(Word {
+        start: first.start,
+        end: last.end,
+        text: group
+            .iter()
+            .map(|word| word.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" "),
+    })
 }
 
 pub use concat_project::word_look::{WORD_HIGHLIGHT, WORD_REVEAL};
@@ -222,6 +452,34 @@ pub fn word_effect(
     })
 }
 
+/// The effects `effect` gives a caption in `look` from `start` lasting
+/// `duration` saying `text`, with no times for its words - a script typed
+/// in, a subtitle file - as its cue carries them: its span shared among
+/// its words by their length, as speech with no word times is. None for no
+/// effect.
+pub fn effects_shared_by_length(
+    effect: WordEffect,
+    look: &TextStyle,
+    text: &str,
+    start: f64,
+    duration: f64,
+) -> Vec<AppliedFilter> {
+    if effect == WordEffect::None {
+        return Vec::new();
+    }
+    let texts: Vec<String> = text.split_whitespace().map(str::to_owned).collect();
+    let said: Vec<SaidWord> = share_by_length(&texts, start, start + duration)
+        .into_iter()
+        .map(|word| SaidWord {
+            start: word.start,
+            text: word.text,
+        })
+        .collect();
+    word_effect(effect, look, text, &said, start, duration)
+        .into_iter()
+        .collect()
+}
+
 /// A caption lane's look: the kept look where there is one (family,
 /// weight, colours, stroke, shadow, background) at the sheet's size and
 /// place, the bundled face otherwise. `look` is (offset from the middle,
@@ -276,12 +534,25 @@ mod tests {
             start,
             end,
             text: text.to_owned(),
+            words: Vec::new(),
         }
+    }
+
+    /// Each stretch a caption, as it was said, with no effect.
+    fn whole_lines(heard: &[Heard], clip_start: f64, speed: f64) -> Vec<CaptionCue> {
+        heard_cues(
+            heard,
+            clip_start,
+            speed,
+            Length::Line,
+            WordEffect::None,
+            &TextStyle::default(),
+        )
     }
 
     #[test]
     fn a_stretch_lands_where_it_was_said_at_the_clips_speed() {
-        let cues = heard_cues(
+        let cues = whole_lines(
             &[heard(2.0, 4.0, " hello "), heard(5.0, 5.05, "hi")],
             10.0,
             2.0,
@@ -299,8 +570,227 @@ mod tests {
 
     #[test]
     fn a_stretch_with_no_words_is_left_out() {
-        assert!(heard_cues(&[heard(0.0, 1.0, "   ")], 0.0, 1.0).is_empty());
+        assert!(whole_lines(&[heard(0.0, 1.0, "   ")], 0.0, 1.0).is_empty());
         assert!(place_captions(Vec::new(), (0.0, 0.05), None).is_none());
+    }
+
+    /// A line becomes itself, runs of at most four words, or one word a
+    /// caption, in order, each ending where the next begins at the latest.
+    #[test]
+    fn a_line_is_cut_into_short_runs_or_words_as_length_asks() {
+        let line = heard(1.0, 5.0, "Hôm nay mình giới thiệu sản phẩm mới");
+        let whole = caption_runs(&line, Length::Line);
+        assert_eq!(whole.len(), 1);
+        assert_eq!((whole[0].start, whole[0].end), (1.0, 5.0));
+        let short = caption_runs(&line, Length::Short);
+        assert!(short.len() >= 2);
+        assert!(short.iter().all(|run| run.text.split(' ').count() <= 4));
+        let joined: Vec<&str> = short.iter().flat_map(|run| run.text.split(' ')).collect();
+        assert_eq!(joined, line.text.split(' ').collect::<Vec<_>>());
+        let words = caption_runs(&line, Length::Word);
+        assert_eq!(words.len(), 8);
+        assert!(
+            words
+                .windows(2)
+                .all(|pair| pair[0].end <= pair[1].start + 1e-12)
+        );
+        assert_eq!(words.first().map(|w| w.start), Some(1.0));
+        assert_eq!(words.last().map(|w| w.end), Some(5.0));
+        assert_eq!(Length::from_row(1), Length::Short);
+        assert_eq!(Length::from_row(9), Length::Word);
+    }
+
+    /// Each caption's words come in the same order as the captions, the
+    /// words of each the ones its text is made of, so a caption lit word
+    /// by word is keyed to its own words.
+    #[test]
+    fn each_captions_words_are_its_own() {
+        let line = heard(1.0, 5.0, "Hôm nay mình giới thiệu sản phẩm mới");
+        for length in Length::ALL {
+            let runs = caption_runs(&line, length);
+            let groups = caption_groups(&line, length);
+            assert_eq!(runs.len(), groups.len(), "{length:?}");
+            for (run, group) in runs.iter().zip(&groups) {
+                let words: Vec<&str> = group.iter().map(|word| word.text.as_str()).collect();
+                assert_eq!(run.text, words.join(" "), "{length:?}");
+                assert_eq!(group.first().map(|word| word.start), Some(run.start));
+            }
+        }
+    }
+
+    fn word(start: f64, end: f64, text: &str) -> Word {
+        Word {
+            start,
+            end,
+            text: text.to_owned(),
+        }
+    }
+
+    /// A stretch's words keep the times they were said at, and a word
+    /// corrected in its text keeps its own; words that are not the text's
+    /// in number, or that stray outside the stretch, give way to its span
+    /// shared by length.
+    #[test]
+    fn heard_words_keep_their_times_and_a_corrected_one_keeps_its_own() {
+        let mut said = heard(2.0, 4.0, "Bấm giỏ hàng");
+        said.words = vec![
+            word(2.0, 2.4, "Bấm"),
+            word(2.5, 3.1, "giò"),
+            word(3.2, 4.0, "hàng"),
+        ];
+        let groups = caption_groups(&said, Length::Word);
+        let kept: Vec<(f64, &str)> = groups
+            .iter()
+            .flatten()
+            .map(|word| (word.start, word.text.as_str()))
+            .collect();
+        assert_eq!(kept, [(2.0, "Bấm"), (2.5, "giỏ"), (3.2, "hàng")]);
+
+        let shared = |said: &Heard| -> Vec<(f64, f64)> {
+            caption_groups(said, Length::Word)
+                .iter()
+                .flatten()
+                .map(|word| (word.start, word.end))
+                .collect()
+        };
+        let by_length: Vec<(f64, f64)> = share_by_length(
+            &["Bấm".to_owned(), "giỏ".to_owned(), "hàng".to_owned()],
+            2.0,
+            4.0,
+        )
+        .iter()
+        .map(|word| (word.start, word.end))
+        .collect();
+        let mut fewer = said.clone();
+        fewer.words.pop();
+        assert_eq!(shared(&fewer), by_length, "two words for three");
+        let mut strayed = said.clone();
+        strayed.words[2] = word(3.2, 9.0, "hàng");
+        assert_eq!(shared(&strayed), by_length, "past the stretch's end");
+        let mut crossed = said.clone();
+        crossed.words.swap(0, 1);
+        assert_eq!(shared(&crossed), by_length, "out of order");
+    }
+
+    /// Heard words become captions where they were said, as long as asked,
+    /// each lit by its own words' moments on the timeline.
+    #[test]
+    fn heard_cues_are_cut_as_asked_and_keyed_to_each_words_moment() {
+        let mut said = heard(0.0, 2.0, "Mua ngay");
+        said.words = vec![word(0.0, 0.5, "Mua"), word(0.5, 2.0, "ngay")];
+        let look = TextStyle::default();
+        let cues = heard_cues(
+            std::slice::from_ref(&said),
+            10.0,
+            1.0,
+            Length::Short,
+            WordEffect::Karaoke,
+            &look,
+        );
+        assert_eq!(cues.len(), 1);
+        assert_eq!(
+            (cues[0].start, cues[0].duration, cues[0].text.as_str()),
+            (10.0, 2.0, "Mua ngay")
+        );
+        assert_eq!(cues[0].effects.len(), 1);
+        assert_eq!(cues[0].effects[0].params.get("mode"), Some(&1.0));
+        assert_eq!(
+            ats_and_values(&cues[0].effects[0].keys["word"]),
+            [(0.0, 1.0), (0.25, 2.0), (1.0, 3.0)]
+        );
+
+        let words = heard_cues(&[said], 10.0, 2.0, Length::Word, WordEffect::None, &look);
+        let texts: Vec<(f64, &str)> = words
+            .iter()
+            .map(|cue| (cue.start, cue.text.as_str()))
+            .collect();
+        assert_eq!(
+            texts,
+            [(10.0, "Mua"), (10.25, "ngay")],
+            "at twice the speed"
+        );
+        assert!(words.iter().all(|cue| cue.effects.is_empty()));
+    }
+
+    /// A caption with no word times - a script, a subtitle - shares its
+    /// span among its words for the effect, and takes none without one.
+    #[test]
+    fn a_caption_with_no_word_times_shares_its_span_for_the_effect() {
+        let look = TextStyle::default();
+        let lit =
+            effects_shared_by_length(WordEffect::Highlight, &look, "Mua ngay hôm nay", 2.0, 2.0);
+        assert_eq!(lit.len(), 1);
+        assert_eq!(lit[0].id, WORD_HIGHLIGHT);
+        assert_eq!(lit[0].keys["word"].len(), 5, "four words and the end");
+        assert!(effects_shared_by_length(WordEffect::None, &look, "Mua", 0.0, 1.0).is_empty());
+    }
+
+    #[test]
+    fn short_captions_keep_to_their_limits_and_cover_every_word_in_order() {
+        let said = "Hôm nay mình giới thiệu sản phẩm mới. Bấm vào giỏ hàng để mua ngay nhé";
+        let texts_said: Vec<String> = said.split(' ').map(str::to_owned).collect();
+        let words = share_by_length(&texts_said, 0.0, 10.0);
+        let chunks = chunk_words(&words, 4, 22);
+        assert!(
+            chunks
+                .iter()
+                .all(|chunk| chunk.text.split(' ').count() <= 4)
+        );
+        assert!(
+            chunks
+                .iter()
+                .all(|chunk| chunk.text.chars().count() <= 22 || !chunk.text.contains(' '))
+        );
+        let joined: Vec<&str> = chunks
+            .iter()
+            .flat_map(|chunk| chunk.text.split(' '))
+            .collect();
+        assert_eq!(joined, said.split(' ').collect::<Vec<_>>());
+        assert!(
+            chunks
+                .windows(2)
+                .all(|pair| pair[0].end <= pair[1].start + 1e-12)
+        );
+        assert_eq!(chunks.first().map(|c| c.start), Some(0.0));
+        assert_eq!(chunks.last().map(|c| c.end), Some(10.0));
+        // A sentence's end ends a caption.
+        assert!(chunks.iter().any(|chunk| chunk.text.ends_with("mới.")));
+    }
+
+    /// Each short caption's words are the ones it was joined from, each
+    /// with its own time.
+    #[test]
+    fn each_short_captions_words_are_kept_with_their_times() {
+        let said: Vec<String> = "Mua ngay hôm nay nhé các bạn"
+            .split(' ')
+            .map(str::to_owned)
+            .collect();
+        let words = share_by_length(&said, 0.0, 7.0);
+        let groups = chunk_groups(&words, 4, 22);
+        let chunks = chunk_words(&words, 4, 22);
+        assert_eq!(groups.len(), chunks.len());
+        for (group, chunk) in groups.iter().zip(&chunks) {
+            assert_eq!(join(group).as_ref(), Some(chunk));
+        }
+        let flat: Vec<&Word> = groups.iter().flatten().collect();
+        assert_eq!(flat.len(), words.len());
+        assert!(flat.iter().zip(&words).all(|(kept, word)| *kept == word));
+    }
+
+    #[test]
+    fn a_word_longer_than_the_limit_is_a_caption_of_its_own() {
+        let words = share_by_length(
+            &[
+                "ok".to_owned(),
+                "siêuuuuuuuuuudàiiiiiii".to_owned(),
+                "nhé".to_owned(),
+            ],
+            0.0,
+            3.0,
+        );
+        let chunks = chunk_words(&words, 4, 10);
+        let texts: Vec<&str> = chunks.iter().map(|chunk| chunk.text.as_str()).collect();
+        assert_eq!(texts, ["ok", "siêuuuuuuuuuudàiiiiiii", "nhé"]);
     }
 
     /// Placed captions are one edit on one new caption lane, each a title
@@ -310,7 +800,7 @@ mod tests {
     fn captions_are_one_lane_one_edit_and_one_look() {
         let mut editor = concat_project::Editor::new();
         let lanes = editor.project().active().tracks.len();
-        let cues = heard_cues(
+        let cues = whole_lines(
             &[
                 heard(0.0, 1.5, "one"),
                 heard(1.0, 3.0, "two"),

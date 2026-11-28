@@ -164,6 +164,8 @@
   "captions.wordEffectKaraoke": "Karaoke",
   "captions.wordEffectNone": "None",
   "captions.wordEffectReveal": "Words come in one by one",
+  "assistant.toolTranscribe": "Hearing what is said",
+  "assistant.toolTranscribeCancel": "Cancelling the hearing",
   "clipInspector.add": "Tambah",
   "clipInspector.analysis": "Analisis",
   "clipInspector.audioTrack": "Trek audio",
