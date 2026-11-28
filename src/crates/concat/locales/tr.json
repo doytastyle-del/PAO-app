@@ -521,6 +521,7 @@
   "mediaPane.transitions": "Geçişler",
   "mediaPane.videoEffects": "Video efektleri",
   "mediaPane.vietnamese": "Vietnamca",
+  "mediaPane.salesLabels": "Sales labels",
   "meters.clipLight": "Kırpma ışığı: miks tam ölçeğe ulaştığında kırmızı olur.",
   "meters.clipped": "Miks kırpıldı: bir örnek tam ölçeğe ulaştı. Temizlemek için tıklayın.",
   "meters.peak": "Tepe: son anın ulaştığı en yüksek seviye, tam ölçeğin altında dB olarak.",

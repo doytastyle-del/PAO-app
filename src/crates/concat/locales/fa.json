@@ -521,6 +521,7 @@
   "mediaPane.transitions": "Transitionها",
   "mediaPane.videoEffects": "افکت‌های ویدئویی",
   "mediaPane.vietnamese": "ویتنامی",
+  "mediaPane.salesLabels": "Sales labels",
   "meters.clipLight": "چراغ کلیپ: وقتی میکس به حداکثر سطح برسد قرمز می‌شود.",
   "meters.clipped": "میکس کلیپ شد: یک نمونه به حداکثر سطح رسید. برای پاک کردن کلیک کنید.",
   "meters.peak": "اوج: بلندترین سطح لحظهٔ اخیر، به dB زیر مقیاس کامل.",

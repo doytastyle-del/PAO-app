@@ -521,6 +521,7 @@
   "mediaPane.transitions": "Overgangen",
   "mediaPane.videoEffects": "Video-effecten",
   "mediaPane.vietnamese": "Vietnamees",
+  "mediaPane.salesLabels": "Sales labels",
   "meters.clipLight": "Cliplampje: wordt rood als de mix volle schaal bereikt.",
   "meters.clipped": "De mix clipte: een sample bereikte volle schaal. Klik om te wissen.",
   "meters.peak": "Piek: het luidste dat het laatste moment bereikte, in dB onder volle schaal.",

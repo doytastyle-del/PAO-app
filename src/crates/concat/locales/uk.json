@@ -521,6 +521,7 @@
   "mediaPane.transitions": "Переходи",
   "mediaPane.videoEffects": "Відеоефекти",
   "mediaPane.vietnamese": "В'єтнамська",
+  "mediaPane.salesLabels": "Sales labels",
   "meters.clipLight": "Індикатор перевантаження: стає червоним, коли мікс досягає повної шкали.",
   "meters.clipped": "Мікс перевантажено: семпл досяг повної шкали. Клацніть, щоб скинути.",
   "meters.peak": "Пік: найгучніше значення за останню мить, у дБ нижче повної шкали.",

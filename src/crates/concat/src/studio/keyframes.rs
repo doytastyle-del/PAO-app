@@ -1936,32 +1936,23 @@ impl Studio {
         );
 
         // The Text page's presets: the look each card draws its name in.
-        // All of them for the phone's one shelf; on the desktop, Styles
-        // has the Latin ones, Languages, under it, the rest, and
-        // Vietnamese's a shelf of their own.
+        // All of them for the phone's one shelf; on the desktop, each on
+        // the shelf `TextPreset::shelf` names: Styles has the Latin ones,
+        // Languages, under it, the rest, and the Vietnamese ones and the
+        // sales labels a shelf each of their own.
         let cards: Vec<TextPresetData> = self.text_presets.iter().map(preset_card).collect();
-        let latin = |card: &TextPresetData| card.language.eq_ignore_ascii_case("latin");
-        let vietnamese = |card: &TextPresetData| card.language.eq_ignore_ascii_case("vietnamese");
-        sync(
-            &models.style_presets,
-            cards.iter().filter(|card| latin(card)).cloned().collect(),
-        );
-        sync(
-            &models.language_presets,
-            cards
+        let on = |shelf: presets::Shelf| -> Vec<TextPresetData> {
+            self.text_presets
                 .iter()
-                .filter(|card| !latin(card) && !vietnamese(card))
-                .cloned()
-                .collect(),
-        );
-        sync(
-            &models.vietnamese_presets,
-            cards
-                .iter()
-                .filter(|card| vietnamese(card))
-                .cloned()
-                .collect(),
-        );
+                .zip(&cards)
+                .filter(|(preset, _)| preset.shelf() == shelf)
+                .map(|(_, card)| card.clone())
+                .collect()
+        };
+        sync(&models.style_presets, on(presets::Shelf::Styles));
+        sync(&models.language_presets, on(presets::Shelf::Languages));
+        sync(&models.vietnamese_presets, on(presets::Shelf::Vietnamese));
+        sync(&models.sales_label_presets, on(presets::Shelf::SalesLabels));
         sync(&models.text_presets, cards);
 
         // The bin.

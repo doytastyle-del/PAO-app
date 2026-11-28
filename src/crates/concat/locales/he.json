@@ -521,6 +521,7 @@
   "mediaPane.transitions": "מעברים",
   "mediaPane.videoEffects": "אפקטי וידאו",
   "mediaPane.vietnamese": "וייטנאמית",
+  "mediaPane.salesLabels": "Sales labels",
   "meters.clipLight": "נורית קליפינג: הופכת לאדומה כשהמיקס מגיע לסקאלה המלאה.",
   "meters.clipped": "המיקס נקטע: דגימה הגיעה לסקאלה המלאה. יש ללחוץ לניקוי.",
   "meters.peak": "שיא: הרמה הגבוהה ביותר שהרגע האחרון הגיע אליה, ב-dB מתחת לסקאלה המלאה.",

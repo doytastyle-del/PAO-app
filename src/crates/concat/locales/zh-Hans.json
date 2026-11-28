@@ -521,6 +521,7 @@
   "mediaPane.transitions": "转场",
   "mediaPane.videoEffects": "视频效果",
   "mediaPane.vietnamese": "越南语",
+  "mediaPane.salesLabels": "Sales labels",
   "meters.clipLight": "削波指示灯：混音达到满刻度时变红。",
   "meters.clipped": "混音削波：有采样达到满刻度。点击清除。",
   "meters.peak": "峰值：最近一刻达到的最大电平，以低于满刻度的 dB 计。",

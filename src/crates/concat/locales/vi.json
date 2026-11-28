@@ -521,6 +521,7 @@
   "mediaPane.transitions": "Chuyển cảnh",
   "mediaPane.videoEffects": "Hiệu ứng video",
   "mediaPane.vietnamese": "Tiếng Việt",
+  "mediaPane.salesLabels": "Nhãn bán hàng",
   "meters.clipLight": "Đèn báo vỡ tiếng: chuyển đỏ khi bản trộn chạm mức tối đa.",
   "meters.clipped": "Bản trộn bị vỡ tiếng: một mẫu đã chạm mức tối đa. Nhấp để xóa cảnh báo.",
   "meters.peak": "Đỉnh: mức lớn nhất trong khoảnh khắc vừa qua, tính bằng dB dưới mức tối đa.",

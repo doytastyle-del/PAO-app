@@ -521,6 +521,7 @@
   "mediaPane.transitions": "ทรานซิชัน",
   "mediaPane.videoEffects": "เอฟเฟกต์วิดีโอ",
   "mediaPane.vietnamese": "ภาษาเวียดนาม",
+  "mediaPane.salesLabels": "Sales labels",
   "meters.clipLight": "ไฟคลิป: เปลี่ยนเป็นสีแดงเมื่อมิกซ์ถึงสเกลเต็ม",
   "meters.clipped": "มิกซ์เกิดคลิปปิง: มีแซมเปิลถึงสเกลเต็ม คลิกเพื่อล้าง",
   "meters.peak": "พีก: ระดับดังสุดที่ช่วงล่าสุดไปถึง เป็น dB ต่ำกว่าสเกลเต็ม",

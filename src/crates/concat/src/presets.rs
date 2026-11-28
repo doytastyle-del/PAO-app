@@ -21,6 +21,7 @@
 //! order = 10                   # optional: where it sorts; absent sorts last, by name
 //! sample = "Aa"                # optional: what its card draws; see TextPreset::sample
 //! vietnamese = false           # optional: its face lacks Vietnamese letters
+//! salesLabel = true            # optional: on the Sales labels shelf
 //!
 //! [style]                      # any of a title's fields; the rest default
 //! fontFamily = "Big Red"
@@ -77,6 +78,40 @@ pub struct TextPreset {
     /// another face, so in a Vietnamese window its card says so. Absent is
     /// true; only a Latin preset is held to it.
     pub vietnamese: bool,
+    /// Whether it is a sales label - SALE, FREESHIP, a price - words a
+    /// seller drops on a video, which the Text page keeps on a shelf of
+    /// their own whatever their writing. A file says `salesLabel = true`;
+    /// absent is false.
+    pub sales_label: bool,
+}
+
+/// The desktop Text page's shelves, a preset's card on exactly one of
+/// them. The phone's one shelf has every card.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Shelf {
+    /// The Latin looks.
+    Styles,
+    /// The looks for every other writing.
+    Languages,
+    /// The Vietnamese looks, which have a shelf of their own.
+    Vietnamese,
+    /// The sales labels, whatever writing they are in.
+    SalesLabels,
+}
+
+impl TextPreset {
+    /// The shelf its card is on: a sales label's, else its writing's.
+    pub fn shelf(&self) -> Shelf {
+        if self.sales_label {
+            Shelf::SalesLabels
+        } else if self.language.eq_ignore_ascii_case("latin") {
+            Shelf::Styles
+        } else if self.language.eq_ignore_ascii_case("vietnamese") {
+            Shelf::Vietnamese
+        } else {
+            Shelf::Languages
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -99,6 +134,9 @@ struct PresetFile {
     /// See [`TextPreset::vietnamese`].
     #[serde(default)]
     vietnamese: Option<bool>,
+    /// See [`TextPreset::sales_label`].
+    #[serde(default)]
+    sales_label: bool,
     #[serde(default)]
     style: PresetStyle,
 }
@@ -291,6 +329,7 @@ fn parse(text: &str, folder: Option<&Path>) -> Option<(i64, TextPreset)> {
             language,
             sample,
             vietnamese: file.vietnamese.unwrap_or(true),
+            sales_label: file.sales_label,
         },
     ))
 }
@@ -468,6 +507,31 @@ mod tests {
             "Vietnamese letters their face lacks:\n{}",
             wrong.join("\n")
         );
+    }
+
+    /// A preset file asks for the Sales labels shelf with `salesLabel =
+    /// true`, whatever its writing; without it, a preset is on its
+    /// writing's shelf.
+    #[test]
+    fn a_preset_file_can_ask_for_the_sales_labels_shelf() {
+        let shelf = |text: &str| parse(text, None).expect("parses").1.shelf();
+        assert_eq!(
+            shelf("id = \"t.sale\"\nname = \"Sale\"\nsalesLabel = true"),
+            Shelf::SalesLabels
+        );
+        assert_eq!(
+            shelf("id = \"t.gift\"\nname = \"Quà\"\nlanguage = \"Vietnamese\"\nsalesLabel = true"),
+            Shelf::SalesLabels
+        );
+        assert_eq!(
+            shelf("id = \"t.hello\"\nname = \"Chào\"\nlanguage = \"Vietnamese\""),
+            Shelf::Vietnamese
+        );
+        assert_eq!(
+            shelf("id = \"t.kana\"\nname = \"Kana\"\nlanguage = \"Japanese\""),
+            Shelf::Languages
+        );
+        assert_eq!(shelf("id = \"t.plain\"\nname = \"Plain\""), Shelf::Styles);
     }
 
     /// A Latin preset says `vietnamese = false` exactly when its face lacks
