@@ -151,7 +151,7 @@ pub enum BeatMarks {
 /// should be black until it is read as `full`; a video-range file tagged
 /// full crushes its shadows until it is read as `limited`. Set with
 /// `Command::SetMediaColorRange`; absent means the file's own tag is read.
-/// https://github.com/jub0t/Concat/issues/103
+// https://github.com/jub0t/Concat/issues/103
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

@@ -1139,7 +1139,7 @@ pub enum Command {
     /// video-range file tagged full, which crushes its shadows. Reaches
     /// every clip of the media, on every timeline, in the monitor and the
     /// export alike. An unknown id is a no-op.
-    /// https://github.com/jub0t/Concat/issues/103
+    // https://github.com/jub0t/Concat/issues/103
     SetMediaColorRange {
         /// The bin item.
         media_id: String,
