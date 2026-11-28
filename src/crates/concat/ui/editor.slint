@@ -86,6 +86,12 @@ export global Editor {
     /// Bumped when the library should turn to its Media page: a file the
     /// editor made and put in the bin, selected, is there to be seen.
     in-out property <int> media-jump-token;
+    /// The page a library last turned to. A library built again - the
+    /// full-screen preview giving the window back, the window widening out
+    /// of the compact dock - opens on it rather than on Media, and says so;
+    /// see MediaPane's `last-page`. Each library on screen keeps its own
+    /// page all the same. The window's own: Rust neither reads nor sets it.
+    in-out property <int> library-page;
 
     callback import-media();
     callback media-filter-changed(filter: MediaFilter);

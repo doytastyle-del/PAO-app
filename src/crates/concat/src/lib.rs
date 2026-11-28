@@ -2928,6 +2928,15 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                         "preview-full" => {
                             if !state.on_start {
                                 state.preview_full = !state.preview_full;
+                                // The library goes with the other panes
+                                // without a word for the page it showed:
+                                // nothing shows Captions or Audio until a
+                                // library comes back on its page and says
+                                // so (MediaPane's `init`).
+                                if state.preview_full {
+                                    state.captions.shown = false;
+                                    state.sounds.shown = false;
+                                }
                                 log::info!(
                                     "preview: full screen {}",
                                     if state.preview_full { "on" } else { "off" }
