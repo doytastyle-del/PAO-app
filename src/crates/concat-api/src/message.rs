@@ -168,7 +168,8 @@ pub enum Request {
         kind: Option<String>,
     },
 
-    /// The template library.
+    /// The template library: the templates that ship with the app, marked
+    /// built-in, then the ones the user saved.
     #[serde(rename = "template.list")]
     TemplateList,
     /// Makes a project from a template with every slot filled, and opens
@@ -176,7 +177,8 @@ pub enum Request {
     /// nothing.
     #[serde(rename = "template.instantiate")]
     TemplateInstantiate {
-        /// The template bundle folder.
+        /// The template, as `template.list` gives its `path`: a bundle
+        /// folder, or a built-in template's id (`pao.template-...`).
         template: String,
         /// The directory the project folder is made in.
         location: String,

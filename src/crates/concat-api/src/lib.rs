@@ -4582,7 +4582,9 @@ mod tests {
         }));
         assert_eq!(refused.code, ErrorCode::Refused, "{refused}");
         assert!(
-            templates::list(&api.dirs().config).is_empty(),
+            templates::list(&api.dirs().config)
+                .iter()
+                .all(|template| template.built_in),
             "and nothing saved"
         );
         for kind in ["transcriber", "speech"] {
@@ -4599,6 +4601,38 @@ mod tests {
         }
         assert_eq!(api.running(), 0, "no download was started");
         ok(api.dispatch(Request::ModelsList));
+    }
+
+    /// The templates the app ships are listed with an empty library, and
+    /// one makes a project by its id, its slots filled with a picture
+    /// probed on the way in: an upright project, open.
+    #[test]
+    fn a_built_in_template_makes_a_project_by_its_id() {
+        let (mut api, scratch, _events) = api();
+        let Reply::Templates(listed) = ok(api.dispatch(Request::TemplateList)) else {
+            panic!("not the template list");
+        };
+        assert!(!listed.is_empty() && listed.iter().all(|template| template.built_in));
+        let template = &listed[0];
+        let picture = scratch.path().join("product.png");
+        write_png(&picture, 90, 160, &[180; 90 * 160 * 4]).expect("a picture");
+        let fills = template
+            .slots
+            .iter()
+            .map(|slot| Fill {
+                media_id: slot.media_id.clone(),
+                file: picture.to_string_lossy().into_owned(),
+            })
+            .collect();
+        let made = view(ok(api.dispatch(Request::TemplateInstantiate {
+            template: template.path.clone(),
+            location: scratch.path().to_string_lossy().into_owned(),
+            name: "Bán hàng".to_owned(),
+            fills,
+        })));
+        assert_eq!((made.settings.width, made.settings.height), (1080, 1920));
+        assert_eq!(made.settings.name, "Bán hàng");
+        assert!(made.project.media.iter().all(|item| !item.placeholder));
     }
 
     #[test]

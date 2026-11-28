@@ -244,7 +244,10 @@ impl Studio {
         spawn_long(
             move || templates::save(&config, &document, &settings, &path, &name),
             |studio, _, _, result| match result {
-                Ok(info) => studio.notify(&tf("studio.savedTemplate", &[&info.name]), false),
+                Ok(info) => {
+                    studio.refresh_templates();
+                    studio.notify(&tf("studio.savedTemplate", &[&info.name]), false);
+                }
                 Err(error) => studio.notify(&tf("studio.couldNotSaveTemplate", &[&error]), true),
             },
         );

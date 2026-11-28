@@ -1,0 +1,2053 @@
+{
+  "activeTimelineId": "TL1",
+  "clips": [
+    {
+      "duration": 4.0,
+      "fadeIn": 0.15,
+      "fadeOut": 0.15,
+      "filters": [],
+      "id": "c2",
+      "keys": [
+        {
+          "at": 0.0,
+          "ease": [
+            0.42,
+            0.0,
+            0.58,
+            1.0
+          ],
+          "property": "scale",
+          "value": 1.0
+        },
+        {
+          "at": 1.0,
+          "ease": [
+            0.42,
+            0.0,
+            0.58,
+            1.0
+          ],
+          "property": "scale",
+          "value": 1.12
+        }
+      ],
+      "kind": "video",
+      "mediaId": "m1",
+      "name": "Toàn cảnh sản phẩm",
+      "offsetX": 0.0,
+      "offsetY": 0.0,
+      "opacity": 1.0,
+      "preservePitch": true,
+      "rotation": 0.0,
+      "scale": 1.0,
+      "sourceStart": 0.0,
+      "speed": 1.0,
+      "start": 0.0,
+      "trackId": "T1",
+      "videoEffects": [],
+      "volume": 1.0
+    },
+    {
+      "duration": 3.5,
+      "fadeIn": 0.15,
+      "fadeOut": 0.15,
+      "filters": [],
+      "id": "c4",
+      "keys": [
+        {
+          "at": 0.0,
+          "ease": [
+            0.42,
+            0.0,
+            0.58,
+            1.0
+          ],
+          "property": "scale",
+          "value": 1.14
+        },
+        {
+          "at": 1.0,
+          "ease": [
+            0.42,
+            0.0,
+            0.58,
+            1.0
+          ],
+          "property": "scale",
+          "value": 1.0
+        }
+      ],
+      "kind": "video",
+      "mediaId": "m3",
+      "name": "Cận cảnh chi tiết",
+      "offsetX": 0.0,
+      "offsetY": 0.0,
+      "opacity": 1.0,
+      "preservePitch": true,
+      "rotation": 0.0,
+      "scale": 1.0,
+      "sourceStart": 0.0,
+      "speed": 1.0,
+      "start": 4.0,
+      "trackId": "T1",
+      "videoEffects": [],
+      "volume": 1.0
+    },
+    {
+      "duration": 3.5,
+      "fadeIn": 0.15,
+      "fadeOut": 0.15,
+      "filters": [],
+      "id": "c6",
+      "keys": [
+        {
+          "at": 0.0,
+          "ease": [
+            0.42,
+            0.0,
+            0.58,
+            1.0
+          ],
+          "property": "scale",
+          "value": 1.0
+        },
+        {
+          "at": 1.0,
+          "ease": [
+            0.42,
+            0.0,
+            0.58,
+            1.0
+          ],
+          "property": "scale",
+          "value": 1.1
+        }
+      ],
+      "kind": "video",
+      "mediaId": "m5",
+      "name": "Lúc dùng sản phẩm",
+      "offsetX": 0.0,
+      "offsetY": 0.0,
+      "opacity": 1.0,
+      "preservePitch": true,
+      "rotation": 0.0,
+      "scale": 1.0,
+      "sourceStart": 0.0,
+      "speed": 1.0,
+      "start": 7.5,
+      "trackId": "T1",
+      "videoEffects": [],
+      "volume": 1.0
+    },
+    {
+      "duration": 4.0,
+      "fadeIn": 0.15,
+      "fadeOut": 0.15,
+      "filters": [],
+      "id": "c8",
+      "keys": [
+        {
+          "at": 0.0,
+          "ease": [
+            0.42,
+            0.0,
+            0.58,
+            1.0
+          ],
+          "property": "scale",
+          "value": 1.1
+        },
+        {
+          "at": 1.0,
+          "ease": [
+            0.42,
+            0.0,
+            0.58,
+            1.0
+          ],
+          "property": "scale",
+          "value": 1.0
+        }
+      ],
+      "kind": "video",
+      "mediaId": "m7",
+      "name": "Sản phẩm và giá",
+      "offsetX": 0.0,
+      "offsetY": 0.0,
+      "opacity": 1.0,
+      "preservePitch": true,
+      "rotation": 0.0,
+      "scale": 1.0,
+      "sourceStart": 0.0,
+      "speed": 1.0,
+      "start": 11.0,
+      "trackId": "T1",
+      "videoEffects": [],
+      "volume": 1.0
+    },
+    {
+      "duration": 0.5,
+      "fadeIn": 0.0,
+      "fadeOut": 0.0,
+      "filters": [],
+      "id": "c9",
+      "kind": "transition",
+      "mediaId": "",
+      "name": "Đẩy",
+      "offsetX": 0.0,
+      "offsetY": 0.0,
+      "opacity": 1.0,
+      "preservePitch": true,
+      "rotation": 0.0,
+      "scale": 1.0,
+      "sourceStart": 0.0,
+      "speed": 1.0,
+      "start": 3.75,
+      "trackId": "T2",
+      "videoEffects": [
+        {
+          "enabled": true,
+          "id": "concat.push",
+          "params": {}
+        }
+      ],
+      "volume": 1.0
+    },
+    {
+      "duration": 0.5,
+      "fadeIn": 0.0,
+      "fadeOut": 0.0,
+      "filters": [],
+      "id": "c10",
+      "kind": "transition",
+      "mediaId": "",
+      "name": "Thu phóng",
+      "offsetX": 0.0,
+      "offsetY": 0.0,
+      "opacity": 1.0,
+      "preservePitch": true,
+      "rotation": 0.0,
+      "scale": 1.0,
+      "sourceStart": 0.0,
+      "speed": 1.0,
+      "start": 7.25,
+      "trackId": "T2",
+      "videoEffects": [
+        {
+          "enabled": true,
+          "id": "concat.zoom-transition",
+          "params": {}
+        }
+      ],
+      "volume": 1.0
+    },
+    {
+      "duration": 0.5,
+      "fadeIn": 0.0,
+      "fadeOut": 0.0,
+      "filters": [],
+      "id": "c11",
+      "kind": "transition",
+      "mediaId": "",
+      "name": "Lia nhanh",
+      "offsetX": 0.0,
+      "offsetY": 0.0,
+      "opacity": 1.0,
+      "preservePitch": true,
+      "rotation": 0.0,
+      "scale": 1.0,
+      "sourceStart": 0.0,
+      "speed": 1.0,
+      "start": 10.75,
+      "trackId": "T2",
+      "videoEffects": [
+        {
+          "enabled": true,
+          "id": "concat.whip-pan",
+          "params": {}
+        }
+      ],
+      "volume": 1.0
+    },
+    {
+      "duration": 15.0,
+      "fadeIn": 0.0,
+      "fadeOut": 0.0,
+      "filters": [],
+      "id": "c12",
+      "kind": "text",
+      "mediaId": "",
+      "motion": {
+        "in": {
+          "kind": "fade",
+          "seconds": 0.4
+        }
+      },
+      "name": "@tenshopcuaban",
+      "offsetX": 0.0,
+      "offsetY": -0.385,
+      "opacity": 1.0,
+      "preservePitch": true,
+      "rotation": 0.0,
+      "scale": 1.0,
+      "sourceStart": 0.0,
+      "speed": 1.0,
+      "start": 0.0,
+      "text": {
+        "align": "center",
+        "background": "#0b254599",
+        "backgroundPaddingX": 0.018,
+        "backgroundPaddingY": 0.008,
+        "backgroundRadius": 0.02,
+        "color": "#ffffff",
+        "content": "@tenshopcuaban",
+        "fontFamily": "Be Vietnam Pro",
+        "fontSize": 0.017,
+        "fontWeight": 700.0,
+        "italic": false,
+        "lineHeight": 1.2,
+        "maxHeight": 0.0,
+        "maxWidth": 0.0,
+        "opacity": 1.0,
+        "shadow": false,
+        "strikethrough": false,
+        "strokeColor": "#000000",
+        "strokeWidth": 0.0,
+        "textCase": "original",
+        "tracking": 0.0,
+        "underline": false
+      },
+      "trackId": "T3",
+      "videoEffects": [],
+      "volume": 1.0
+    },
+    {
+      "duration": 3.65,
+      "fadeIn": 0.0,
+      "fadeOut": 0.0,
+      "filters": [],
+      "id": "c13",
+      "kind": "text",
+      "mediaId": "",
+      "motion": {
+        "in": {
+          "kind": "pop",
+          "seconds": 0.35
+        },
+        "out": {
+          "kind": "fade",
+          "seconds": 0.25
+        }
+      },
+      "name": "MỚI RA MẮT",
+      "offsetX": 0.0,
+      "offsetY": -0.265,
+      "opacity": 1.0,
+      "preservePitch": true,
+      "rotation": 0.0,
+      "scale": 1.0,
+      "sourceStart": 0.0,
+      "speed": 1.0,
+      "start": 0.1,
+      "text": {
+        "align": "center",
+        "background": "#ffd23f",
+        "backgroundPaddingX": 0.022,
+        "backgroundPaddingY": 0.01,
+        "backgroundRadius": 0.02,
+        "color": "#0b2545",
+        "content": "MỚI RA MẮT",
+        "fontFamily": "Be Vietnam Pro",
+        "fontSize": 0.021,
+        "fontWeight": 900.0,
+        "italic": false,
+        "lineHeight": 1.2,
+        "maxHeight": 0.0,
+        "maxWidth": 0.0,
+        "opacity": 1.0,
+        "shadow": false,
+        "strikethrough": false,
+        "strokeColor": "#000000",
+        "strokeWidth": 0.0,
+        "textCase": "original",
+        "tracking": 0.0,
+        "underline": false
+      },
+      "trackId": "T4",
+      "videoEffects": [],
+      "volume": 1.0
+    },
+    {
+      "duration": 3.55,
+      "fadeIn": 0.0,
+      "fadeOut": 0.0,
+      "filters": [],
+      "id": "c15",
+      "kind": "text",
+      "mediaId": "",
+      "motion": {
+        "out": {
+          "kind": "zoom-in",
+          "seconds": 0.3
+        }
+      },
+      "name": "SIÊU PHẨM",
+      "offsetX": 0.0,
+      "offsetY": -0.15,
+      "opacity": 1.0,
+      "preservePitch": true,
+      "rotation": 0.0,
+      "scale": 1.0,
+      "sourceStart": 0.0,
+      "speed": 1.0,
+      "start": 0.2,
+      "text": {
+        "align": "center",
+        "background": "",
+        "backgroundPaddingX": 0.0315,
+        "backgroundPaddingY": 0.018,
+        "backgroundRadius": 0.0135,
+        "color": "#ffffff",
+        "content": "SIÊU PHẨM\nĐÃ VỀ!",
+        "fontFamily": "Be Vietnam Pro",
+        "fontSize": 0.05,
+        "fontWeight": 900.0,
+        "italic": false,
+        "lineHeight": 1.08,
+        "maxHeight": 0.0,
+        "maxWidth": 0.0,
+        "opacity": 1.0,
+        "runs": [
+          {
+            "color": "#ffd23f",
+            "end": 16,
+            "fontScale": 1.3,
+            "start": 10
+          }
+        ],
+        "shadow": true,
+        "strikethrough": false,
+        "strokeColor": "#0b2545",
+        "strokeWidth": 0.005,
+        "textCase": "original",
+        "tracking": 0.0,
+        "underline": false
+      },
+      "trackId": "t14",
+      "videoEffects": [
+        {
+          "enabled": true,
+          "id": "concat.word-appear",
+          "params": {
+            "fade": 40.0,
+            "pace": 5.0
+          }
+        }
+      ],
+      "volume": 1.0
+    },
+    {
+      "duration": 2.9,
+      "fadeIn": 0.0,
+      "fadeOut": 0.0,
+      "filters": [],
+      "id": "c16",
+      "kind": "text",
+      "mediaId": "",
+      "motion": {
+        "in": {
+          "kind": "slide-right",
+          "seconds": 0.4
+        },
+        "out": {
+          "kind": "fade",
+          "seconds": 0.25
+        }
+      },
+      "name": "01  Chất liệu cao cấp",
+      "offsetX": -0.1,
+      "offsetY": 0.17,
+      "opacity": 1.0,
+      "preservePitch": true,
+      "rotation": 0.0,
+      "scale": 1.0,
+      "sourceStart": 0.0,
+      "speed": 1.0,
+      "start": 4.35,
+      "text": {
+        "align": "center",
+        "background": "#ffffffee",
+        "backgroundPaddingX": 0.022,
+        "backgroundPaddingY": 0.012,
+        "backgroundRadius": 0.014,
+        "color": "#0b2545",
+        "content": "01  Chất liệu cao cấp",
+        "fontFamily": "Be Vietnam Pro",
+        "fontSize": 0.028,
+        "fontWeight": 700.0,
+        "italic": false,
+        "lineHeight": 1.2,
+        "maxHeight": 0.0,
+        "maxWidth": 0.0,
+        "opacity": 1.0,
+        "runs": [
+          {
+            "color": "#0f9d8a",
+            "end": 2,
+            "fontScale": 1.15,
+            "start": 0
+          }
+        ],
+        "shadow": false,
+        "strikethrough": false,
+        "strokeColor": "#000000",
+        "strokeWidth": 0.0,
+        "textCase": "original",
+        "tracking": 0.0,
+        "underline": false
+      },
+      "trackId": "t14",
+      "videoEffects": [],
+      "volume": 1.0
+    },
+    {
+      "duration": 2.9,
+      "fadeIn": 0.0,
+      "fadeOut": 0.0,
+      "filters": [],
+      "id": "c17",
+      "kind": "text",
+      "mediaId": "",
+      "motion": {
+        "in": {
+          "kind": "slide-right",
+          "seconds": 0.4
+        },
+        "out": {
+          "kind": "fade",
+          "seconds": 0.25
+        }
+      },
+      "name": "02  Thiết kế tiện lợi",
+      "offsetX": -0.1,
+      "offsetY": 0.17,
+      "opacity": 1.0,
+      "preservePitch": true,
+      "rotation": 0.0,
+      "scale": 1.0,
+      "sourceStart": 0.0,
+      "speed": 1.0,
+      "start": 7.85,
+      "text": {
+        "align": "center",
+        "background": "#ffffffee",
+        "backgroundPaddingX": 0.022,
+        "backgroundPaddingY": 0.012,
+        "backgroundRadius": 0.014,
+        "color": "#0b2545",
+        "content": "02  Thiết kế tiện lợi",
+        "fontFamily": "Be Vietnam Pro",
+        "fontSize": 0.028,
+        "fontWeight": 700.0,
+        "italic": false,
+        "lineHeight": 1.2,
+        "maxHeight": 0.0,
+        "maxWidth": 0.0,
+        "opacity": 1.0,
+        "runs": [
+          {
+            "color": "#0f9d8a",
+            "end": 2,
+            "fontScale": 1.15,
+            "start": 0
+          }
+        ],
+        "shadow": false,
+        "strikethrough": false,
+        "strokeColor": "#000000",
+        "strokeWidth": 0.0,
+        "textCase": "original",
+        "tracking": 0.0,
+        "underline": false
+      },
+      "trackId": "t14",
+      "videoEffects": [],
+      "volume": 1.0
+    },
+    {
+      "duration": 2.4,
+      "fadeIn": 0.0,
+      "fadeOut": 0.0,
+      "filters": [],
+      "id": "c19",
+      "kind": "text",
+      "mediaId": "",
+      "motion": {
+        "in": {
+          "kind": "slide-right",
+          "seconds": 0.4
+        },
+        "out": {
+          "kind": "fade",
+          "seconds": 0.25
+        }
+      },
+      "name": "03  Giao hàng tận nơi",
+      "offsetX": -0.1,
+      "offsetY": 0.24,
+      "opacity": 1.0,
+      "preservePitch": true,
+      "rotation": 0.0,
+      "scale": 1.0,
+      "sourceStart": 0.0,
+      "speed": 1.0,
+      "start": 8.35,
+      "text": {
+        "align": "center",
+        "background": "#ffffffee",
+        "backgroundPaddingX": 0.022,
+        "backgroundPaddingY": 0.012,
+        "backgroundRadius": 0.014,
+        "color": "#0b2545",
+        "content": "03  Giao hàng tận nơi",
+        "fontFamily": "Be Vietnam Pro",
+        "fontSize": 0.028,
+        "fontWeight": 700.0,
+        "italic": false,
+        "lineHeight": 1.2,
+        "maxHeight": 0.0,
+        "maxWidth": 0.0,
+        "opacity": 1.0,
+        "runs": [
+          {
+            "color": "#0f9d8a",
+            "end": 2,
+            "fontScale": 1.15,
+            "start": 0
+          }
+        ],
+        "shadow": false,
+        "strikethrough": false,
+        "strokeColor": "#000000",
+        "strokeWidth": 0.0,
+        "textCase": "original",
+        "tracking": 0.0,
+        "underline": false
+      },
+      "trackId": "t18",
+      "videoEffects": [],
+      "volume": 1.0
+    },
+    {
+      "duration": 3.7,
+      "fadeIn": 0.0,
+      "fadeOut": 0.0,
+      "filters": [],
+      "id": "c21",
+      "kind": "shape",
+      "mediaId": "",
+      "motion": {
+        "in": {
+          "kind": "pop",
+          "seconds": 0.45
+        },
+        "loop": {
+          "amount": 0.7,
+          "kind": "pulse",
+          "seconds": 1.2
+        }
+      },
+      "name": "Huy hiệu giá",
+      "offsetX": 0.17,
+      "offsetY": -0.15,
+      "opacity": 1.0,
+      "preservePitch": true,
+      "rotation": -10.0,
+      "scale": 1.0,
+      "shape": {
+        "dash": "solid",
+        "fill": "#ffd23f",
+        "gradient": {
+          "angle": 90.0,
+          "color": "#ffb703",
+          "radial": true
+        },
+        "innerRadius": 0.87,
+        "kind": "star",
+        "points": 18,
+        "shadow": {
+          "angle": 90.0,
+          "blur": 0.012,
+          "color": "#00000066",
+          "distance": 0.006
+        },
+        "sides": 6,
+        "stroke": "",
+        "strokeAlign": "center",
+        "strokeWidth": 0.012,
+        "trimEnd": 1.0,
+        "trimStart": 0.0,
+        "width": 0.24
+      },
+      "sourceStart": 0.0,
+      "speed": 1.0,
+      "start": 11.3,
+      "trackId": "t20",
+      "videoEffects": [],
+      "volume": 1.0
+    },
+    {
+      "duration": 3.7,
+      "fadeIn": 0.0,
+      "fadeOut": 0.0,
+      "filters": [],
+      "id": "c23",
+      "kind": "text",
+      "mediaId": "",
+      "motion": {
+        "in": {
+          "kind": "pop",
+          "seconds": 0.45
+        },
+        "loop": {
+          "amount": 0.7,
+          "kind": "pulse",
+          "seconds": 1.2
+        }
+      },
+      "name": "CHỈ",
+      "offsetX": 0.17,
+      "offsetY": -0.15,
+      "opacity": 1.0,
+      "preservePitch": true,
+      "rotation": -10.0,
+      "scale": 1.0,
+      "sourceStart": 0.0,
+      "speed": 1.0,
+      "start": 11.3,
+      "text": {
+        "align": "center",
+        "background": "",
+        "backgroundPaddingX": 0.0315,
+        "backgroundPaddingY": 0.018,
+        "backgroundRadius": 0.0135,
+        "color": "#e63946",
+        "content": "CHỈ\n199K",
+        "fontFamily": "Anton",
+        "fontSize": 0.066,
+        "fontWeight": 400.0,
+        "italic": false,
+        "lineHeight": 0.95,
+        "maxHeight": 0.0,
+        "maxWidth": 0.0,
+        "opacity": 1.0,
+        "runs": [
+          {
+            "color": "#0b2545",
+            "end": 3,
+            "fontScale": 0.42,
+            "start": 0
+          }
+        ],
+        "shadow": false,
+        "strikethrough": false,
+        "strokeColor": "#000000",
+        "strokeWidth": 0.0,
+        "textCase": "original",
+        "tracking": 0.0,
+        "underline": false
+      },
+      "trackId": "t22",
+      "videoEffects": [],
+      "volume": 1.0
+    },
+    {
+      "duration": 3.5,
+      "fadeIn": 0.0,
+      "fadeOut": 0.0,
+      "filters": [],
+      "id": "c25",
+      "kind": "text",
+      "mediaId": "",
+      "motion": {
+        "in": {
+          "kind": "pop",
+          "seconds": 0.35
+        }
+      },
+      "name": "350K",
+      "offsetX": 0.12,
+      "offsetY": -0.3,
+      "opacity": 1.0,
+      "preservePitch": true,
+      "rotation": -10.0,
+      "scale": 1.0,
+      "sourceStart": 0.0,
+      "speed": 1.0,
+      "start": 11.5,
+      "text": {
+        "align": "center",
+        "background": "",
+        "backgroundPaddingX": 0.0315,
+        "backgroundPaddingY": 0.018,
+        "backgroundRadius": 0.0135,
+        "color": "#ffffff",
+        "content": "350K",
+        "fontFamily": "Anton",
+        "fontSize": 0.03,
+        "fontWeight": 400.0,
+        "italic": false,
+        "lineHeight": 1.2,
+        "maxHeight": 0.0,
+        "maxWidth": 0.0,
+        "opacity": 1.0,
+        "shadow": true,
+        "strikethrough": true,
+        "strokeColor": "#000000",
+        "strokeWidth": 0.0,
+        "textCase": "original",
+        "tracking": 0.0,
+        "underline": false
+      },
+      "trackId": "t24",
+      "videoEffects": [],
+      "volume": 1.0
+    },
+    {
+      "duration": 3.0,
+      "fadeIn": 0.0,
+      "fadeOut": 0.0,
+      "filters": [],
+      "id": "c27",
+      "kind": "text",
+      "mediaId": "",
+      "motion": {
+        "in": {
+          "kind": "pop",
+          "seconds": 0.4
+        },
+        "loop": {
+          "amount": 0.8,
+          "kind": "heartbeat",
+          "seconds": 1.0
+        }
+      },
+      "name": "MUA NGAY",
+      "offsetX": 0.0,
+      "offsetY": 0.215,
+      "opacity": 1.0,
+      "preservePitch": true,
+      "rotation": 0.0,
+      "scale": 1.0,
+      "sourceStart": 0.0,
+      "speed": 1.0,
+      "start": 12.0,
+      "text": {
+        "align": "center",
+        "background": "#e63946",
+        "backgroundPaddingX": 0.05,
+        "backgroundPaddingY": 0.017,
+        "backgroundRadius": 0.06,
+        "color": "#ffffff",
+        "content": "MUA NGAY",
+        "fontFamily": "Be Vietnam Pro",
+        "fontSize": 0.044,
+        "fontWeight": 900.0,
+        "italic": false,
+        "lineHeight": 1.2,
+        "maxHeight": 0.0,
+        "maxWidth": 0.0,
+        "opacity": 1.0,
+        "shadow": false,
+        "strikethrough": false,
+        "strokeColor": "#000000",
+        "strokeWidth": 0.0,
+        "textCase": "original",
+        "tracking": 0.0,
+        "underline": false
+      },
+      "trackId": "t26",
+      "videoEffects": [],
+      "volume": 1.0
+    },
+    {
+      "duration": 2.7,
+      "fadeIn": 0.0,
+      "fadeOut": 0.0,
+      "filters": [],
+      "id": "c29",
+      "kind": "shape",
+      "mediaId": "",
+      "motion": {
+        "in": {
+          "kind": "fade",
+          "seconds": 0.3
+        },
+        "loop": {
+          "amount": 0.6,
+          "kind": "float",
+          "seconds": 0.9
+        }
+      },
+      "name": "Mũi tên",
+      "offsetX": 0.0,
+      "offsetY": 0.31,
+      "opacity": 1.0,
+      "preservePitch": true,
+      "rotation": 90.0,
+      "scale": 1.0,
+      "shape": {
+        "dash": "solid",
+        "fill": "#ffffff",
+        "innerRadius": 0.45,
+        "kind": "arrow",
+        "points": 5,
+        "shadow": {
+          "angle": 90.0,
+          "blur": 0.012,
+          "color": "#00000066",
+          "distance": 0.006
+        },
+        "sides": 6,
+        "stroke": "#ffffff",
+        "strokeAlign": "center",
+        "strokeWidth": 0.011,
+        "trimEnd": 1.0,
+        "trimStart": 0.0,
+        "width": 0.07
+      },
+      "sourceStart": 0.0,
+      "speed": 1.0,
+      "start": 12.3,
+      "trackId": "t28",
+      "videoEffects": [],
+      "volume": 1.0
+    }
+  ],
+  "concat": "0.1.0",
+  "fonts": [],
+  "media": [
+    {
+      "audioCodec": "aac",
+      "duration": 4.0,
+      "frameRate": 30.0,
+      "frameRateFraction": "30/1",
+      "hasAudio": true,
+      "height": 1920,
+      "id": "m1",
+      "kind": "video",
+      "name": "Toàn cảnh sản phẩm",
+      "path": "",
+      "placeholder": true,
+      "videoCodec": "h264",
+      "width": 1080
+    },
+    {
+      "audioCodec": "aac",
+      "duration": 3.5,
+      "frameRate": 30.0,
+      "frameRateFraction": "30/1",
+      "hasAudio": true,
+      "height": 1920,
+      "id": "m3",
+      "kind": "video",
+      "name": "Cận cảnh chi tiết",
+      "path": "",
+      "placeholder": true,
+      "videoCodec": "h264",
+      "width": 1080
+    },
+    {
+      "audioCodec": "aac",
+      "duration": 3.5,
+      "frameRate": 30.0,
+      "frameRateFraction": "30/1",
+      "hasAudio": true,
+      "height": 1920,
+      "id": "m5",
+      "kind": "video",
+      "name": "Lúc dùng sản phẩm",
+      "path": "",
+      "placeholder": true,
+      "videoCodec": "h264",
+      "width": 1080
+    },
+    {
+      "audioCodec": "aac",
+      "duration": 4.0,
+      "frameRate": 30.0,
+      "frameRateFraction": "30/1",
+      "hasAudio": true,
+      "height": 1920,
+      "id": "m7",
+      "kind": "video",
+      "name": "Sản phẩm và giá",
+      "path": "",
+      "placeholder": true,
+      "videoCodec": "h264",
+      "width": 1080
+    }
+  ],
+  "name": "Giới thiệu sản phẩm",
+  "timelines": [
+    {
+      "background": {
+        "amount": 0.5,
+        "kind": "blur"
+      },
+      "clips": [
+        {
+          "duration": 4.0,
+          "fadeIn": 0.15,
+          "fadeOut": 0.15,
+          "filters": [],
+          "id": "c2",
+          "keys": [
+            {
+              "at": 0.0,
+              "ease": [
+                0.42,
+                0.0,
+                0.58,
+                1.0
+              ],
+              "property": "scale",
+              "value": 1.0
+            },
+            {
+              "at": 1.0,
+              "ease": [
+                0.42,
+                0.0,
+                0.58,
+                1.0
+              ],
+              "property": "scale",
+              "value": 1.12
+            }
+          ],
+          "kind": "video",
+          "mediaId": "m1",
+          "name": "Toàn cảnh sản phẩm",
+          "offsetX": 0.0,
+          "offsetY": 0.0,
+          "opacity": 1.0,
+          "preservePitch": true,
+          "rotation": 0.0,
+          "scale": 1.0,
+          "sourceStart": 0.0,
+          "speed": 1.0,
+          "start": 0.0,
+          "trackId": "T1",
+          "videoEffects": [],
+          "volume": 1.0
+        },
+        {
+          "duration": 3.5,
+          "fadeIn": 0.15,
+          "fadeOut": 0.15,
+          "filters": [],
+          "id": "c4",
+          "keys": [
+            {
+              "at": 0.0,
+              "ease": [
+                0.42,
+                0.0,
+                0.58,
+                1.0
+              ],
+              "property": "scale",
+              "value": 1.14
+            },
+            {
+              "at": 1.0,
+              "ease": [
+                0.42,
+                0.0,
+                0.58,
+                1.0
+              ],
+              "property": "scale",
+              "value": 1.0
+            }
+          ],
+          "kind": "video",
+          "mediaId": "m3",
+          "name": "Cận cảnh chi tiết",
+          "offsetX": 0.0,
+          "offsetY": 0.0,
+          "opacity": 1.0,
+          "preservePitch": true,
+          "rotation": 0.0,
+          "scale": 1.0,
+          "sourceStart": 0.0,
+          "speed": 1.0,
+          "start": 4.0,
+          "trackId": "T1",
+          "videoEffects": [],
+          "volume": 1.0
+        },
+        {
+          "duration": 3.5,
+          "fadeIn": 0.15,
+          "fadeOut": 0.15,
+          "filters": [],
+          "id": "c6",
+          "keys": [
+            {
+              "at": 0.0,
+              "ease": [
+                0.42,
+                0.0,
+                0.58,
+                1.0
+              ],
+              "property": "scale",
+              "value": 1.0
+            },
+            {
+              "at": 1.0,
+              "ease": [
+                0.42,
+                0.0,
+                0.58,
+                1.0
+              ],
+              "property": "scale",
+              "value": 1.1
+            }
+          ],
+          "kind": "video",
+          "mediaId": "m5",
+          "name": "Lúc dùng sản phẩm",
+          "offsetX": 0.0,
+          "offsetY": 0.0,
+          "opacity": 1.0,
+          "preservePitch": true,
+          "rotation": 0.0,
+          "scale": 1.0,
+          "sourceStart": 0.0,
+          "speed": 1.0,
+          "start": 7.5,
+          "trackId": "T1",
+          "videoEffects": [],
+          "volume": 1.0
+        },
+        {
+          "duration": 4.0,
+          "fadeIn": 0.15,
+          "fadeOut": 0.15,
+          "filters": [],
+          "id": "c8",
+          "keys": [
+            {
+              "at": 0.0,
+              "ease": [
+                0.42,
+                0.0,
+                0.58,
+                1.0
+              ],
+              "property": "scale",
+              "value": 1.1
+            },
+            {
+              "at": 1.0,
+              "ease": [
+                0.42,
+                0.0,
+                0.58,
+                1.0
+              ],
+              "property": "scale",
+              "value": 1.0
+            }
+          ],
+          "kind": "video",
+          "mediaId": "m7",
+          "name": "Sản phẩm và giá",
+          "offsetX": 0.0,
+          "offsetY": 0.0,
+          "opacity": 1.0,
+          "preservePitch": true,
+          "rotation": 0.0,
+          "scale": 1.0,
+          "sourceStart": 0.0,
+          "speed": 1.0,
+          "start": 11.0,
+          "trackId": "T1",
+          "videoEffects": [],
+          "volume": 1.0
+        },
+        {
+          "duration": 0.5,
+          "fadeIn": 0.0,
+          "fadeOut": 0.0,
+          "filters": [],
+          "id": "c9",
+          "kind": "transition",
+          "mediaId": "",
+          "name": "Đẩy",
+          "offsetX": 0.0,
+          "offsetY": 0.0,
+          "opacity": 1.0,
+          "preservePitch": true,
+          "rotation": 0.0,
+          "scale": 1.0,
+          "sourceStart": 0.0,
+          "speed": 1.0,
+          "start": 3.75,
+          "trackId": "T2",
+          "videoEffects": [
+            {
+              "enabled": true,
+              "id": "concat.push",
+              "params": {}
+            }
+          ],
+          "volume": 1.0
+        },
+        {
+          "duration": 0.5,
+          "fadeIn": 0.0,
+          "fadeOut": 0.0,
+          "filters": [],
+          "id": "c10",
+          "kind": "transition",
+          "mediaId": "",
+          "name": "Thu phóng",
+          "offsetX": 0.0,
+          "offsetY": 0.0,
+          "opacity": 1.0,
+          "preservePitch": true,
+          "rotation": 0.0,
+          "scale": 1.0,
+          "sourceStart": 0.0,
+          "speed": 1.0,
+          "start": 7.25,
+          "trackId": "T2",
+          "videoEffects": [
+            {
+              "enabled": true,
+              "id": "concat.zoom-transition",
+              "params": {}
+            }
+          ],
+          "volume": 1.0
+        },
+        {
+          "duration": 0.5,
+          "fadeIn": 0.0,
+          "fadeOut": 0.0,
+          "filters": [],
+          "id": "c11",
+          "kind": "transition",
+          "mediaId": "",
+          "name": "Lia nhanh",
+          "offsetX": 0.0,
+          "offsetY": 0.0,
+          "opacity": 1.0,
+          "preservePitch": true,
+          "rotation": 0.0,
+          "scale": 1.0,
+          "sourceStart": 0.0,
+          "speed": 1.0,
+          "start": 10.75,
+          "trackId": "T2",
+          "videoEffects": [
+            {
+              "enabled": true,
+              "id": "concat.whip-pan",
+              "params": {}
+            }
+          ],
+          "volume": 1.0
+        },
+        {
+          "duration": 15.0,
+          "fadeIn": 0.0,
+          "fadeOut": 0.0,
+          "filters": [],
+          "id": "c12",
+          "kind": "text",
+          "mediaId": "",
+          "motion": {
+            "in": {
+              "kind": "fade",
+              "seconds": 0.4
+            }
+          },
+          "name": "@tenshopcuaban",
+          "offsetX": 0.0,
+          "offsetY": -0.385,
+          "opacity": 1.0,
+          "preservePitch": true,
+          "rotation": 0.0,
+          "scale": 1.0,
+          "sourceStart": 0.0,
+          "speed": 1.0,
+          "start": 0.0,
+          "text": {
+            "align": "center",
+            "background": "#0b254599",
+            "backgroundPaddingX": 0.018,
+            "backgroundPaddingY": 0.008,
+            "backgroundRadius": 0.02,
+            "color": "#ffffff",
+            "content": "@tenshopcuaban",
+            "fontFamily": "Be Vietnam Pro",
+            "fontSize": 0.017,
+            "fontWeight": 700.0,
+            "italic": false,
+            "lineHeight": 1.2,
+            "maxHeight": 0.0,
+            "maxWidth": 0.0,
+            "opacity": 1.0,
+            "shadow": false,
+            "strikethrough": false,
+            "strokeColor": "#000000",
+            "strokeWidth": 0.0,
+            "textCase": "original",
+            "tracking": 0.0,
+            "underline": false
+          },
+          "trackId": "T3",
+          "videoEffects": [],
+          "volume": 1.0
+        },
+        {
+          "duration": 3.65,
+          "fadeIn": 0.0,
+          "fadeOut": 0.0,
+          "filters": [],
+          "id": "c13",
+          "kind": "text",
+          "mediaId": "",
+          "motion": {
+            "in": {
+              "kind": "pop",
+              "seconds": 0.35
+            },
+            "out": {
+              "kind": "fade",
+              "seconds": 0.25
+            }
+          },
+          "name": "MỚI RA MẮT",
+          "offsetX": 0.0,
+          "offsetY": -0.265,
+          "opacity": 1.0,
+          "preservePitch": true,
+          "rotation": 0.0,
+          "scale": 1.0,
+          "sourceStart": 0.0,
+          "speed": 1.0,
+          "start": 0.1,
+          "text": {
+            "align": "center",
+            "background": "#ffd23f",
+            "backgroundPaddingX": 0.022,
+            "backgroundPaddingY": 0.01,
+            "backgroundRadius": 0.02,
+            "color": "#0b2545",
+            "content": "MỚI RA MẮT",
+            "fontFamily": "Be Vietnam Pro",
+            "fontSize": 0.021,
+            "fontWeight": 900.0,
+            "italic": false,
+            "lineHeight": 1.2,
+            "maxHeight": 0.0,
+            "maxWidth": 0.0,
+            "opacity": 1.0,
+            "shadow": false,
+            "strikethrough": false,
+            "strokeColor": "#000000",
+            "strokeWidth": 0.0,
+            "textCase": "original",
+            "tracking": 0.0,
+            "underline": false
+          },
+          "trackId": "T4",
+          "videoEffects": [],
+          "volume": 1.0
+        },
+        {
+          "duration": 3.55,
+          "fadeIn": 0.0,
+          "fadeOut": 0.0,
+          "filters": [],
+          "id": "c15",
+          "kind": "text",
+          "mediaId": "",
+          "motion": {
+            "out": {
+              "kind": "zoom-in",
+              "seconds": 0.3
+            }
+          },
+          "name": "SIÊU PHẨM",
+          "offsetX": 0.0,
+          "offsetY": -0.15,
+          "opacity": 1.0,
+          "preservePitch": true,
+          "rotation": 0.0,
+          "scale": 1.0,
+          "sourceStart": 0.0,
+          "speed": 1.0,
+          "start": 0.2,
+          "text": {
+            "align": "center",
+            "background": "",
+            "backgroundPaddingX": 0.0315,
+            "backgroundPaddingY": 0.018,
+            "backgroundRadius": 0.0135,
+            "color": "#ffffff",
+            "content": "SIÊU PHẨM\nĐÃ VỀ!",
+            "fontFamily": "Be Vietnam Pro",
+            "fontSize": 0.05,
+            "fontWeight": 900.0,
+            "italic": false,
+            "lineHeight": 1.08,
+            "maxHeight": 0.0,
+            "maxWidth": 0.0,
+            "opacity": 1.0,
+            "runs": [
+              {
+                "color": "#ffd23f",
+                "end": 16,
+                "fontScale": 1.3,
+                "start": 10
+              }
+            ],
+            "shadow": true,
+            "strikethrough": false,
+            "strokeColor": "#0b2545",
+            "strokeWidth": 0.005,
+            "textCase": "original",
+            "tracking": 0.0,
+            "underline": false
+          },
+          "trackId": "t14",
+          "videoEffects": [
+            {
+              "enabled": true,
+              "id": "concat.word-appear",
+              "params": {
+                "fade": 40.0,
+                "pace": 5.0
+              }
+            }
+          ],
+          "volume": 1.0
+        },
+        {
+          "duration": 2.9,
+          "fadeIn": 0.0,
+          "fadeOut": 0.0,
+          "filters": [],
+          "id": "c16",
+          "kind": "text",
+          "mediaId": "",
+          "motion": {
+            "in": {
+              "kind": "slide-right",
+              "seconds": 0.4
+            },
+            "out": {
+              "kind": "fade",
+              "seconds": 0.25
+            }
+          },
+          "name": "01  Chất liệu cao cấp",
+          "offsetX": -0.1,
+          "offsetY": 0.17,
+          "opacity": 1.0,
+          "preservePitch": true,
+          "rotation": 0.0,
+          "scale": 1.0,
+          "sourceStart": 0.0,
+          "speed": 1.0,
+          "start": 4.35,
+          "text": {
+            "align": "center",
+            "background": "#ffffffee",
+            "backgroundPaddingX": 0.022,
+            "backgroundPaddingY": 0.012,
+            "backgroundRadius": 0.014,
+            "color": "#0b2545",
+            "content": "01  Chất liệu cao cấp",
+            "fontFamily": "Be Vietnam Pro",
+            "fontSize": 0.028,
+            "fontWeight": 700.0,
+            "italic": false,
+            "lineHeight": 1.2,
+            "maxHeight": 0.0,
+            "maxWidth": 0.0,
+            "opacity": 1.0,
+            "runs": [
+              {
+                "color": "#0f9d8a",
+                "end": 2,
+                "fontScale": 1.15,
+                "start": 0
+              }
+            ],
+            "shadow": false,
+            "strikethrough": false,
+            "strokeColor": "#000000",
+            "strokeWidth": 0.0,
+            "textCase": "original",
+            "tracking": 0.0,
+            "underline": false
+          },
+          "trackId": "t14",
+          "videoEffects": [],
+          "volume": 1.0
+        },
+        {
+          "duration": 2.9,
+          "fadeIn": 0.0,
+          "fadeOut": 0.0,
+          "filters": [],
+          "id": "c17",
+          "kind": "text",
+          "mediaId": "",
+          "motion": {
+            "in": {
+              "kind": "slide-right",
+              "seconds": 0.4
+            },
+            "out": {
+              "kind": "fade",
+              "seconds": 0.25
+            }
+          },
+          "name": "02  Thiết kế tiện lợi",
+          "offsetX": -0.1,
+          "offsetY": 0.17,
+          "opacity": 1.0,
+          "preservePitch": true,
+          "rotation": 0.0,
+          "scale": 1.0,
+          "sourceStart": 0.0,
+          "speed": 1.0,
+          "start": 7.85,
+          "text": {
+            "align": "center",
+            "background": "#ffffffee",
+            "backgroundPaddingX": 0.022,
+            "backgroundPaddingY": 0.012,
+            "backgroundRadius": 0.014,
+            "color": "#0b2545",
+            "content": "02  Thiết kế tiện lợi",
+            "fontFamily": "Be Vietnam Pro",
+            "fontSize": 0.028,
+            "fontWeight": 700.0,
+            "italic": false,
+            "lineHeight": 1.2,
+            "maxHeight": 0.0,
+            "maxWidth": 0.0,
+            "opacity": 1.0,
+            "runs": [
+              {
+                "color": "#0f9d8a",
+                "end": 2,
+                "fontScale": 1.15,
+                "start": 0
+              }
+            ],
+            "shadow": false,
+            "strikethrough": false,
+            "strokeColor": "#000000",
+            "strokeWidth": 0.0,
+            "textCase": "original",
+            "tracking": 0.0,
+            "underline": false
+          },
+          "trackId": "t14",
+          "videoEffects": [],
+          "volume": 1.0
+        },
+        {
+          "duration": 2.4,
+          "fadeIn": 0.0,
+          "fadeOut": 0.0,
+          "filters": [],
+          "id": "c19",
+          "kind": "text",
+          "mediaId": "",
+          "motion": {
+            "in": {
+              "kind": "slide-right",
+              "seconds": 0.4
+            },
+            "out": {
+              "kind": "fade",
+              "seconds": 0.25
+            }
+          },
+          "name": "03  Giao hàng tận nơi",
+          "offsetX": -0.1,
+          "offsetY": 0.24,
+          "opacity": 1.0,
+          "preservePitch": true,
+          "rotation": 0.0,
+          "scale": 1.0,
+          "sourceStart": 0.0,
+          "speed": 1.0,
+          "start": 8.35,
+          "text": {
+            "align": "center",
+            "background": "#ffffffee",
+            "backgroundPaddingX": 0.022,
+            "backgroundPaddingY": 0.012,
+            "backgroundRadius": 0.014,
+            "color": "#0b2545",
+            "content": "03  Giao hàng tận nơi",
+            "fontFamily": "Be Vietnam Pro",
+            "fontSize": 0.028,
+            "fontWeight": 700.0,
+            "italic": false,
+            "lineHeight": 1.2,
+            "maxHeight": 0.0,
+            "maxWidth": 0.0,
+            "opacity": 1.0,
+            "runs": [
+              {
+                "color": "#0f9d8a",
+                "end": 2,
+                "fontScale": 1.15,
+                "start": 0
+              }
+            ],
+            "shadow": false,
+            "strikethrough": false,
+            "strokeColor": "#000000",
+            "strokeWidth": 0.0,
+            "textCase": "original",
+            "tracking": 0.0,
+            "underline": false
+          },
+          "trackId": "t18",
+          "videoEffects": [],
+          "volume": 1.0
+        },
+        {
+          "duration": 3.7,
+          "fadeIn": 0.0,
+          "fadeOut": 0.0,
+          "filters": [],
+          "id": "c21",
+          "kind": "shape",
+          "mediaId": "",
+          "motion": {
+            "in": {
+              "kind": "pop",
+              "seconds": 0.45
+            },
+            "loop": {
+              "amount": 0.7,
+              "kind": "pulse",
+              "seconds": 1.2
+            }
+          },
+          "name": "Huy hiệu giá",
+          "offsetX": 0.17,
+          "offsetY": -0.15,
+          "opacity": 1.0,
+          "preservePitch": true,
+          "rotation": -10.0,
+          "scale": 1.0,
+          "shape": {
+            "dash": "solid",
+            "fill": "#ffd23f",
+            "gradient": {
+              "angle": 90.0,
+              "color": "#ffb703",
+              "radial": true
+            },
+            "innerRadius": 0.87,
+            "kind": "star",
+            "points": 18,
+            "shadow": {
+              "angle": 90.0,
+              "blur": 0.012,
+              "color": "#00000066",
+              "distance": 0.006
+            },
+            "sides": 6,
+            "stroke": "",
+            "strokeAlign": "center",
+            "strokeWidth": 0.012,
+            "trimEnd": 1.0,
+            "trimStart": 0.0,
+            "width": 0.24
+          },
+          "sourceStart": 0.0,
+          "speed": 1.0,
+          "start": 11.3,
+          "trackId": "t20",
+          "videoEffects": [],
+          "volume": 1.0
+        },
+        {
+          "duration": 3.7,
+          "fadeIn": 0.0,
+          "fadeOut": 0.0,
+          "filters": [],
+          "id": "c23",
+          "kind": "text",
+          "mediaId": "",
+          "motion": {
+            "in": {
+              "kind": "pop",
+              "seconds": 0.45
+            },
+            "loop": {
+              "amount": 0.7,
+              "kind": "pulse",
+              "seconds": 1.2
+            }
+          },
+          "name": "CHỈ",
+          "offsetX": 0.17,
+          "offsetY": -0.15,
+          "opacity": 1.0,
+          "preservePitch": true,
+          "rotation": -10.0,
+          "scale": 1.0,
+          "sourceStart": 0.0,
+          "speed": 1.0,
+          "start": 11.3,
+          "text": {
+            "align": "center",
+            "background": "",
+            "backgroundPaddingX": 0.0315,
+            "backgroundPaddingY": 0.018,
+            "backgroundRadius": 0.0135,
+            "color": "#e63946",
+            "content": "CHỈ\n199K",
+            "fontFamily": "Anton",
+            "fontSize": 0.066,
+            "fontWeight": 400.0,
+            "italic": false,
+            "lineHeight": 0.95,
+            "maxHeight": 0.0,
+            "maxWidth": 0.0,
+            "opacity": 1.0,
+            "runs": [
+              {
+                "color": "#0b2545",
+                "end": 3,
+                "fontScale": 0.42,
+                "start": 0
+              }
+            ],
+            "shadow": false,
+            "strikethrough": false,
+            "strokeColor": "#000000",
+            "strokeWidth": 0.0,
+            "textCase": "original",
+            "tracking": 0.0,
+            "underline": false
+          },
+          "trackId": "t22",
+          "videoEffects": [],
+          "volume": 1.0
+        },
+        {
+          "duration": 3.5,
+          "fadeIn": 0.0,
+          "fadeOut": 0.0,
+          "filters": [],
+          "id": "c25",
+          "kind": "text",
+          "mediaId": "",
+          "motion": {
+            "in": {
+              "kind": "pop",
+              "seconds": 0.35
+            }
+          },
+          "name": "350K",
+          "offsetX": 0.12,
+          "offsetY": -0.3,
+          "opacity": 1.0,
+          "preservePitch": true,
+          "rotation": -10.0,
+          "scale": 1.0,
+          "sourceStart": 0.0,
+          "speed": 1.0,
+          "start": 11.5,
+          "text": {
+            "align": "center",
+            "background": "",
+            "backgroundPaddingX": 0.0315,
+            "backgroundPaddingY": 0.018,
+            "backgroundRadius": 0.0135,
+            "color": "#ffffff",
+            "content": "350K",
+            "fontFamily": "Anton",
+            "fontSize": 0.03,
+            "fontWeight": 400.0,
+            "italic": false,
+            "lineHeight": 1.2,
+            "maxHeight": 0.0,
+            "maxWidth": 0.0,
+            "opacity": 1.0,
+            "shadow": true,
+            "strikethrough": true,
+            "strokeColor": "#000000",
+            "strokeWidth": 0.0,
+            "textCase": "original",
+            "tracking": 0.0,
+            "underline": false
+          },
+          "trackId": "t24",
+          "videoEffects": [],
+          "volume": 1.0
+        },
+        {
+          "duration": 3.0,
+          "fadeIn": 0.0,
+          "fadeOut": 0.0,
+          "filters": [],
+          "id": "c27",
+          "kind": "text",
+          "mediaId": "",
+          "motion": {
+            "in": {
+              "kind": "pop",
+              "seconds": 0.4
+            },
+            "loop": {
+              "amount": 0.8,
+              "kind": "heartbeat",
+              "seconds": 1.0
+            }
+          },
+          "name": "MUA NGAY",
+          "offsetX": 0.0,
+          "offsetY": 0.215,
+          "opacity": 1.0,
+          "preservePitch": true,
+          "rotation": 0.0,
+          "scale": 1.0,
+          "sourceStart": 0.0,
+          "speed": 1.0,
+          "start": 12.0,
+          "text": {
+            "align": "center",
+            "background": "#e63946",
+            "backgroundPaddingX": 0.05,
+            "backgroundPaddingY": 0.017,
+            "backgroundRadius": 0.06,
+            "color": "#ffffff",
+            "content": "MUA NGAY",
+            "fontFamily": "Be Vietnam Pro",
+            "fontSize": 0.044,
+            "fontWeight": 900.0,
+            "italic": false,
+            "lineHeight": 1.2,
+            "maxHeight": 0.0,
+            "maxWidth": 0.0,
+            "opacity": 1.0,
+            "shadow": false,
+            "strikethrough": false,
+            "strokeColor": "#000000",
+            "strokeWidth": 0.0,
+            "textCase": "original",
+            "tracking": 0.0,
+            "underline": false
+          },
+          "trackId": "t26",
+          "videoEffects": [],
+          "volume": 1.0
+        },
+        {
+          "duration": 2.7,
+          "fadeIn": 0.0,
+          "fadeOut": 0.0,
+          "filters": [],
+          "id": "c29",
+          "kind": "shape",
+          "mediaId": "",
+          "motion": {
+            "in": {
+              "kind": "fade",
+              "seconds": 0.3
+            },
+            "loop": {
+              "amount": 0.6,
+              "kind": "float",
+              "seconds": 0.9
+            }
+          },
+          "name": "Mũi tên",
+          "offsetX": 0.0,
+          "offsetY": 0.31,
+          "opacity": 1.0,
+          "preservePitch": true,
+          "rotation": 90.0,
+          "scale": 1.0,
+          "shape": {
+            "dash": "solid",
+            "fill": "#ffffff",
+            "innerRadius": 0.45,
+            "kind": "arrow",
+            "points": 5,
+            "shadow": {
+              "angle": 90.0,
+              "blur": 0.012,
+              "color": "#00000066",
+              "distance": 0.006
+            },
+            "sides": 6,
+            "stroke": "#ffffff",
+            "strokeAlign": "center",
+            "strokeWidth": 0.011,
+            "trimEnd": 1.0,
+            "trimStart": 0.0,
+            "width": 0.07
+          },
+          "sourceStart": 0.0,
+          "speed": 1.0,
+          "start": 12.3,
+          "trackId": "t28",
+          "videoEffects": [],
+          "volume": 1.0
+        }
+      ],
+      "id": "TL1",
+      "name": "Timeline 1",
+      "tracks": [
+        {
+          "id": "T1",
+          "muted": false,
+          "visible": true
+        },
+        {
+          "id": "T2",
+          "muted": false,
+          "visible": true
+        },
+        {
+          "id": "T3",
+          "muted": false,
+          "visible": true
+        },
+        {
+          "id": "T4",
+          "muted": false,
+          "visible": true
+        },
+        {
+          "id": "t14",
+          "muted": false,
+          "visible": true
+        },
+        {
+          "id": "t18",
+          "muted": false,
+          "visible": true
+        },
+        {
+          "id": "t20",
+          "muted": false,
+          "visible": true
+        },
+        {
+          "id": "t22",
+          "muted": false,
+          "visible": true
+        },
+        {
+          "id": "t24",
+          "muted": false,
+          "visible": true
+        },
+        {
+          "id": "t26",
+          "muted": false,
+          "visible": true
+        },
+        {
+          "id": "t28",
+          "muted": false,
+          "visible": true
+        }
+      ],
+      "video": {
+        "height": 1920,
+        "rateDen": 1,
+        "rateNum": 30,
+        "width": 1080
+      }
+    }
+  ],
+  "tracks": [
+    {
+      "id": "T1",
+      "muted": false,
+      "visible": true
+    },
+    {
+      "id": "T2",
+      "muted": false,
+      "visible": true
+    },
+    {
+      "id": "T3",
+      "muted": false,
+      "visible": true
+    },
+    {
+      "id": "T4",
+      "muted": false,
+      "visible": true
+    },
+    {
+      "id": "t14",
+      "muted": false,
+      "visible": true
+    },
+    {
+      "id": "t18",
+      "muted": false,
+      "visible": true
+    },
+    {
+      "id": "t20",
+      "muted": false,
+      "visible": true
+    },
+    {
+      "id": "t22",
+      "muted": false,
+      "visible": true
+    },
+    {
+      "id": "t24",
+      "muted": false,
+      "visible": true
+    },
+    {
+      "id": "t26",
+      "muted": false,
+      "visible": true
+    },
+    {
+      "id": "t28",
+      "muted": false,
+      "visible": true
+    }
+  ],
+  "version": 2,
+  "video": {
+    "height": 1920,
+    "rateDen": 1,
+    "rateNum": 30,
+    "width": 1080
+  }
+}

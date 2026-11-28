@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah
 
-//! Template bundles on disk.
+//! Template bundles: the ones the user saved, and the ones the app ships.
 //!
-//! A template is a folder in the app config directory's `templates/`:
+//! A template the user saved is a folder in the app config directory's
+//! `templates/`:
 //!
 //! - `template.json` - an ordinary project document whose placeholder media
 //!   (engine `placeholder: true`) have blank paths, and whose bundled media
@@ -17,8 +18,16 @@
 //! *through the engine* (`Command::FillSlot` in a batch), so what a fill
 //! means is defined in exactly one place - `concat-project` - and the editor
 //! never opens on a slot with a dead path.
+//!
+//! The templates the app ships are the same two files, compiled in from this
+//! crate's `templates/<id>/` folders (see build.rs): listed before the
+//! user's and marked built-in, instantiated the same way, never deleted. A
+//! built-in has no folder, so its `path` is its id, `pao.template-...`, and
+//! it has no assets either: its titles are set in the faces the app
+//! bundles, and it carries no music.
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use concat_project::{Command, DocumentSettings, Editor};
 use serde::{Deserialize, Serialize};
@@ -30,15 +39,31 @@ const MANIFEST: &str = "template.json";
 const ASSETS: &str = "assets";
 const POSTER: &str = "poster.jpg";
 
+/// The templates compiled into the binary; see build.rs.
+mod shipped {
+    include!(concat!(env!("OUT_DIR"), "/builtin_templates.rs"));
+}
+
+/// How the built-in templates are made; test-only, since what ships is
+/// what it wrote.
+#[cfg(test)]
+mod design;
+
 /// One template, as the gallery sees it.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct TemplateInfo {
-    /// The bundle folder.
+    /// What names the template to `template.instantiate`: the bundle
+    /// folder, or for a built-in template its id (`pao.template-...`).
     pub path: String,
     /// The template's name.
     pub name: String,
+    /// It ships with the app rather than being one the user saved: listed
+    /// for everyone, made into projects like any other, never deleted.
+    pub built_in: bool,
+    /// The edit's length in seconds.
+    pub seconds: f64,
     /// Output width in pixels.
     pub width: u32,
     /// Output height in pixels.
@@ -81,6 +106,105 @@ pub struct SlotFill {
 /// Where the library lives under the config directory.
 pub fn templates_dir(config: &Path) -> PathBuf {
     config.join("templates")
+}
+
+/// One template the app ships.
+#[derive(Clone, Copy)]
+struct BuiltIn {
+    /// Its folder's name in this crate's `templates/`.
+    id: &'static str,
+    /// Its `template.json`.
+    document: &'static str,
+    /// Its `poster.jpg`, when it has one.
+    poster: Option<&'static [u8]>,
+}
+
+/// Every template the app ships, in id order.
+fn built_ins() -> impl Iterator<Item = BuiltIn> {
+    shipped::BUILTIN
+        .iter()
+        .map(|&(id, document, poster)| BuiltIn {
+            id,
+            document,
+            poster,
+        })
+}
+
+/// The built-in template with this id, if there is one.
+fn built_in(id: &str) -> Option<BuiltIn> {
+    built_ins().find(|template| template.id == id)
+}
+
+/// Where a template's document, assets and poster are.
+enum Source {
+    /// A bundle folder in the library.
+    Folder(PathBuf),
+    /// One of the app's own.
+    BuiltIn(BuiltIn),
+}
+
+impl Source {
+    /// The template `template` names, as [`TemplateInfo::path`] does: a
+    /// built-in's id, or else a bundle folder.
+    fn of(template: &str) -> Source {
+        match built_in(template) {
+            Some(template) => Source::BuiltIn(template),
+            None => Source::Folder(PathBuf::from(template)),
+        }
+    }
+
+    /// The template's document, parsed.
+    fn document(&self) -> Result<Value, String> {
+        match self {
+            Source::Folder(root) => {
+                let manifest = root.join(MANIFEST);
+                let bytes = std::fs::read(&manifest)
+                    .map_err(|error| format!("could not read {}: {error}", manifest.display()))?;
+                serde_json::from_slice(&bytes)
+                    .map_err(|error| format!("{} is not a template: {error}", manifest.display()))
+            }
+            Source::BuiltIn(template) => serde_json::from_str(template.document).map_err(|error| {
+                format!(
+                    "the built-in template {} is not a template: {error}",
+                    template.id
+                )
+            }),
+        }
+    }
+
+    /// The gallery's view of the template whose document is `document`.
+    fn info(&self, document: &Value) -> Result<TemplateInfo, String> {
+        match self {
+            Source::Folder(root) => info_of(
+                root.to_string_lossy().into_owned(),
+                document,
+                root.join(POSTER).exists(),
+                false,
+            ),
+            Source::BuiltIn(template) => info_of(
+                template.id.to_owned(),
+                document,
+                template.poster.is_some(),
+                true,
+            ),
+        }
+    }
+
+    /// The bundle's `assets/` folder; a built-in has none.
+    fn assets(&self) -> Option<PathBuf> {
+        match self {
+            Source::Folder(root) => Some(root.join(ASSETS)),
+            Source::BuiltIn(_) => None,
+        }
+    }
+
+    /// The poster's bytes, or None for a template without one.
+    fn poster(&self) -> Option<Vec<u8>> {
+        match self {
+            Source::Folder(root) => std::fs::read(root.join(POSTER)).ok(),
+            Source::BuiltIn(template) => template.poster.map(<[u8]>::to_vec),
+        }
+    }
 }
 
 /// Packs the given document into a new template bundle.
@@ -163,30 +287,60 @@ fn bundle_file(assets: &Path, id: &str, source: &str) -> Result<String, String> 
     Ok(format!("{ASSETS}/{name}"))
 }
 
-/// Every template in the library, in name order.
+/// Every template in the library: the built-in ones, then the user's, each
+/// in name order.
 ///
 /// A folder that does not parse is skipped rather than sinking the whole
 /// gallery - the same grace the recents list extends to vanished projects.
 pub fn list(config: &Path) -> Vec<TemplateInfo> {
+    let mut templates = built_in_infos().to_vec();
     let Ok(entries) = std::fs::read_dir(templates_dir(config)) else {
-        return Vec::new();
+        return templates;
     };
-    let mut templates: Vec<TemplateInfo> = entries
+    let mut saved: Vec<TemplateInfo> = entries
         .filter_map(|entry| entry.ok())
         .filter_map(|entry| read_info(&entry.path()).ok())
         .collect();
-    templates.sort_by(|left, right| left.name.cmp(&right.name));
+    saved.sort_by(|left, right| left.name.cmp(&right.name));
+    templates.extend(saved);
     templates
+}
+
+/// The built-in templates in gallery form, in name order: read once, since
+/// they cannot change while the app runs.
+fn built_in_infos() -> &'static [TemplateInfo] {
+    static INFOS: OnceLock<Vec<TemplateInfo>> = OnceLock::new();
+    INFOS.get_or_init(|| {
+        let mut infos: Vec<TemplateInfo> = built_ins()
+            .filter_map(|template| {
+                let source = Source::BuiltIn(template);
+                source
+                    .document()
+                    .and_then(|document| source.info(&document))
+                    .inspect_err(|error| {
+                        log::warn!("templates: {error}; the gallery goes on without it");
+                    })
+                    .ok()
+            })
+            .collect();
+        infos.sort_by(|left, right| left.name.cmp(&right.name));
+        infos
+    })
 }
 
 /// Reads one bundle's manifest into gallery form.
 fn read_info(root: &Path) -> Result<TemplateInfo, String> {
-    let manifest = root.join(MANIFEST);
-    let bytes = std::fs::read(&manifest)
-        .map_err(|error| format!("could not read {}: {error}", manifest.display()))?;
-    let document: Value = serde_json::from_slice(&bytes)
-        .map_err(|error| format!("{} is not a template: {error}", manifest.display()))?;
+    let source = Source::Folder(root.to_path_buf());
+    source.info(&source.document()?)
+}
 
+/// A template's document in gallery form, `path` being what names it.
+fn info_of(
+    path: String,
+    document: &Value,
+    has_poster: bool,
+    built_in: bool,
+) -> Result<TemplateInfo, String> {
     let video = document
         .get("video")
         .ok_or("the template names no output format")?;
@@ -206,38 +360,33 @@ fn read_info(root: &Path) -> Result<TemplateInfo, String> {
             .ok_or_else(|| format!("the template has no usable {field}"))
     };
 
+    // Typed through the engine's own reader: a schema change breaks this at
+    // compile time, not as a gallery that silently shows no slots.
+    let project = concat_project::from_document(document);
     Ok(TemplateInfo {
-        path: root.to_string_lossy().into_owned(),
+        path,
         name: document
             .get("name")
             .and_then(Value::as_str)
             .unwrap_or("Template")
             .to_owned(),
+        built_in,
+        seconds: project
+            .as_ref()
+            .map_or(0.0, |project| project.active().duration()),
         width: dimension("width")?,
         height: dimension("height")?,
         rate_num: rate("rateNum")?,
         rate_den: rate("rateDen")?,
-        slots: slots_of(&document),
-        has_poster: root.join(POSTER).exists(),
+        slots: project.as_ref().map(slots_of).unwrap_or_default(),
+        has_poster,
     })
 }
 
-/// The placeholder media of a document, ordered by when each first appears
+/// The placeholder media of a project, ordered by when each first appears
 /// on the active timeline - the order a user fills them in.
-///
-/// Typed through the engine's own reader: a schema change breaks this at
-/// compile time, not as a gallery that silently shows no slots.
-fn slots_of(document: &Value) -> Vec<SlotInfo> {
-    let Some(project) = concat_project::from_document(document) else {
-        return Vec::new();
-    };
-    let clips = project
-        .timelines
-        .iter()
-        .find(|timeline| timeline.id == project.active_timeline_id)
-        .or_else(|| project.timelines.first())
-        .map(|timeline| timeline.clips.as_slice())
-        .unwrap_or(&[]);
+fn slots_of(project: &concat_project::Project) -> Vec<SlotInfo> {
+    let clips = project.active().clips.as_slice();
 
     let mut slots: Vec<(f64, SlotInfo)> = Vec::new();
     for item in &project.media {
@@ -268,22 +417,19 @@ fn slots_of(document: &Value) -> Vec<SlotInfo> {
 
 /// Unpacks a template into a fresh project with every slot filled.
 ///
-/// The fills go through the engine as one `Batch` of `FillSlot` commands, so
-/// the semantics live in `concat-project` and a half-fillable set of media
-/// leaves no half-made project behind.
+/// `template` is what [`TemplateInfo::path`] says: a bundle folder, or a
+/// built-in template's id. The fills go through the engine as one `Batch`
+/// of `FillSlot` commands, so the semantics live in `concat-project` and a
+/// half-fillable set of media leaves no half-made project behind.
 pub fn instantiate(
     template: &str,
     location: &str,
     name: &str,
     fills: Vec<SlotFill>,
 ) -> Result<projects::ProjectInfo, String> {
-    let bundle = PathBuf::from(template);
-    let manifest = bundle.join(MANIFEST);
-    let bytes = std::fs::read(&manifest)
-        .map_err(|error| format!("could not read {}: {error}", manifest.display()))?;
-    let mut document: Value = serde_json::from_slice(&bytes)
-        .map_err(|error| format!("{} is not a template: {error}", manifest.display()))?;
-    let info = read_info(&bundle)?;
+    let source = Source::of(template);
+    let mut document = source.document()?;
+    let info = source.info(&document)?;
 
     let unfilled: Vec<&SlotInfo> = info
         .slots
@@ -307,7 +453,9 @@ pub fn instantiate(
 
     // The bundle's assets move into the project so it stands alone; the
     // document's relative paths become project-local absolute ones.
-    copy_assets(&bundle.join(ASSETS), &root.join(ASSETS))?;
+    if let Some(assets) = source.assets() {
+        copy_assets(&assets, &root.join(ASSETS))?;
+    }
     document["name"] = Value::String(project.name.clone());
     for section in ["media", "fonts"] {
         if let Some(items) = document.get_mut(section).and_then(Value::as_array_mut) {
@@ -354,10 +502,10 @@ pub fn instantiate(
     projects::save(&project.path, &editor.to_document(&settings))?;
 
     // After the save, so the cached poster reads as fresh.
-    if bundle.join(POSTER).is_file() {
+    if let Some(poster) = source.poster() {
         let cache = root.join("cache");
         let _ = std::fs::create_dir_all(&cache);
-        let _ = std::fs::copy(bundle.join(POSTER), cache.join("preview.jpg"));
+        let _ = std::fs::write(cache.join("preview.jpg"), poster);
     }
 
     Ok(project)
@@ -384,8 +532,18 @@ fn copy_assets(from: &Path, to: &Path) -> Result<(), String> {
 ///
 /// Only ever a folder inside the templates directory that actually holds a
 /// manifest - this function deletes recursively, and a stray path here would
-/// be a catastrophe, so it is checked rather than trusted.
+/// be a catastrophe, so it is checked rather than trusted. A built-in
+/// template is refused by name: it is part of the app, not the library.
 pub fn delete(config: &Path, path: &str) -> Result<(), String> {
+    if built_in(path).is_some() {
+        let name = built_in_infos()
+            .iter()
+            .find(|template| template.path == path)
+            .map_or(path, |template| template.name.as_str());
+        return Err(format!(
+            "“{name}” is a built-in template: it comes with the app and cannot be deleted"
+        ));
+    }
     let target = PathBuf::from(path);
     let library = templates_dir(config);
     let (Ok(target), Ok(library)) = (target.canonicalize(), library.canonicalize()) else {
@@ -398,10 +556,12 @@ pub fn delete(config: &Path, path: &str) -> Result<(), String> {
         .map_err(|error| format!("could not delete {}: {error}", target.display()))
 }
 
-/// The poster bytes for one bundle, or an error the caller treats as "no art".
+/// The poster bytes for one template, bundle or built-in, or an error the
+/// caller treats as "no art".
 pub fn poster(path: &str) -> Result<Vec<u8>, String> {
-    std::fs::read(Path::new(path).join(POSTER))
-        .map_err(|error| format!("no poster for {path}: {error}"))
+    Source::of(path)
+        .poster()
+        .ok_or_else(|| format!("no poster for {path}"))
 }
 
 #[cfg(test)]
@@ -461,7 +621,8 @@ mod tests {
     #[test]
     fn slots_come_back_in_timeline_order() {
         // c2 is listed first but starts later; the fill order is by time.
-        let slots = slots_of(&template_document());
+        let project = concat_project::from_document(&template_document()).expect("reads");
+        let slots = slots_of(&project);
         assert_eq!(slots.len(), 2);
         assert_eq!(slots[0].media_id, "m1");
         assert_eq!(slots[0].seconds, 4.0);
@@ -537,7 +698,20 @@ mod tests {
             "and the file really is in the bundle"
         );
 
-        assert_eq!(list(&config).len(), 1, "the library sees it");
+        let library = list(&config);
+        let saved: Vec<&TemplateInfo> = library
+            .iter()
+            .filter(|template| !template.built_in)
+            .collect();
+        assert_eq!(saved.len(), 1, "the library sees it");
+        assert_eq!(saved[0].path, info.path);
+        assert!(
+            library
+                .iter()
+                .position(|template| !template.built_in)
+                .is_some_and(|first| library[first..].iter().all(|template| !template.built_in)),
+            "after every built-in"
+        );
 
         // And it instantiates: the asset lands in the project, absolute.
         let location = scratch.join("projects");
@@ -559,6 +733,12 @@ mod tests {
             Path::new(sound).is_absolute() && Path::new(sound).is_file(),
             "the bundled asset was copied into the project and repointed: {sound}"
         );
+
+        // The user's own goes when asked; the library is left with the
+        // built-in ones alone.
+        delete(&config, &info.path).expect("deletes");
+        assert!(!bundle.exists(), "the bundle is gone");
+        assert!(list(&config).iter().all(|template| template.built_in));
 
         let _ = std::fs::remove_dir_all(&scratch);
     }
@@ -619,5 +799,230 @@ mod tests {
         assert_eq!(c1["sourceStart"], 0.0);
 
         let _ = std::fs::remove_dir_all(&scratch);
+    }
+
+    /// The names the built-in templates ship under, in the language of
+    /// their words.
+    const SHIPPED: [&str; 4] = [
+        "Giới thiệu sản phẩm",
+        "Flash sale",
+        "Review nhanh",
+        "Đập hộp",
+    ];
+
+    /// An empty library lists every built-in template, each marked so, in
+    /// name order: upright 1080p at 30, three to six slots, a poster, and
+    /// an id for a path.
+    #[test]
+    fn the_built_in_templates_are_listed_and_marked() {
+        let scratch = tempfile::tempdir().expect("a scratch folder");
+        let library = list(scratch.path());
+        let mut names: Vec<&str> = library
+            .iter()
+            .map(|template| template.name.as_str())
+            .collect();
+        assert!(names.is_sorted(), "in name order: {names:?}");
+        names.sort_unstable();
+        let mut shipped = SHIPPED.to_vec();
+        shipped.sort_unstable();
+        assert_eq!(names, shipped);
+        for template in &library {
+            let id = template.path.as_str();
+            assert!(template.built_in, "{id}");
+            assert!(
+                id.starts_with("pao.template-") && built_in(id).is_some(),
+                "{id}"
+            );
+            assert_eq!((template.width, template.height), (1080, 1920), "{id}");
+            assert_eq!((template.rate_num, template.rate_den), (30, 1), "{id}");
+            assert!(
+                (3..=6).contains(&template.slots.len()),
+                "{id}: {} slots",
+                template.slots.len()
+            );
+            for slot in &template.slots {
+                assert!(
+                    slot.seconds > 0.0 && !slot.name.is_empty(),
+                    "{id}: {slot:?}"
+                );
+            }
+            assert!(
+                (8.0..=20.0).contains(&template.seconds),
+                "{id}: {} s",
+                template.seconds
+            );
+            assert!(template.has_poster, "{id}");
+            let poster = poster(id).expect("a poster");
+            assert!(poster.starts_with(&[0xff, 0xd8]), "{id}: a JPEG");
+        }
+    }
+
+    /// A built-in template is part of the app: deleting one is refused by
+    /// its name, and it is still there after.
+    #[test]
+    fn a_built_in_template_is_not_deleted() {
+        let scratch = tempfile::tempdir().expect("a scratch folder");
+        for template in list(scratch.path()) {
+            let refused = delete(scratch.path(), &template.path).unwrap_err();
+            assert!(
+                refused.contains(&template.name) && refused.contains("built-in"),
+                "{refused}"
+            );
+        }
+        assert_eq!(list(scratch.path()).len(), SHIPPED.len());
+    }
+
+    /// Every built-in template makes a project like any other: refused
+    /// with a slot unfilled, and otherwise an upright 1080p project at 30
+    /// with each slot's clips playing its file for as long as the template
+    /// says, which opens as the window opens a project with nothing to
+    /// upgrade, take off or hold back.
+    #[test]
+    fn every_built_in_template_makes_an_upright_project_with_its_slots_filled() {
+        let scratch = tempfile::tempdir().expect("a scratch folder");
+        let location = scratch.path().join("projects");
+        std::fs::create_dir_all(&location).expect("a projects folder");
+        let location = location.to_string_lossy().into_owned();
+        for template in list(&scratch.path().join("config")) {
+            let file = |index: usize| format!("/mine/{}-{index}.mp4", template.path);
+            let short: Vec<SlotFill> = template
+                .slots
+                .iter()
+                .enumerate()
+                .skip(1)
+                .map(|(index, slot)| fill(&slot.media_id, &file(index), 30.0))
+                .collect();
+            let refused = instantiate(&template.path, &location, "Short", short).unwrap_err();
+            assert!(refused.contains("slot"), "{refused}");
+            assert!(!Path::new(&location).join("Short").exists());
+
+            let fills = template
+                .slots
+                .iter()
+                .enumerate()
+                .map(|(index, slot)| fill(&slot.media_id, &file(index), 30.0))
+                .collect();
+            let made =
+                instantiate(&template.path, &location, &template.name, fills).expect("makes it");
+            assert_eq!(
+                (made.width, made.height, made.rate_num, made.rate_den),
+                (1080, 1920, 30, 1)
+            );
+            let document = projects::read_document(&made.path)
+                .expect("reads back")
+                .expect("a document");
+            assert_eq!(document["name"], template.name.as_str());
+            let project = concat_project::from_document(&document).expect("a project");
+            let timeline = project.active();
+            assert_eq!((timeline.video.width, timeline.video.height), (1080, 1920));
+            assert_eq!((timeline.video.rate_num, timeline.video.rate_den), (30, 1));
+            assert!(project.media.iter().all(|item| !item.placeholder));
+            for (index, slot) in template.slots.iter().enumerate() {
+                let item = project
+                    .media
+                    .iter()
+                    .find(|item| item.id == slot.media_id)
+                    .expect("the slot's media");
+                assert_eq!(item.path, file(index), "{}", template.path);
+                let seconds: f64 = timeline
+                    .clips
+                    .iter()
+                    .filter(|clip| clip.media_id == slot.media_id)
+                    .map(|clip| clip.duration)
+                    .sum();
+                assert!((seconds - slot.seconds).abs() < 1e-9, "{}", template.path);
+            }
+
+            let session = crate::Session::open_info(&made).expect("opens");
+            assert!(session.upgraded().is_empty(), "{}", template.path);
+            let retired = session.retired();
+            assert!(
+                retired.reversed.is_empty() && retired.animated.is_empty(),
+                "{}",
+                template.path
+            );
+            assert!(session.unread().is_empty(), "{}", template.path);
+        }
+    }
+
+    /// Each built-in document reads whole and writes back exactly as it
+    /// is: nothing held back, upgraded or taken off, no number pulled back
+    /// into range. It names only packages this build has, carries no file
+    /// but its slots and no font file, and sets every title in a bundled
+    /// face that spells every Vietnamese letter and every letter of its
+    /// words. A change to the document format fails here: write the
+    /// templates again (see `design.rs`).
+    #[test]
+    fn the_built_in_documents_read_without_repairs() {
+        let catalogue = concat_effects::Catalogue::builtin();
+        let fonts = concat_text::Fonts::bundled();
+        for template in built_ins() {
+            let id = template.id;
+            let document: Value = serde_json::from_str(template.document).expect("JSON");
+            assert_eq!(
+                concat_project::document_version(&document),
+                concat_project::DOCUMENT_VERSION,
+                "{id}"
+            );
+            let mut editor = Editor::from_document(&document).expect("reads");
+            assert!(editor.project().unread_summary().is_empty(), "{id}");
+            assert!(
+                !editor.upgrade_links(|link| catalogue.upgrade(link)),
+                "{id}: a retired effect"
+            );
+            let retired = editor.drop_retired_fields();
+            assert!(
+                retired.reversed.is_empty() && retired.animated.is_empty(),
+                "{id}"
+            );
+            let info = Source::BuiltIn(template).info(&document).expect("info");
+            let settings = DocumentSettings {
+                name: info.name.clone(),
+                width: info.width,
+                height: info.height,
+                rate_num: info.rate_num,
+                rate_den: info.rate_den,
+                canvas: editor.project().active().video.canvas,
+            };
+            assert!(
+                editor.to_document(&settings) == document,
+                "{id}: it does not write back as it reads"
+            );
+
+            let project = editor.project();
+            assert!(project.fonts.is_empty(), "{id}");
+            for item in &project.media {
+                assert!(
+                    item.placeholder && item.path.is_empty(),
+                    "{id}: {}",
+                    item.name
+                );
+            }
+            for clip in &project.active().clips {
+                for link in &clip.video_effects {
+                    assert!(catalogue.get(&link.id).is_some(), "{id}: {}", link.id);
+                }
+                let Some(text) = &clip.text else {
+                    continue;
+                };
+                let weights = std::iter::once(text.font_weight)
+                    .chain(text.runs.iter().filter_map(|run| run.style.font_weight));
+                for weight in weights {
+                    let weight = weight.round() as u16;
+                    for (what, letters) in [
+                        ("a Vietnamese letter", concat_text::VIETNAMESE_LETTERS),
+                        ("a letter of its words", text.content.as_str()),
+                    ] {
+                        let lacking = fonts.missing(&text.font_family, weight, letters);
+                        assert!(
+                            lacking.is_empty(),
+                            "{id}: {} {weight} lacks {what}, {lacking:?}, for {:?}",
+                            text.font_family,
+                            text.content
+                        );
+                    }
+                }
+            }
+        }
     }
 }

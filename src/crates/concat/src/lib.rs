@@ -748,6 +748,8 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         editor.set_language_presets(ModelRc::from(models.language_presets.clone()));
         editor.set_vietnamese_presets(ModelRc::from(models.vietnamese_presets.clone()));
         editor.set_sales_label_presets(ModelRc::from(models.sales_label_presets.clone()));
+        editor.set_built_in_templates(ModelRc::from(models.built_in_templates.clone()));
+        editor.set_my_templates(ModelRc::from(models.my_templates.clone()));
         editor.set_font_families(ModelRc::from(models.font_families.clone()));
         app.global::<FontSearch>()
             .set_matches(ModelRc::from(models.font_matches.clone()));
@@ -1295,6 +1297,24 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     editor.on_library_save_template(on_window!(|state| {
         state.save_template();
     }));
+    // A template's card: its clips are asked for in a dialog of its own,
+    // with the studio unborrowed, and the project is made from them there;
+    // see `Studio::make_from_template`.
+    editor.on_library_use_template(|path: SharedString| {
+        Shell::with(|shell, _| {
+            let Some(template) = shell.studio.borrow().template(path.as_str()) else {
+                return;
+            };
+            host::pick_files_then(
+                i18n::tf(
+                    "studio.chooseTemplateClips",
+                    &[&template.slots.len(), &template.name],
+                ),
+                Some((i18n::t("common.media"), studio::TEMPLATE_CLIPS)),
+                move |studio, _, _, paths| studio.make_from_template(template, paths),
+            );
+        });
+    });
     // Nothing borrowed: the dialog is asked on a turn of its own, and the
     // files it answers with are imported there; see `host::after_dialog`.
     editor.on_library_import_lut(Studio::import_lut);

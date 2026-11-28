@@ -1955,6 +1955,25 @@ impl Studio {
         sync(&models.sales_label_presets, on(presets::Shelf::SalesLabels));
         sync(&models.text_presets, cards);
 
+        // The Templates page: the templates that ship, and the user's own.
+        let (built_in, mine): (Vec<_>, Vec<_>) = self
+            .templates
+            .iter()
+            .partition(|template| template.built_in);
+        sync(
+            &models.built_in_templates,
+            built_in
+                .into_iter()
+                .map(|template| self.template_card(template))
+                .collect(),
+        );
+        sync(
+            &models.my_templates,
+            mine.into_iter()
+                .map(|template| self.template_card(template))
+                .collect(),
+        );
+
         // The bin.
         // The Media shelves count the imports; what the editor made is
         // counted on its own shelf under Generated. See MediaBin::shows.

@@ -25,7 +25,8 @@ export { SourcePreview }
 // the user's own sounds across projects; Text adds a
 // title; Transitions, Effects and Filters each browse a catalogue;
 // Adjustments lays a layer that grades everything beneath it and keeps the
-// user's LUTs; Templates saves the project as one.
+// user's LUTs; Templates makes a project from a ready-made template or one
+// the user saved, and saves the project as one.
 
 export enum MediaKind { video, audio, image }
 
@@ -63,6 +64,23 @@ export struct MediaItemData {
     /// once it is there, or for a file that gets none. Until then a scrub
     /// over it reads the file itself and lags; see concat_host::proxy.
     preparing: float,
+}
+
+/// One template on the Templates page.
+export struct TemplateCardData {
+    /// What names it to Rust: its bundle folder, or a built-in's id.
+    path: string,
+    /// Its name, as it was saved or as it ships: document data, not a key.
+    name: string,
+    /// How many clips it takes, and how long its edit runs in whole
+    /// seconds.
+    slots: int,
+    seconds: int,
+    /// The shots it asks for, in the order the clips are taken, one to a
+    /// line: the tip a card shows.
+    slot-names: string,
+    /// Its poster; empty for one saved without.
+    poster: image,
 }
 
 // ── the page strip ───────────────────────────────────────────────────────────
@@ -1278,6 +1296,131 @@ export component ShelfGrid inherits Rectangle {
     }
 }
 
+// One template, as a card: its poster at the upright shape of the edits a
+// template makes, whole whatever shape it was saved at, its name and what
+// it takes under it, and the shots it asks for as its tip. A click is the
+// one thing to do with it: choose the clips, and the project is made.
+component TemplateCard inherits Rectangle {
+    in property <TemplateCardData> entry;
+
+    callback used();
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.used(); }
+
+        poster := Rectangle {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.width * 16 / 9;
+            border-radius: Theme.r;
+            background: Theme.well;
+            border-width: 1px;
+            border-color: touch.has-hover ? Theme.line-strong : Theme.line;
+            clip: true;
+
+            if root.entry.poster.width > 0: Image {
+                x: 0;
+                y: 0;
+                width: parent.width;
+                height: parent.height;
+                source: root.entry.poster;
+                image-fit: contain;
+            }
+
+            if root.entry.poster.width == 0: Icon {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                glyph: Glyph.slot;
+                size: 22px;
+                tint: Theme.fg-dim;
+            }
+
+            // What a click does, said on the card while the pointer is on
+            // it.
+            Rectangle {
+                x: 6px;
+                y: parent.height - self.height - 6px;
+                width: parent.width - 12px;
+                height: 22px;
+                border-radius: self.height / 2;
+                background: Theme.accent;
+                visible: touch.has-hover;
+
+                Text {
+                    x: 4px;
+                    width: parent.width - 8px;
+                    height: parent.height;
+                    text: I18n.t("mediaPane.useTemplate");
+                    color: Theme.on-accent;
+                    font-size: Theme.fs-sm;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+
+        Text {
+            x: 0;
+            y: poster.height + 4px;
+            width: root.width;
+            height: 15px;
+            text: root.entry.name;
+            color: Theme.fg;
+            font-size: Theme.fs-sm;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        Text {
+            x: 0;
+            y: poster.height + 19px;
+            width: root.width;
+            height: 13px;
+            text: I18n.t2("mediaPane.templateClips", "\{root.entry.slots}", "\{root.entry.seconds}");
+            color: Theme.fg-muted;
+            font-size: Theme.fs-xs;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+
+    Tip {
+        text: root.entry.slot-names == "" ? ""
+            : I18n.t1("mediaPane.templateShots", root.entry.slot-names);
+        active: touch.has-hover;
+    }
+}
+
+// The Templates page's cards, in as many columns as fit, the way the
+// catalogue's shelves lay theirs.
+component TemplateGrid inherits Rectangle {
+    in property <[TemplateCardData]> entries;
+
+    callback used(path: string);
+
+    property <length> gap: 8px;
+    property <length> min-card: 92px;
+    property <int> cols: Math.max(1,
+        Math.floor((root.width + root.gap) / (root.min-card + root.gap)));
+    property <length> card-w: (root.width - (root.cols - 1) * root.gap) / root.cols;
+    property <length> card-h: root.card-w * 16 / 9 + 34px;
+    property <int> rows: Math.ceil(root.entries.length / root.cols);
+
+    height: root.rows > 0 ? root.rows * (root.card-h + root.gap) - root.gap : 0px;
+
+    for entry[index] in root.entries: TemplateCard {
+        x: Math.mod(index, root.cols) * (root.card-w + root.gap);
+        y: Math.floor(index / root.cols) * (root.card-h + root.gap);
+        width: root.card-w;
+        height: root.card-h;
+        entry: entry;
+        used => { root.used(entry.path); }
+    }
+}
+
 // The Adjustments page's one card: an adjustment layer, the colour panel's
 // package at its defaults over everything beneath it. Dragged onto a lane
 // it lands there; a click or its plus lays it at the playhead. One cell of
@@ -1891,6 +2034,13 @@ export component MediaPane inherits Rectangle {
     callback apply-audio(effect-id: string);
     /// Templates page: open the save-as-template flow for this project.
     callback save-template();
+    /// Templates page: the templates that ship with the app, and the ones
+    /// the user saved.
+    in property <[TemplateCardData]> built-in-templates;
+    in property <[TemplateCardData]> my-templates;
+    /// Templates page: make a project from the template `path` names, with
+    /// clips the user picks in its slots, and open it.
+    callback use-template(path: string);
     /// Adjustments page: bring in `.cube` tables as looks of the user's own.
     callback import-lut();
     /// Adjustments page: lay an adjustment layer at the playhead, called
@@ -1944,6 +2094,8 @@ export component MediaPane inherits Rectangle {
     /// 0 = Adjustment layer, 1 = LUTs
     property <int> adjustments-category;
     property <bool> templates-open: true;
+    /// 0 = Ready-made, 1 = My templates
+    property <int> templates-category;
     /// The Effects page shows the sound's shelves rather than the
     /// picture's: whichever heading's row was picked last.
     property <bool> audio-shelf;
@@ -2529,8 +2681,17 @@ export component MediaPane inherits Rectangle {
                         }
                         if root.templates-open: CategoryRow {
                             height: 24px;
+                            label: I18n.t("mediaPane.readyMadeTemplates");
+                            count: root.built-in-templates.length;
+                            current: root.templates-category == 0;
+                            clicked => { root.templates-category = 0; }
+                        }
+                        if root.templates-open: CategoryRow {
+                            height: 24px;
                             label: I18n.t("mediaPane.myTemplates");
-                            current: true;
+                            count: root.my-templates.length;
+                            current: root.templates-category == 1;
+                            clicked => { root.templates-category = 1; }
                         }
                     }
                 }
@@ -2928,9 +3089,28 @@ export component MediaPane inherits Rectangle {
                     text: I18n.t("mediaPane.noLutsYet");
                 }
 
-                // Templates: the save affordance, then the gallery of saved
-                // templates, which shows its empty state until one is saved.
-                if root.tab == 6: HorizontalLayout {
+                // Templates: the ones that ship, each a click from a
+                // project of the user's own clips.
+                if root.tab == 6 && root.templates-category == 0: VerticalLayout {
+                    padding: 8px;
+                    spacing: 8px;
+
+                    Text {
+                        text: I18n.t("mediaPane.readyMadeTemplatesHint");
+                        color: Theme.fg-muted;
+                        font-size: Theme.fs-prose;
+                        wrap: word-wrap;
+                    }
+                    TemplateGrid {
+                        entries: root.built-in-templates;
+                        used(path) => { root.use-template(path); }
+                    }
+                }
+
+                // The user's own: the save affordance, then the gallery of
+                // saved templates, which shows its empty state until one is
+                // saved.
+                if root.tab == 6 && root.templates-category == 1: HorizontalLayout {
                     padding: 8px;
 
                     ImportButton {
@@ -2940,7 +3120,18 @@ export component MediaPane inherits Rectangle {
                     }
                 }
 
-                if root.tab == 6: Empty {
+                if root.tab == 6 && root.templates-category == 1
+                    && root.my-templates.length > 0: VerticalLayout {
+                    padding: 8px;
+
+                    TemplateGrid {
+                        entries: root.my-templates;
+                        used(path) => { root.use-template(path); }
+                    }
+                }
+
+                if root.tab == 6 && root.templates-category == 1
+                    && root.my-templates.length == 0: Empty {
                     glyph: Glyph.slot;
                     text: I18n.t("mediaPane.noTemplatesYetMark");
                 }

@@ -235,9 +235,10 @@ fn is_untitled(name: &str, untitled: &str) -> bool {
 /// The first of "Untitled project", "Untitled project 2", ... - `untitled`
 /// and that numbered - whose folder is not `taken`. A second new project
 /// in the same place used to be refused as "already exists" until it was
-/// renamed by hand.
+/// renamed by hand. A project made from a template is numbered the same
+/// way, after the template.
 /// https://github.com/jub0t/Concat/issues/151
-fn first_free_untitled(untitled: &str, taken: impl Fn(&str) -> bool) -> String {
+pub(crate) fn first_free_untitled(untitled: &str, taken: impl Fn(&str) -> bool) -> String {
     std::iter::once(untitled.to_owned())
         .chain((2..).map(|n| format!("{untitled} {n}")))
         .find(|name| !taken(&projects::folder_name(name)))
