@@ -538,6 +538,7 @@
   "mediaPane.transitions": "ट्रांज़िशन",
   "mediaPane.videoEffects": "वीडियो इफ़ेक्ट",
   "mediaPane.vietnamese": "वियतनामी",
+  "mediaPane.salesLabels": "Sales labels",
   "meters.clipLight": "क्लिप लाइट: मिक्स के फ़ुल स्केल पर पहुंचने पर लाल हो जाती है।",
   "meters.clipped": "मिक्स क्लिप हुआ: एक सैंपल फ़ुल स्केल पर पहुंच गया। साफ़ करने के लिए क्लिक करें।",
   "meters.peak": "पीक: पिछले पल में पहुंचा सबसे ऊंचा स्तर, फ़ुल स्केल से नीचे dB में।",

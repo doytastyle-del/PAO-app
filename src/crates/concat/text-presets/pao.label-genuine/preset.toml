@@ -1,0 +1,26 @@
+id = "pao.label-genuine"
+name = "Chính hãng"
+language = "Vietnamese"
+order = 81
+salesLabel = true
+sample = "✓"
+
+# A seal of trust: white Inter Black on navy behind a gold tick, which
+# Inter draws itself.
+[style]
+content = "✓ CHÍNH HÃNG"
+fontFamily = "Inter"
+fontWeight = 900
+fontSize = 0.05
+textCase = "upper"
+color = "#ffffff"
+background = "#0b2f73"
+backgroundRadius = 0.01
+backgroundPaddingX = 0.016
+backgroundPaddingY = 0.008
+shadow = false
+
+[[style.runs]]
+start = 0
+end = 1
+color = "#ffc83d"

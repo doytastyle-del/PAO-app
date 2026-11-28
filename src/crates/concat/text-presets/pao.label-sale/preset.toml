@@ -1,0 +1,22 @@
+id = "pao.label-sale"
+name = "Sale"
+language = "Vietnamese"
+order = 70
+salesLabel = true
+sample = "SALE"
+
+# The sale sticker: tall Anton capitals in yellow on a square red block,
+# set a little apart.
+[style]
+content = "SALE"
+fontFamily = "Anton"
+fontWeight = 400
+fontSize = 0.11
+textCase = "upper"
+color = "#ffd400"
+background = "#e8112d"
+backgroundRadius = 0.006
+backgroundPaddingX = 0.036
+backgroundPaddingY = 0.0
+tracking = 0.006
+shadow = false

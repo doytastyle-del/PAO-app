@@ -849,6 +849,8 @@ pub struct Models {
     pub language_presets: Rc<VecModel<TextPresetData>>,
     /// The Vietnamese ones, which have a shelf of their own.
     pub vietnamese_presets: Rc<VecModel<TextPresetData>>,
+    /// The sales labels, which have a shelf of their own too.
+    pub sales_label_presets: Rc<VecModel<TextPresetData>>,
     /// The families a title can be set in; see `Studio::font_families`.
     pub font_families: Rc<VecModel<SharedString>>,
     /// Those of them the font picker's search lets through.
@@ -935,6 +937,7 @@ impl Models {
             style_presets: Rc::new(VecModel::default()),
             language_presets: Rc::new(VecModel::default()),
             vietnamese_presets: Rc::new(VecModel::default()),
+            sales_label_presets: Rc::new(VecModel::default()),
             font_families: Rc::new(VecModel::default()),
             font_matches: Rc::new(VecModel::default()),
             caption_styles: Rc::new(VecModel::default()),

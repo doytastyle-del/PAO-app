@@ -538,6 +538,7 @@
   "mediaPane.transitions": "Переходы",
   "mediaPane.videoEffects": "Видеоэффекты",
   "mediaPane.vietnamese": "Вьетнамский",
+  "mediaPane.salesLabels": "Sales labels",
   "meters.clipLight": "Индикатор перегрузки: загорается красным, когда микс достигает полной шкалы.",
   "meters.clipped": "Микс перегружен: сэмпл достиг полной шкалы. Нажмите, чтобы сбросить.",
   "meters.peak": "Пик: самый громкий уровень последнего мгновения, в дБ ниже полной шкалы.",

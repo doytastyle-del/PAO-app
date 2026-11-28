@@ -538,6 +538,7 @@
   "mediaPane.transitions": "Transições",
   "mediaPane.videoEffects": "Efeitos de vídeo",
   "mediaPane.vietnamese": "Vietnamita",
+  "mediaPane.salesLabels": "Sales labels",
   "meters.clipLight": "Luz de clipe: fica vermelha quando a mixagem atinge o fundo de escala.",
   "meters.clipped": "A mixagem clipou: uma amostra atingiu o fundo de escala. Clique para limpar.",
   "meters.peak": "Pico: o mais alto que o último momento chegou, em dB abaixo da escala cheia.",

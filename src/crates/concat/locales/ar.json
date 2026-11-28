@@ -538,6 +538,7 @@
   "mediaPane.transitions": "الانتقالات",
   "mediaPane.videoEffects": "تأثيرات الفيديو",
   "mediaPane.vietnamese": "الفيتنامية",
+  "mediaPane.salesLabels": "Sales labels",
   "meters.clipLight": "ضوء القصّ: يتحوّل إلى الأحمر عندما يبلغ المزيج الحد الأقصى.",
   "meters.clipped": "حدث قصّ في المزيج: بلغت عيّنة الحد الأقصى. انقر للمسح.",
   "meters.peak": "الذروة: أعلى مستوى بلغته اللحظة الأخيرة، بالديسيبل تحت الحد الأقصى.",

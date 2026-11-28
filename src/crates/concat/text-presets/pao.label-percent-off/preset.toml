@@ -1,0 +1,26 @@
+id = "pao.label-percent-off"
+name = "Giảm 50%"
+language = "Vietnamese"
+order = 71
+salesLabel = true
+sample = "-50%"
+
+# A discount badge: red Anton figures on a rounded yellow plate, the
+# percent sign smaller so the number is what is read.
+[style]
+content = "-50%"
+fontFamily = "Anton"
+fontWeight = 400
+fontSize = 0.11
+textCase = "upper"
+color = "#e8112d"
+background = "#ffd400"
+backgroundRadius = 0.024
+backgroundPaddingX = 0.036
+backgroundPaddingY = 0.0
+shadow = false
+
+[[style.runs]]
+start = 3
+end = 4
+fontScale = 0.7

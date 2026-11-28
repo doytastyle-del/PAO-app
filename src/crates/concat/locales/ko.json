@@ -538,6 +538,7 @@
   "mediaPane.transitions": "전환",
   "mediaPane.videoEffects": "비디오 효과",
   "mediaPane.vietnamese": "베트남어",
+  "mediaPane.salesLabels": "Sales labels",
   "meters.clipLight": "클립 표시등: 믹스가 최대치에 도달하면 빨간색이 됩니다.",
   "meters.clipped": "믹스가 클리핑되었습니다: 샘플이 최대치에 도달했습니다. 클릭하여 지우기.",
   "meters.peak": "피크: 직전 순간의 최대 레벨, 풀 스케일 아래 dB.",

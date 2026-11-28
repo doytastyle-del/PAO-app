@@ -1,0 +1,25 @@
+id = "pao.label-shock-price"
+name = "Tem giá sốc"
+language = "Vietnamese"
+order = 73
+salesLabel = true
+sample = "SỐC"
+
+# A comic-book shout: yellow Bangers in a heavy black outline, the shock
+# itself bigger and red. No plate, so the stacked marks over SỐC have
+# all the room they need.
+[style]
+content = "GIÁ SỐC"
+fontFamily = "Bangers"
+fontWeight = 400
+fontSize = 0.11
+textCase = "upper"
+color = "#ffd400"
+strokeWidth = 0.014
+strokeColor = "#111111"
+
+[[style.runs]]
+start = 4
+end = 7
+color = "#ff2d2d"
+fontScale = 1.3

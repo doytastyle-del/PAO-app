@@ -1,0 +1,27 @@
+id = "pao.label-freeship"
+name = "Freeship"
+language = "Vietnamese"
+order = 76
+salesLabel = true
+sample = "FREE"
+
+# Free delivery: Bangers' forward lean in white on a green pill, SHIP in
+# yellow.
+[style]
+content = "FREESHIP"
+fontFamily = "Bangers"
+fontWeight = 400
+fontSize = 0.08
+textCase = "upper"
+color = "#ffffff"
+background = "#10a64a"
+backgroundRadius = 0.06
+backgroundPaddingX = 0.045
+backgroundPaddingY = 0.012
+tracking = 0.002
+shadow = false
+
+[[style.runs]]
+start = 4
+end = 8
+color = "#ffe14d"

@@ -1,0 +1,25 @@
+id = "pao.label-today-only"
+name = "Chỉ hôm nay"
+language = "Vietnamese"
+order = 80
+salesLabel = true
+sample = "CHỈ"
+
+# The deadline: Be Vietnam Pro Black on a black bar, the day in yellow.
+[style]
+content = "CHỈ HÔM NAY"
+fontFamily = "Be Vietnam Pro"
+fontWeight = 900
+fontSize = 0.052
+textCase = "upper"
+color = "#ffffff"
+background = "#111111"
+backgroundRadius = 0.004
+backgroundPaddingX = 0.016
+backgroundPaddingY = 0.008
+shadow = false
+
+[[style.runs]]
+start = 4
+end = 11
+color = "#ffd400"

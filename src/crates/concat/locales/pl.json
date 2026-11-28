@@ -538,6 +538,7 @@
   "mediaPane.transitions": "Przejścia",
   "mediaPane.videoEffects": "Efekty wideo",
   "mediaPane.vietnamese": "Wietnamski",
+  "mediaPane.salesLabels": "Sales labels",
   "meters.clipLight": "Wskaźnik przesterowania: zmienia kolor na czerwony, gdy miks osiąga pełną skalę.",
   "meters.clipped": "Miks się przesterował: próbka osiągnęła pełną skalę. Kliknij, aby wyczyścić.",
   "meters.peak": "Szczyt: najgłośniejszy poziom z ostatniej chwili, w dB poniżej pełnej skali.",

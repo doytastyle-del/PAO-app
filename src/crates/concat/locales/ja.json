@@ -538,6 +538,7 @@
   "mediaPane.transitions": "トランジション",
   "mediaPane.videoEffects": "ビデオエフェクト",
   "mediaPane.vietnamese": "ベトナム語",
+  "mediaPane.salesLabels": "Sales labels",
   "meters.clipLight": "クリップライト: ミックスがフルスケールに達すると赤くなります。",
   "meters.clipped": "ミックスがクリップしました: サンプルがフルスケールに達しました。クリックで解除します。",
   "meters.peak": "ピーク：直前の最大レベル。フルスケールからの dB。",

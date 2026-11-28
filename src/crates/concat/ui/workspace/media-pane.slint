@@ -1860,6 +1860,9 @@ export component MediaPane inherits Rectangle {
     in property <[TextPresetData]> language-presets;
     /// The Vietnamese looks, on a shelf of their own under Languages.
     in property <[TextPresetData]> vietnamese-presets;
+    /// The sales labels - SALE, FREESHIP, a price - on a shelf of their
+    /// own under Vietnamese.
+    in property <[TextPresetData]> sales-label-presets;
     /// The effect catalogue's shelves, as Rust narrows them by the
     /// `Library` view: what the Effects, Filters and Transitions pages show.
     in property <[CatalogueEntryData]> catalogue-effects;
@@ -1930,7 +1933,8 @@ export component MediaPane inherits Rectangle {
     property <bool> generated-open: true;
     property <bool> text-open: true;
     property <bool> captions-open: true;
-    /// 0 = Styles, 1 = Languages, 2 = Captions, 3 = Vietnamese
+    /// 0 = Styles, 1 = Languages, 2 = Captions, 3 = Vietnamese,
+    /// 4 = Sales labels
     property <int> text-category;
     property <bool> stickers-open: true;
     property <bool> transitions-open: true;
@@ -2330,6 +2334,14 @@ export component MediaPane inherits Rectangle {
                             label: I18n.t("mediaPane.vietnamese");
                             current: root.text-category == 3;
                             clicked => { root.text-category = 3; }
+                        }
+                        // Ready-made words to sell with, each in a look
+                        // of its own, on a shelf of their own.
+                        if root.text-open: CategoryRow {
+                            height: 24px;
+                            label: I18n.t("mediaPane.salesLabels");
+                            current: root.text-category == 4;
+                            clicked => { root.text-category = 4; }
                         }
                         // Words from a clip's voice, or from a script, laid
                         // down as titles; and SubRip in and out.
@@ -2753,6 +2765,7 @@ export component MediaPane inherits Rectangle {
                         horizontal-stretch: 1;
                         items: root.text-category == 1 ? root.language-presets
                             : root.text-category == 3 ? root.vietnamese-presets
+                            : root.text-category == 4 ? root.sales-label-presets
                             : root.presets;
                         applied(id) => { root.add-text(id); }
                     }

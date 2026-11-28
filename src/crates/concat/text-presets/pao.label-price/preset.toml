@@ -1,0 +1,23 @@
+id = "pao.label-price"
+name = "Thẻ giá"
+language = "Vietnamese"
+order = 74
+salesLabel = true
+sample = "199K"
+
+# A price to read from across the room: big yellow Anton figures in a
+# red outline, the thousands' K smaller beside them.
+[style]
+content = "199K"
+fontFamily = "Anton"
+fontWeight = 400
+fontSize = 0.15
+textCase = "upper"
+color = "#ffd400"
+strokeWidth = 0.016
+strokeColor = "#c8102e"
+
+[[style.runs]]
+start = 3
+end = 4
+fontScale = 0.7
