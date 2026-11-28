@@ -801,7 +801,7 @@ impl CaptionsPane {
             }
             .into(),
             ready: !installed(&studio.settings.transcribers).is_empty(),
-            message: self.message.as_str().into(),
+            message: crate::messages::localize(&self.message).into(),
         }
     }
 }

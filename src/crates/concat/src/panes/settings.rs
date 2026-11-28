@@ -181,8 +181,8 @@ impl ModelState {
         let fetched = self.fetched.unwrap_or(0.0);
         ModelData {
             id: self.id.as_str().into(),
-            name: self.name.as_str().into(),
-            note: self.note.as_str().into(),
+            name: crate::messages::localize(&self.name).into(),
+            note: crate::messages::localize(&self.note).into(),
             size: format!("{total:.0} MB").into(),
             accuracy: self.accuracy,
             installed: self.installed,
@@ -1097,7 +1097,7 @@ impl SettingsPane {
                     ),
                 }
             }
-            None if !self.server_error.is_empty() => self.server_error.clone(),
+            None if !self.server_error.is_empty() => crate::messages::localize(&self.server_error),
             None => t("settings.off"),
         }
     }
@@ -1351,7 +1351,7 @@ impl SettingsPane {
             server_token_note: note_line(server_notes[2]).into(),
             server_pending: self.server_draft.pending(applied),
             server_can_apply: matches!(self.server_draft.plan(applied), Ok(Some(_))),
-            server_apply_error: self.server_apply_error.as_str().into(),
+            server_apply_error: crate::messages::localize(&self.server_apply_error).into(),
             server_status: self.server_status(studio).into(),
             server_state: match &studio.host.server {
                 Some(_) => 1,

@@ -397,7 +397,7 @@ impl VoiceoverPane {
             countdown: prefs.countdown,
             mute: prefs.mute,
             gain: prefs.gain_db,
-            error: self.error.clone().unwrap_or_default().into(),
+            error: crate::messages::localize(self.error.as_deref().unwrap_or_default()).into(),
             can_retake: self.can_retake(studio),
             prompt: self.prompt.clone().into(),
             prompt_speed: i32::from(prefs.prompt_speed),

@@ -2077,7 +2077,7 @@ impl Studio {
             &models.caption_models,
             transcribers
                 .iter()
-                .map(|model| SharedString::from(model.name.as_str()))
+                .map(|model| SharedString::from(crate::messages::localize(&model.name)))
                 .collect(),
         );
         sync(&models.caption_languages, self.captions.language_rows(self));
@@ -2119,7 +2119,7 @@ impl Studio {
             &models.speech_models,
             voices
                 .iter()
-                .map(|model| SharedString::from(model.name.as_str()))
+                .map(|model| SharedString::from(crate::messages::localize(&model.name)))
                 .collect(),
         );
         sync(

@@ -767,7 +767,7 @@ impl ExportPane {
             } else {
                 slint::SharedString::new()
             },
-            message: self.message.as_str().into(),
+            message: crate::messages::localize(&self.message).into(),
             done_size: bytes(self.size_bytes(studio)).into(),
             empty: clips == 0,
         }
