@@ -2,20 +2,23 @@
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
 
 //! Where a clip's sound is speech, for cutting the silences out of a take
-//! spoken to camera.
+//! spoken to camera, and for ducking music under the voices over it.
 //!
 //! The speech is Silero's, the same detector the captions are timed by
 //! (`transcribe::speech_spans`), heard over the stretch of the file the
 //! clip shows. [`keep_spans`] turns what it heard into what to keep: the
 //! speech with a little air either side, the pauses too short to notice
 //! left in. The cut itself is the project's `keepSpans` edit, which takes
-//! these spans as they come.
+//! these spans as they come. [`speech_of_voices`] hears every clip playing
+//! with one being ducked and says where on the timeline they speak, for
+//! `concat_host::duck` to dip the clip under.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use concat_core::Halt;
 use concat_host::AppDirs;
+use concat_host::duck::Voice;
 use concat_media::{AudioDecoder, AudioOptions, SampleFormat};
 
 use crate::transcribe::{SAMPLE_RATE, cpu_backend, speech_spans};
@@ -87,6 +90,28 @@ pub fn speech_spans_of(
         .into_iter()
         .map(|(start, end)| (listen.source_start + start, listen.source_start + end))
         .collect())
+}
+
+/// Where `voices` - the clips heard with one being ducked - speak, in
+/// timeline seconds: the stretch of each one's file heard as
+/// [`speech_spans_of`] hears it, and put back where it plays. An error when
+/// any of them cannot be heard, rather than dips that miss a voice.
+pub fn speech_of_voices(
+    dirs: &AppDirs,
+    voices: &[Voice],
+    cancel: &AtomicBool,
+) -> Result<Vec<(f64, f64)>, Halt> {
+    let mut speech = Vec::new();
+    for voice in voices {
+        let listen = Listen {
+            path: PathBuf::from(&voice.path),
+            audio_stream: voice.audio_stream,
+            source_start: voice.source_start,
+            window: voice.window,
+        };
+        speech.extend(voice.on_timeline(&speech_spans_of(dirs, &listen, cancel)?));
+    }
+    Ok(speech)
 }
 
 /// What to keep of `window` (`[start, end]`, file seconds) given the

@@ -466,6 +466,7 @@ impl Studio {
         self.captions.pace = Default::default();
         self.speech.running = false;
         self.speech.pace = Default::default();
+        self.duck_busy = false;
         // No dialog about files the project that just closed could not
         // find stays up over the launch screen.
         self.relink = Default::default();

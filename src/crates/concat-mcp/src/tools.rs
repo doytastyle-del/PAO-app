@@ -456,6 +456,13 @@ pub fn catalogue() -> Vec<Tool> {
             Summary,
         ),
         method(
+            "clip_auto_duck",
+            "Duck music under speech",
+            "Lowers a music or other sound clip wherever someone speaks over it - voice-overs, videos with their sound - as one undo step: a voice detector finds the speech, and the clip's volume keyframes dip to `level` under it and come back up between. They replace the clip's volume keyframes; with no speech heard nothing changes. To take the dips off, `edit_apply` with `{\"op\":\"clearClipKeys\",\"clipId\":...,\"property\":\"volume\"}`. Refused for a clip that is not a sound clip, one already no louder than `level`, or one nothing with sound plays with.",
+            "clips.autoDuck",
+            Summary,
+        ),
+        method(
             "clips_bounds",
             "Where titles and shapes are drawn",
             "Each title's and shape's painted block in the active timeline, as the renderer measured it: `width` and `height` as fractions of the frame, and `offsetX`/`offsetY`, where the block's centre sits from the clip's position. Sizes are before the clip's scale.",
@@ -1157,6 +1164,10 @@ mod tests {
             (
                 "clip_cut_silences",
                 json!({ "path": "/tmp/Cut", "clipId": "c1", "minSilence": 0.5, "pad": 0.1, "ripple": true }),
+            ),
+            (
+                "clip_auto_duck",
+                json!({ "path": "/tmp/Cut", "clipId": "c2", "level": 0.2, "attack": 0.15, "release": 0.5 }),
             ),
             ("export_status", json!({ "job": "j1" })),
             ("export_wait", json!({ "job": "j1", "timeoutSeconds": 5 })),

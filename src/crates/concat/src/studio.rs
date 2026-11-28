@@ -55,6 +55,7 @@ mod bin;
 mod chains;
 #[cfg(test)]
 mod copy_tests;
+mod duck;
 mod edit;
 mod gestures;
 mod inspector;
@@ -1068,6 +1069,9 @@ pub struct Studio {
     pub silence_busy: bool,
     /// Read aloud is voicing the selected titles; see `studio::read_aloud`.
     pub read_aloud_busy: bool,
+    /// Duck music under speech is listening to the clips heard with one;
+    /// see `studio::duck`.
+    pub duck_busy: bool,
     /// Filmstrips by media id: the picture, how many frames are in it, one
     /// frame's width and the strip's height, in the picture's own pixels.
     pub strips: HashMap<String, Strip>,
@@ -3174,6 +3178,7 @@ impl Studio {
             beats_failed: HashSet::new(),
             silence_busy: false,
             read_aloud_busy: false,
+            duck_busy: false,
             strips: HashMap::new(),
             windows: HashMap::new(),
             art_pending: HashSet::new(),
