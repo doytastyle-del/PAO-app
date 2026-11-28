@@ -21,6 +21,7 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 /// The app identifier, which is also the folder name everywhere.
 ///
@@ -71,7 +72,10 @@ impl AppDirs {
         let os = std::env::consts::OS;
         let dirs = conventional(os, &|name| std::env::var_os(name))?;
         tell(adopt(&dirs.config));
-        tell(adopt(&dirs.data));
+        // A Mac's two are one folder, copied in by now or not to be.
+        if dirs.data != dirs.config {
+            tell(adopt(&dirs.data));
+        }
         if convention(os) == Convention::Windows {
             move_data(&dirs.config, &dirs.data);
         }
@@ -317,11 +321,32 @@ fn leave_out_runs(copy: &Path) -> std::io::Result<()> {
 /// What copying a former folder in did, at the level it is worth.
 type Note = (log::Level, String);
 
-/// Says in the log what [`adopt`] did.
+/// What [`adopt`] did this run, kept for the log: the window opens its log
+/// only once it has located its folders, the log being in them, so a line
+/// said as the copy was made reached no file. See [`take_adoption_notes`].
+static NOTES: Mutex<Vec<Note>> = Mutex::new(Vec::new());
+
+/// Says what [`adopt`] did - in the log, for a process that has one open
+/// already, as an agent's server has - and keeps it for a process that
+/// opens its log after.
 fn tell(notes: Vec<Note>) {
     for (level, text) in notes {
         log::log!(level, "{text}");
+        if let Ok(mut kept) = NOTES.lock() {
+            kept.push((level, text));
+        }
     }
+}
+
+/// What copying a former identifier's folder in did this run, each line
+/// with the level it is worth: for a process that opens its log after
+/// locating its folders, as the window does, to write then. Taken once;
+/// empty when nothing was copied or tried.
+pub fn take_adoption_notes() -> Vec<(log::Level, String)> {
+    NOTES
+        .lock()
+        .map(|mut kept| std::mem::take(&mut *kept))
+        .unwrap_or_default()
 }
 
 /// `from`, a folder, copied whole to `to`, which does not exist yet: by

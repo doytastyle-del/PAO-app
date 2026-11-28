@@ -137,6 +137,11 @@ pub fn open_logging(extra: Option<Box<dyn log::Log>>) {
         // every line disappears silently rather than loudly.
         Err(error) => concat_host::logs::open_console(extra).and(Err(error)),
     };
+    // A first run copied Concat's folder in as the folders were located,
+    // before there was a log to say how that went in.
+    for (level, note) in concat_host::dirs::take_adoption_notes() {
+        log::log!(level, "{note}");
+    }
     if let Err(error) = opened {
         log::warn!(
             "log: wanted a file for this run's log and there is none: {error}; it goes to the console only"
