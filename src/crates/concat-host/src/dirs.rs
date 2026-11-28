@@ -373,18 +373,30 @@ fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
 /// A link is made again as a link on a Mac and on Linux, as `cp -R` makes
 /// it, so it reaches what it reached before. Windows makes a symbolic link
 /// only with a right few accounts have, so there what a link or a junction
-/// reaches is copied in its place: a folder's files, or a file's bytes. A
-/// link that reaches nothing has nothing to copy, and is left out.
+/// reaches is copied in its place; see [`copy_reached`].
 fn copy_files(from: &Path, to: &Path) -> std::io::Result<()> {
+    let top = std::fs::canonicalize(from)?;
+    copy_folder(from, to, &mut vec![top])
+}
+
+/// [`copy_files`] from one folder down, `copying` holding the real path of
+/// every folder from the top down to `from`.
+fn copy_folder(from: &Path, to: &Path, copying: &mut Vec<PathBuf>) -> std::io::Result<()> {
     std::fs::create_dir_all(to)?;
     for entry in std::fs::read_dir(from)? {
         let entry = entry?;
         let (source, target) = (entry.path(), to.join(entry.file_name()));
         let kind = entry.file_type()?;
         if kind.is_symlink() {
-            copy_link(&source, &target)?;
+            copy_link(&source, &target, copying)?;
         } else if kind.is_dir() {
-            copy_files(&source, &target)?;
+            let real = copying
+                .last()
+                .map_or_else(|| source.clone(), |parent| parent.join(entry.file_name()));
+            copying.push(real);
+            let copied = copy_folder(&source, &target, copying);
+            copying.pop();
+            copied?;
         } else {
             std::fs::copy(&source, &target)?;
         }
@@ -394,20 +406,38 @@ fn copy_files(from: &Path, to: &Path) -> std::io::Result<()> {
 
 /// The link at `source` made again at `target`; see [`copy_files`].
 #[cfg(unix)]
-fn copy_link(source: &Path, target: &Path) -> std::io::Result<()> {
+fn copy_link(source: &Path, target: &Path, _: &mut Vec<PathBuf>) -> std::io::Result<()> {
     std::os::unix::fs::symlink(std::fs::read_link(source)?, target)
 }
 
 /// What the link at `source` reaches, copied to `target`; see
-/// [`copy_files`].
+/// [`copy_reached`].
 #[cfg(not(unix))]
-fn copy_link(source: &Path, target: &Path) -> std::io::Result<()> {
-    match std::fs::metadata(source) {
-        Ok(reached) if reached.is_dir() => copy_files(source, target),
-        Ok(_) => std::fs::copy(source, target).map(drop),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error),
+fn copy_link(source: &Path, target: &Path, copying: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    copy_reached(source, target, copying)
+}
+
+/// What the link at `source` reaches, copied to `target` in its place: a
+/// folder's files, or a file's bytes. A link that reaches nothing this
+/// account can read has nothing to copy, and is left out; so is one that
+/// reaches a folder being copied (`copying`) or a folder above one, which
+/// would copy that folder into itself, again at every level, until the
+/// disk filled or Windows refused the path - and the whole copy with it.
+#[cfg_attr(unix, allow(dead_code))]
+fn copy_reached(source: &Path, target: &Path, copying: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    let Ok(reached) = std::fs::canonicalize(source) else {
+        return Ok(());
+    };
+    if !reached.is_dir() {
+        return std::fs::copy(&reached, target).map(drop);
     }
+    if copying.iter().any(|folder| folder.starts_with(&reached)) {
+        return Ok(());
+    }
+    copying.push(reached);
+    let copied = copy_folder(source, target, copying);
+    copying.pop();
+    copied
 }
 
 /// Which platform's rule names the directories.
@@ -513,6 +543,65 @@ fn conventional(os: &str, var: &dyn Fn(&str) -> Option<OsString>) -> Result<AppD
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a link reaches, copied in its place as Windows copies it: a
+    /// folder's files and a file's bytes come in; a link to the folder
+    /// being copied, or to one above it, and a link that reaches nothing,
+    /// are left out rather than copying the folder into itself or failing
+    /// the copy.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_copied_as_what_it_reaches_never_copies_a_folder_into_itself() {
+        use std::os::unix::fs::symlink;
+        let scratch = tempfile::tempdir().expect("a scratch folder");
+        let root = scratch.path();
+        let former = root.join("app.concat.editor");
+        let outside = root.join("elsewhere");
+        std::fs::create_dir_all(former.join("voices")).expect("a folder");
+        std::fs::create_dir_all(&outside).expect("a folder");
+        std::fs::write(former.join("settings.json"), b"{}").expect("a file");
+        std::fs::write(outside.join("model.bin"), b"model").expect("a file");
+        symlink(&former, former.join("self")).expect("a link");
+        symlink(root, former.join("up")).expect("a link");
+        symlink(&former, former.join("voices").join("back")).expect("a link");
+        symlink(&outside, former.join("ext")).expect("a link");
+        symlink(outside.join("model.bin"), former.join("one.bin")).expect("a link");
+        symlink(root.join("gone"), former.join("gone")).expect("a link");
+
+        let copy = root.join("copy");
+        std::fs::create_dir_all(&copy).expect("a folder");
+        let top = std::fs::canonicalize(&former).expect("a real path");
+        let voices = top.join("voices");
+        for name in ["self", "up", "ext", "one.bin", "gone"] {
+            copy_reached(&former.join(name), &copy.join(name), &mut vec![top.clone()])
+                .unwrap_or_else(|error| panic!("{name}: {error}"));
+        }
+        copy_reached(
+            &former.join("voices").join("back"),
+            &copy.join("back"),
+            &mut vec![top.clone(), voices],
+        )
+        .expect("left out");
+
+        assert!(!copy.join("self").exists(), "not the folder into itself");
+        assert!(!copy.join("up").exists(), "not a folder above it");
+        assert!(!copy.join("back").exists(), "not from below either");
+        assert!(!copy.join("gone").exists(), "nothing to copy");
+        assert_eq!(
+            std::fs::read(copy.join("ext").join("model.bin")).expect("copied"),
+            b"model",
+            "a folder elsewhere comes in"
+        );
+        assert_eq!(
+            std::fs::read(copy.join("one.bin")).expect("copied"),
+            b"model",
+            "a file's bytes come in"
+        );
+        assert!(
+            !copy.join("one.bin").is_symlink(),
+            "as a file of its own, not a link"
+        );
+    }
 
     /// Every platform's convention names both directories by the
     /// identifier, under the folders its environment names. Read from an
