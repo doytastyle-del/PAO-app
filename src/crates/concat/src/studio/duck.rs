@@ -135,7 +135,7 @@ impl Studio {
         log::info!("duck: {dips} dip(s) under the speech over {}", clip.id);
         match self.try_apply(duck::duck_command(&clip.id, &keys)) {
             Some(Ok(_)) => self.notify(&tf("duck.done", &[&dips]), false),
-            Some(Err(error)) => self.notify(&error, true),
+            Some(Err(error)) => self.notify(&super::edit::refusal(&error), true),
             None => {}
         }
     }
@@ -150,7 +150,7 @@ impl Studio {
         };
         match self.try_apply(clear) {
             Some(Ok(_)) => self.notify(&t("duck.cleared"), false),
-            Some(Err(error)) => self.notify(&error, true),
+            Some(Err(error)) => self.notify(&super::edit::refusal(&error), true),
             None => {}
         }
     }

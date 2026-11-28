@@ -406,7 +406,7 @@ impl AssistantPane {
         };
         let started = start_server(studio, &project).and_then(|(address, token, exports)| {
             let exe = std::env::current_exe()
-                .map_err(|error| format!("could not find this program's own file: {error}"))?;
+                .map_err(|error| tf("assistant.ownProgramMissing", &[&error]))?;
             let model = self.model.clone();
             let mut config = Config::new(claude, model.clone(), folder(&studio.host.dirs));
             config.mcp = Some(McpServer::window(exe, address.to_string(), token));
@@ -774,7 +774,7 @@ fn start_server(
     stop_server(studio);
     let exports = Path::new(project).join(EXPORTS);
     std::fs::create_dir_all(&exports)
-        .map_err(|error| format!("could not make {}: {error}", exports.display()))?;
+        .map_err(|error| tf("common.couldNotCreateFolder", &[&exports.display(), &error]))?;
     let exports = exports.canonicalize().unwrap_or(exports);
     studio.host.assistant_lease = concat_api::live::Lease::new();
     let lease = studio.host.assistant_lease.clone();
@@ -808,7 +808,7 @@ fn start_server(
     })?;
     let Some(address) = server.json_addr() else {
         server.stop_detached();
-        return Err("the assistant's server is not listening".to_owned());
+        return Err(t("assistant.serverNotListening"));
     };
     let token = server.token();
     studio.host.assistant_server = Some(server);

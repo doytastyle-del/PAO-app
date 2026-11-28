@@ -176,10 +176,10 @@ impl Studio {
                     move || -> Result<concat_host::media::MediaSummary, String> {
                         let pixels = monitor.frame(clips, &settings, spec)?;
                         let image = image::RgbaImage::from_raw(width, height, pixels)
-                            .ok_or_else(|| "the frame came back the wrong size".to_owned())?;
+                            .ok_or_else(|| t("studio.frameWrongSize"))?;
                         if let Some(parent) = file.parent() {
                             std::fs::create_dir_all(parent).map_err(|error| {
-                                format!("could not create {}: {error}", parent.display())
+                                tf("common.couldNotCreateFolder", &[&parent.display(), &error])
                             })?;
                         }
                         image.save(&file).map_err(|error| error.to_string())?;
@@ -402,7 +402,7 @@ impl Studio {
             match media::freeze_still(session.path(), &media.path, &clip.id, source_time) {
                 Ok(still) => Some(still),
                 Err(error) => {
-                    self.notify(&error, true);
+                    self.notify(&tf("studio.couldNotFreeze", &[&error]), true);
                     return;
                 }
             }

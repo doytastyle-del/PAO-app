@@ -179,6 +179,17 @@ pub fn report_startup_failure(error: &slint::PlatformError) {
     let error = error.to_string();
     // "could not start" right after the topic: the smoke scripts look for it.
     log::error!("start: could not start the window: {error}; Concat says so in a dialog and quits");
+    // The window may fail before it has chosen its words: the dialog is in
+    // the language it would have been, the one chosen in Settings or else
+    // the system's.
+    if let Ok(dirs) = concat_host::AppDirs::locate() {
+        let remembered = prefs::Preferences::load(&dirs);
+        let locale = match remembered.locale.as_deref() {
+            Some(chosen) => chosen,
+            None => i18n::system(),
+        };
+        i18n::select(locale, &dirs);
+    }
     platform::report_startup_failure(&error);
 }
 
@@ -3086,11 +3097,17 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         // launcher's working directory on a later run. Unlike canonicalize,
         // this does not introduce Windows verbatim paths into media tooling.
         let opened = std::path::absolute(&path)
-            .map_err(|error| format!("{}: {error}", path.display()))
+            .map_err(|error| {
+                let why = format!("{}: {error}", path.display());
+                i18n::tf("start.couldNotOpenProject", &[&why])
+            })
             .and_then(|path| {
-                let path = path
-                    .to_str()
-                    .ok_or_else(|| "project directory is not valid Unicode".to_string())?;
+                let path = path.to_str().ok_or_else(|| {
+                    i18n::tf(
+                        "start.couldNotOpenProject",
+                        &[&i18n::t("start.pathNotUnicode")],
+                    )
+                })?;
                 shell.studio.borrow_mut().open_project_at(path)
             });
         if let Err(error) = opened {

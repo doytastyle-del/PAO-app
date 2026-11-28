@@ -597,7 +597,7 @@ impl Studio {
             move |studio, _, _, picked| match picked {
                 Ok(colour) => studio.lay_picked_colour(&pick, colour),
                 Err(error) if error.is_empty() => {}
-                Err(error) => studio.notify(&error, true),
+                Err(error) => studio.notify(&tf("studio.pickColourFailed", &[&error]), true),
             },
         );
     }

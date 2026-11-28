@@ -336,13 +336,13 @@ impl StartPane {
             }
             StartMsg::ForgetRecent(path) => {
                 if let Err(error) = projects::forget(&studio.host.dirs.config, &path) {
-                    studio.notify(&error, true);
+                    studio.notify(&tf("start.couldNotRemoveFromList", &[&error]), true);
                 }
                 studio.recents = projects::recents(&studio.host.dirs.config);
             }
             StartMsg::RevealRecent(path) => {
                 if let Err(error) = platform::reveal(&path) {
-                    studio.notify(&error, true);
+                    studio.notify(&tf("start.couldNotShowFolder", &[&error]), true);
                 }
             }
             StartMsg::SearchEdited(query) => self.query = query,
@@ -431,6 +431,7 @@ impl StartPane {
                     "project: making {name} failed: {error}; the new-project sheet stays up"
                 );
             })
+            .map_err(|error| tf("start.couldNotCreateProject", &[&error]))
             .and_then(|info| studio.open_project(info));
         self.busy = false;
         match opened {

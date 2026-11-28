@@ -573,7 +573,7 @@ impl SettingsPane {
                 if let Some(url) = model_sources(&id).and_then(|(_, urls)| urls.into_iter().next())
                     && let Err(error) = platform::open_link(&url)
                 {
-                    studio.notify(&error, true);
+                    studio.notify(&tf("start.couldNotOpenLink", &[&url, &error]), true);
                 }
             }
             SettingsMsg::ModelChooseFile(id) => {
@@ -613,7 +613,7 @@ impl SettingsPane {
                     Ok(_) => log::info!("models: removed {id}"),
                     Err(error) => {
                         log::warn!("models: removing {id} failed: {error}; it stays installed");
-                        studio.notify(&error, true);
+                        studio.notify(&tf("settings.couldNotRemoveModel", &[&error]), true);
                     }
                 }
                 self.refresh(studio);
@@ -667,7 +667,9 @@ impl SettingsPane {
                     Err(Halt::Cancelled) => {}
                     Err(Halt::Failed(error)) => match &failure {
                         Some(failure) => studio.notify(&failure_line(failure), true),
-                        None => studio.notify(&error, true),
+                        None => {
+                            studio.notify(&tf("settings.downloadFailedBecause", &[&error]), true)
+                        }
                     },
                 }
                 self.refresh(studio);
@@ -1064,6 +1066,7 @@ impl SettingsPane {
                     api.share_window(Arc::new(crate::live::Live::new(live, lease)));
                     Ok(api)
                 })
+                .map_err(|error| tf("settings.serverCouldNotStart", &[&error]))
             });
         match started {
             Ok(server) => {

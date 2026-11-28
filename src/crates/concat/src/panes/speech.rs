@@ -403,7 +403,7 @@ impl SpeechPane {
                         self.save_picture = None;
                         studio.notify(&tf("voices.saved", &[&voice.name]), false);
                     }
-                    Err(error) => self.message = error,
+                    Err(error) => self.message = tf("voices.couldNotSave", &[&error]),
                 }
             }
             SpeechMsg::ForgetVoice(id) => {
@@ -416,7 +416,9 @@ impl SpeechPane {
                         self.reload_saved(studio);
                         studio.notify(&tf("voices.removed", &[&voice.name]), false);
                     }
-                    Err(error) => studio.notify(&error, true),
+                    Err(error) => {
+                        studio.notify(&tf("voices.couldNotRemove", &[&voice.name, &error]), true);
+                    }
                 }
             }
             SpeechMsg::ImportVoice(source) => self.import_voice(source),
@@ -438,7 +440,7 @@ impl SpeechPane {
                     // the notice says why.
                     Err(error) => {
                         self.new_voice = NewVoice::default();
-                        studio.notify(&error, true);
+                        studio.notify(&tf("voices.couldNotReadRecording", &[&error]), true);
                     }
                 }
             }
@@ -473,7 +475,7 @@ impl SpeechPane {
                             chosen.and_then(|id| self.saved.iter().position(|held| held.id == id));
                         studio.notify(&tf("voices.saved", &[&voice.name]), false);
                     }
-                    Err(error) => studio.notify(&error, true),
+                    Err(error) => studio.notify(&tf("voices.couldNotSave", &[&error]), true),
                 }
             }
             SpeechMsg::NewVoiceClose => {
@@ -602,10 +604,10 @@ impl SpeechPane {
                     // Closed while it ran: the panel is not there to say
                     // it, so the notice does, and the panel too next time.
                     Err(Halt::Failed(error)) => {
+                        self.message = tf("speech.generationFailed", &[&error]);
                         if !self.open {
-                            studio.notify(&error, true);
+                            studio.notify(&self.message, true);
                         }
-                        self.message = error;
                     }
                 }
             }

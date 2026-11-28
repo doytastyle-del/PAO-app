@@ -85,14 +85,14 @@ impl Studio {
         let plan = match Consolidation::new(session.project(), &self.selection) {
             Ok(plan) => plan,
             Err(error) => {
-                self.notify(&error, true);
+                self.notify(&tf("studio.mergeFailed", &[&error]), true);
                 return;
             }
         };
         let job = match self.host.exporter.begin() {
             Ok(job) => job,
             Err(error) => {
-                self.notify(&error, true);
+                self.notify(&tf("studio.mergeFailed", &[&error]), true);
                 return;
             }
         };

@@ -335,10 +335,10 @@ impl CaptionsPane {
                     // Closed while it ran: the panel is not there to say
                     // it, so the notice does, and the panel too next time.
                     Err(Halt::Failed(error)) => {
+                        self.message = tf("captions.couldNotMakeCaptions", &[&error]);
                         if !self.open {
-                            studio.notify(&error, true);
+                            studio.notify(&self.message, true);
                         }
-                        self.message = error;
                     }
                 }
             }

@@ -123,9 +123,9 @@ impl Studio {
                 };
                 let result = std::fs::create_dir_all(&request.dir)
                     .map_err(|error| {
-                        Halt::Failed(format!(
-                            "could not create {}: {error}",
-                            request.dir.display()
+                        Halt::Failed(tf(
+                            "common.couldNotCreateFolder",
+                            &[&request.dir.display(), &error],
                         ))
                     })
                     .and_then(|()| match request.kind {

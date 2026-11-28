@@ -246,7 +246,7 @@ impl SoundsPane {
                     }
                 }
                 if let Some(error) = failure {
-                    studio.notify(&error, true);
+                    studio.notify(&tf("sounds.couldNotAdd", &[&error]), true);
                 } else if added == 1 {
                     studio.notify(&t("sounds.addedOne"), false);
                 } else if added > 1 {
@@ -290,7 +290,9 @@ impl SoundsPane {
                         self.waves.borrow_mut().remove(&card);
                         studio.notify(&tf("sounds.removed", &[&name]), false);
                     }
-                    Err(error) => studio.notify(&error, true),
+                    Err(error) => {
+                        studio.notify(&tf("sounds.couldNotRemove", &[&name, &error]), true)
+                    }
                 }
             }
         }
@@ -606,7 +608,7 @@ impl Studio {
             .ok_or_else(|| t("sounds.openProjectFirst"))?;
         let folder = project.join("audio");
         let size = std::fs::metadata(path)
-            .map_err(|error| format!("{}: {error}", path.display()))?
+            .map_err(|error| tf("sounds.couldNotCopy", &[&name, &error]))?
             .len();
         let stem = path
             .file_stem()
@@ -638,7 +640,8 @@ impl Studio {
                 .and_then(|()| std::fs::copy(path, &target).map(drop))
                 .map_err(|error| tf("sounds.couldNotCopy", &[&name, &error]))?;
         }
-        let summary = concat_host::media::probe(&target_text)?;
+        let summary = concat_host::media::probe(&target_text)
+            .map_err(|error| crate::host::probe_error(&error))?;
         let mut item = summary.to_new_media();
         item.name = format!("{name}{extension}");
         let created = self.apply(Command::AddMedia { item });

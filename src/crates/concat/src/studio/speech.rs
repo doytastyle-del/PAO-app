@@ -111,7 +111,7 @@ impl Studio {
                     trialist = None;
                 }
                 if let Err(why) = tried {
-                    return Err(format!("its shader failed its trial: {why}"));
+                    return Err(tf("studio.shaderFailedTrial", &[&why]));
                 }
             }
             Ok(())
@@ -239,13 +239,13 @@ impl Studio {
         let document = session.document();
         let settings = session.settings();
         let path = session.path().to_owned();
-        let name = format!("{} template", self.project_name);
+        let name = tf("studio.templateName", &[&self.project_name]);
         let config = self.host.dirs.config.clone();
         spawn_long(
             move || templates::save(&config, &document, &settings, &path, &name),
             |studio, _, _, result| match result {
                 Ok(info) => studio.notify(&tf("studio.savedTemplate", &[&info.name]), false),
-                Err(error) => studio.notify(&error, true),
+                Err(error) => studio.notify(&tf("studio.couldNotSaveTemplate", &[&error]), true),
             },
         );
     }

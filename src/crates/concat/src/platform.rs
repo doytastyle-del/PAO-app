@@ -591,9 +591,10 @@ pub fn select_backend(
 pub fn report_startup_failure(error: &str) {
     #[cfg(not(target_os = "ios"))]
     {
-        let mut description = format!("PAO could not start.\n\n{error}");
+        let mut description = format!("{}\n\n{error}", crate::i18n::t("start.couldNotStart"));
         if let Some(path) = concat_host::logs::current() {
-            description.push_str(&format!("\n\nLog: {}", path.display()));
+            description.push_str("\n\n");
+            description.push_str(&crate::i18n::tf("start.logFile", &[&path.display()]));
         }
         rfd::MessageDialog::new()
             .set_level(rfd::MessageLevel::Error)

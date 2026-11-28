@@ -470,7 +470,7 @@ impl Studio {
                     text.set_content(value.to_owned(), caret);
                     let first = value.lines().next().unwrap_or("").trim().to_owned();
                     clip.name = if first.is_empty() {
-                        "Title".into()
+                        t("studio.emptyTitleName")
                     } else {
                         first
                     };
