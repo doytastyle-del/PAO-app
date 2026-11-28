@@ -190,7 +190,9 @@ mod tests {
         let defs = &contract["$defs"];
         assert!(defs["Event"].to_string().contains("\"speech.placed\""));
         assert!(defs["JobStatus"]["properties"]["reads"].is_object());
-        for field in ["clipId", "start", "duration", "rate", "overflow", "file"] {
+        for field in [
+            "clipId", "start", "duration", "rate", "overflow", "file", "model",
+        ] {
             assert!(
                 defs["ReadPlaced"]["properties"][field].is_object(),
                 "{field}"

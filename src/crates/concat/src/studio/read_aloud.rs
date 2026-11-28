@@ -14,6 +14,13 @@
 //! (Chatterbox reads at its own); longer still, it runs over and the
 //! notice says how many did. Nothing lands until every read is done: a
 //! run stopped or failed part-way changes nothing.
+//!
+//! While a run reads, its row in the clip menu is its Stop, which raises
+//! the run's own flag - its hold on the voice's - and so never stops a
+//! read of anyone else's: an agent's reading is refused the voice while
+//! the run holds it, and is stopped by a flag of its own.
+
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use concat_core::Halt;
 use concat_host::media::{self, MediaSummary};
@@ -74,7 +81,8 @@ impl Studio {
                 return;
             }
         };
-        self.read_aloud_stop = Some(held.stop());
+        let stop = held.stop();
+        self.read_aloud_stop = Some(Arc::clone(&stop));
         let dirs = self.host.dirs.clone();
         let count = lines.len();
         self.read_aloud_busy = true;
@@ -108,16 +116,40 @@ impl Studio {
                 }
                 Ok(reads)
             },
-            |studio, _, _, result| studio.read_aloud_done(result),
+            move |studio, _, _, result| studio.read_aloud_done(result, &stop),
         );
     }
 
-    fn read_aloud_done(&mut self, result: Result<Vec<Read>, Halt>) {
+    /// Whether the window's Read aloud is reading and has not been asked
+    /// to stop: what turns its row in the clip menu into its Stop.
+    pub(crate) fn read_aloud_stoppable(&self) -> bool {
+        self.read_aloud_stop
+            .as_ref()
+            .is_some_and(|stop| !stop.load(Ordering::Relaxed))
+    }
+
+    /// Stops the window's Read aloud by its own flag; see the module's
+    /// comment. It ends as a run stopped part-way does, saying so with
+    /// nothing added, and its row comes back then; until it has, the row is
+    /// greyed, as it is while any run reads. Nothing reading, or a stop
+    /// already asked for, is a no-op.
+    pub(crate) fn stop_read_aloud(&mut self) {
+        if let Some(stop) = &self.read_aloud_stop {
+            stop.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// The end of the run whose flag is `stop`.
+    fn read_aloud_done(&mut self, result: Result<Vec<Read>, Halt>, stop: &AtomicBool) {
         self.read_aloud_busy = false;
         self.read_aloud_stop = None;
+        // Stopped as its last title was read, a run comes back whole, and
+        // is stopped all the same: the person asked for nothing to be
+        // added. A failure is said as one, Stop or not.
+        let stopped = stop.load(Ordering::Relaxed);
         let reads = match result {
-            Ok(reads) => reads,
-            Err(Halt::Cancelled) => {
+            Ok(reads) if !stopped => reads,
+            Ok(_) | Err(Halt::Cancelled) => {
                 self.notify(&t("readAloud.stopped"), false);
                 return;
             }

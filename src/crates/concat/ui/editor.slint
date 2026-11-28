@@ -421,6 +421,10 @@ export global Editor {
     in-out property <bool> picture-selected;
     in-out property <bool> freezable;
     in-out property <bool> reversible;
+    /// The window's own reverse is running and has not been asked to stop:
+    /// Reverse's row and button are its Stop meanwhile, whatever is
+    /// selected.
+    in-out property <bool> reversing;
     in-out property <float> playhead;
     /// The selected clip's keys, as instants on the timeline: the ruler's
     /// diamonds. Empty unless exactly one clip is selected.

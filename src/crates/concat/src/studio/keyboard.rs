@@ -65,6 +65,9 @@ impl Studio {
                     self.reverse_clip(&id);
                 }
             }
+            // Reverse's row and button, while the window's own reverse
+            // runs: whatever is selected, there is one to stop.
+            "reverse-stop" => self.stop_reverse(),
             "freeze" => {
                 self.menu_target = None;
                 self.freeze_at_playhead();
@@ -175,6 +178,10 @@ impl Studio {
                 }
                 self.read_aloud_selection();
             }
+            // The window's own runs, stopped from any clip's menu; the
+            // selection stays as it is.
+            "read-aloud-stop" => self.stop_read_aloud(),
+            "reverse-stop" => self.stop_reverse(),
             // On the clip right-clicked alone: see `studio::duck`.
             "duck" => self.duck_under_speech(id),
             "unduck" => self.unduck(id),

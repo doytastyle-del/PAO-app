@@ -459,7 +459,7 @@ pub fn catalogue() -> Vec<Tool> {
         Tool {
             name: "titles_read_aloud",
             title: "Read titles aloud",
-            description: "Voices titles where they stand: each title in `clipIds`, and every title on the lane `trackId` (a caption lane, say), is read aloud and placed as a sound clip where it starts, all in one undoable step. A read longer than its title is read again faster, up to 1.3 times the pace; each of `reads` says its `rate` and the seconds it still runs past its title (`overflow`). Without `model` it reads in the Vietnamese voice (Piper, else Mimic 3) when one is installed, saying prices, percentages and phone numbers as people do; `speed` is the pace, 1 by default. Waits for the reading, reporting progress, and returns the project summary with `reads`.",
+            description: "Voices titles where they stand: each title in `clipIds`, and every title on the lane `trackId` (a caption lane, say), is read aloud and placed as a sound clip where it starts, all in one undoable step. A read longer than its title is read again faster, up to 1.3 times the pace; each of `reads` says its `rate` and the seconds it still runs past its title (`overflow`). Without `model` it reads only in a Vietnamese voice (Piper, else Mimic 3), saying prices, percentages and phone numbers as people do, and is refused, saying what to download, when none is installed; `speed` is the pace, 1 by default. Waits for the reading, reporting progress, and returns the project summary with `reads`, each naming the `model` that read it.",
             read_only: false,
             destructive: false,
             idempotent: false,
@@ -470,7 +470,7 @@ pub fn catalogue() -> Vec<Tool> {
         Tool {
             name: "voiceover_add",
             title: "Add a voice-over",
-            description: "Reads a script (`text`) aloud and places it as a sound clip starting at `start` seconds, in one undoable step: a voice-over. It is read once at the pace asked for (`speed`, 1 by default), however long that takes; the read in `reads` says its `duration` in seconds. Without `model` it reads in the Vietnamese voice (Piper, else Mimic 3) when one is installed, saying prices, percentages and phone numbers as people do. Waits for the reading, reporting progress, and returns the project summary with `reads`.",
+            description: "Reads a script (`text`) aloud and places it as a sound clip starting at `start` seconds, in one undoable step: a voice-over. It is read once at the pace asked for (`speed`, 1 by default), however long that takes; the read in `reads` says its `duration` in seconds. Without `model` it reads only in a Vietnamese voice (Piper, else Mimic 3), saying prices, percentages and phone numbers as people do, and is refused, saying what to download, when none is installed. Waits for the reading, reporting progress, and returns the project summary with `reads`, each naming the `model` that read it.",
             read_only: false,
             destructive: false,
             idempotent: false,
@@ -2300,7 +2300,7 @@ mod tests {
 
     #[test]
     fn a_reading_is_waited_on_and_returns_the_project_with_each_read() {
-        let read = json!({ "clipId": "c1", "start": 1.0, "duration": 1.4, "rate": 1.2, "overflow": 0.0, "file": "/tmp/Cut/audio/speech.wav" });
+        let read = json!({ "clipId": "c1", "start": 1.0, "duration": 1.4, "rate": 1.2, "overflow": 0.0, "file": "/tmp/Cut/audio/speech.wav", "model": "vits-piper-vi_VN-vais1000-medium-int8" });
         let mut backend = Reader::new(
             started(),
             &[
@@ -2322,6 +2322,11 @@ mod tests {
         assert!(!outcome.is_error);
         let structured = outcome.structured.expect("an object");
         assert_eq!(structured["reads"], json!([read]));
+        // Which voice read it, for the assistant to tell the person.
+        assert_eq!(
+            structured["reads"][0]["model"],
+            "vits-piper-vi_VN-vais1000-medium-int8"
+        );
         assert_eq!(structured["timeline"]["clips"][0]["id"], "c9");
         assert_eq!(*seen.borrow(), [50.0, 100.0]);
         assert_eq!(

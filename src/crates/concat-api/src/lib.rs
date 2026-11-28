@@ -1994,19 +1994,15 @@ impl Api {
     }
 
     /// The voice a reading is read in: the model, voice and pace asked
-    /// for, filled in where they are not - the Vietnamese voice when one is
-    /// downloaded (Piper, which reads most clearly, then Mimic 3), else the
-    /// model in use, still loaded from the last read, else the first
-    /// speech model downloaded; and the model's own voice. Refused, saying
-    /// that no Vietnamese voice is installed and what this build offers to
-    /// download ([`no_voice`]), when no speech model is downloaded at all.
+    /// for, filled in from the speech models on this machine where they
+    /// are not ([`Api::reading_from`]). Refused up front, before the voice
+    /// is held or a job begun, for what it cannot be read with.
     fn reading(
         &self,
         model: Option<String>,
         voice: Option<i32>,
         speed: Option<f32>,
     ) -> Result<Reading, ApiError> {
-        use concat_speech::tts::{self, Family};
         let pace = speed.unwrap_or(1.0);
         if !(0.5..=2.0).contains(&pace) {
             return Err(ApiError::invalid(format!(
@@ -2014,6 +2010,30 @@ impl Api {
             )));
         }
         let status = concat_speech::Speech::status(&self.dirs).map_err(ApiError::failed)?;
+        Self::reading_from(&status, model, voice, pace)
+    }
+
+    /// The voice a reading is read in at `pace`, from the speech models
+    /// `status` says this machine has: the model and voice asked for,
+    /// filled in where they are not.
+    ///
+    /// A model named is read with, whatever its language. With none named
+    /// a reading is read in a Vietnamese voice and never another: PAO's
+    /// people sell in Vietnamese, and their words in an English voice are
+    /// noise nobody asked for, so neither the model still loaded from the
+    /// last read nor the first downloaded stands in. A Vietnamese voice
+    /// named says its own model, any other voice is refused, and with no
+    /// voice named it is the one downloaded - Piper, which reads most
+    /// clearly, then Mimic 3 - or, with neither, a refusal saying what to
+    /// download ([`no_voice`]). The voice is the model's own when none is
+    /// named.
+    fn reading_from(
+        status: &concat_speech::tts::TtsStatus,
+        model: Option<String>,
+        voice: Option<i32>,
+        pace: f32,
+    ) -> Result<Reading, ApiError> {
+        use concat_speech::tts::{self, Family};
         let downloaded: Vec<&str> = status
             .models
             .iter()
@@ -2022,31 +2042,16 @@ impl Api {
             .collect();
         let model = match (model, voice) {
             (Some(model), _) => model,
-            // A voice says its model: a Vietnamese voice its own, any other
-            // the first downloaded model of its family.
             (None, Some(voice)) => tts::vits_model_of(voice)
-                .or_else(|| {
-                    downloaded
-                        .iter()
-                        .copied()
-                        .find(|id| tts::voice_family(voice) == Some(tts::family_of(id)))
-                })
                 .ok_or_else(|| {
                     ApiError::invalid(format!(
-                        "no downloaded speech model reads with voice {voice}"
+                        "voice {voice} is not a Vietnamese voice, and a reading that names no model is read in one: name the model that reads with it as well - models.list names them"
                     ))
                 })?
                 .to_owned(),
-            // PAO's people sell in Vietnamese: its voice comes first,
-            // whatever language the interface is in.
+            // Piper, else Mimic 3, whatever language the interface is in.
             (None, None) => tts::vietnamese_default("vi", &downloaded)
                 .map(|(model, _)| model.to_owned())
-                .or_else(|| {
-                    self.speech
-                        .loaded_model()
-                        .filter(|loaded| downloaded.contains(&loaded.as_str()))
-                })
-                .or_else(|| downloaded.first().map(|model| (*model).to_owned()))
                 .ok_or_else(|| no_voice(&status.models))?,
         };
         if !downloaded.contains(&model.as_str()) {
@@ -2877,10 +2882,12 @@ impl Jobs {
 /// What a cancelled reading says.
 const READING_CANCELLED: &str = "The reading was cancelled";
 
-/// Why a reading has nothing to read with: no speech model is downloaded.
-/// It sends the person only for what Settings > Speech offers in this
-/// build, `offered`: the Vietnamese voices, on Apple-silicon Macs and
-/// Linux; elsewhere what there is instead, said to read in English.
+/// Why a reading that names no model has nothing to read with: no
+/// Vietnamese voice is downloaded, and no other voice stands in for one
+/// ([`Api::reading_from`]). It sends the person only for what Settings >
+/// Speech offers in this build, `offered`: the Vietnamese voices, on
+/// Apple-silicon Macs and Linux; elsewhere, where there are none, the
+/// models there are instead, which read only when named.
 fn no_voice(offered: &[concat_speech::tts::ModelStatus]) -> ApiError {
     if offered
         .iter()
@@ -2890,12 +2897,15 @@ fn no_voice(offered: &[concat_speech::tts::ModelStatus]) -> ApiError {
             "no Vietnamese voice is installed: download Vietnamese · Piper (it reads most clearly) or Vietnamese · Mimic 3 (its licence suits videos that sell) in Settings > Speech, then ask again",
         );
     }
-    let others: Vec<&str> = offered.iter().map(|model| model.label.as_str()).collect();
+    let others: Vec<String> = offered
+        .iter()
+        .map(|model| format!("{} ({})", model.id, model.label))
+        .collect();
     ApiError::failed(if others.is_empty() {
         "no Vietnamese voice is installed, and this build has no voice to read with: the Vietnamese voices are on Apple-silicon Macs and Linux".to_owned()
     } else {
         format!(
-            "no Vietnamese voice is installed, and this build has none (the Vietnamese voices are on Apple-silicon Macs and Linux): to read in English, download {} in Settings > Speech, then ask again",
+            "no Vietnamese voice is installed, and this build has none (the Vietnamese voices are on Apple-silicon Macs and Linux): to read in another voice, ask again naming its model - {} - once it is downloaded in Settings > Speech",
             others.join(" or ")
         )
     })
@@ -2912,8 +2922,9 @@ type Speak = Box<
         + Send,
 >;
 
-/// The voice a reading is read in; see [`Api::reading`].
+/// The voice a reading is read in; see [`Api::reading_from`].
 struct Reading {
+    /// The speech model, which each read placed names.
     model: String,
     voice: i32,
     /// The pace, 1 being the voice's own.
@@ -3048,6 +3059,7 @@ impl ReadingJob {
                 rate: read.rate,
                 overflow: read.overflow,
                 file: read.spoken.path,
+                model: self.reading.model.clone(),
             });
             files.push(FileCue {
                 item,
@@ -3587,6 +3599,57 @@ mod tests {
             voice: 3100,
             pace,
             paced: true,
+        }
+    }
+
+    /// The studio voice, which reads English.
+    const STUDIO: &str = "chatterbox-turbo-q8";
+
+    /// The speech models of a build with the studio voice and both
+    /// Vietnamese voices, as `Speech::status` says them, those in
+    /// `downloaded` downloaded; and their voices.
+    fn speech_status(downloaded: &[&str]) -> concat_speech::tts::TtsStatus {
+        use concat_speech::tts::{
+            CHATTERBOX_VOICES, Family, ModelStatus, TtsStatus, VITS_VOICES, VoiceInfo,
+        };
+        let model = |id: &str, family: Family, label: &str| ModelStatus {
+            id: id.to_owned(),
+            family,
+            label: label.to_owned(),
+            blurb: String::new(),
+            size_bytes: 0,
+            downloaded: downloaded.contains(&id),
+        };
+        let studio = CHATTERBOX_VOICES.iter().map(|(id, name, _)| VoiceInfo {
+            id: *id,
+            name: (*name).to_owned(),
+            family: Family::Chatterbox,
+            model: None,
+            avatar: None,
+        });
+        let vietnamese = VITS_VOICES.iter().map(|(id, name, model)| VoiceInfo {
+            id: *id,
+            name: (*name).to_owned(),
+            family: Family::Vits,
+            model: Some((*model).to_owned()),
+            avatar: None,
+        });
+        TtsStatus {
+            models_dir: String::new(),
+            models: vec![
+                model(STUDIO, Family::Chatterbox, "Studio voice"),
+                model(
+                    concat_speech::vits::PIPER_ID,
+                    Family::Vits,
+                    "Vietnamese · Piper",
+                ),
+                model(
+                    concat_speech::vits::MIMIC_ID,
+                    Family::Vits,
+                    "Vietnamese · Mimic 3",
+                ),
+            ],
+            voices: studio.chain(vietnamese).collect(),
         }
     }
 
@@ -4905,10 +4968,11 @@ mod tests {
         assert_eq!(api.running(), 0, "no reading was started");
     }
 
-    /// With no speech model downloaded, a reading is sent only for what
+    /// With no Vietnamese voice downloaded, a reading is sent only for what
     /// Settings > Speech offers in the build it runs in: the Vietnamese
-    /// voices where there are any, and elsewhere what there is, said to
-    /// read in English.
+    /// voices where there are any, and elsewhere the models there are, to
+    /// be named to read in another voice - asked again without one, it
+    /// would only be refused again.
     #[test]
     fn a_reading_with_no_voice_is_sent_only_for_what_the_build_offers() {
         use concat_speech::tts::{Family, ModelStatus};
@@ -4943,9 +5007,11 @@ mod tests {
         let said = no_voice(&[studio]).message;
         assert!(said.contains("no Vietnamese voice is installed"), "{said}");
         assert!(
-            said.contains("download Studio voice in Settings > Speech") && said.contains("English"),
+            said.contains("naming its model - chatterbox-turbo-q8 (Studio voice) -")
+                && said.contains("Settings > Speech"),
             "{said}"
         );
+        assert!(!said.contains("then ask again"), "{said}");
         assert!(!said.contains("Piper") && !said.contains("Mimic"), "{said}");
         let said = no_voice(&[]).message;
         assert!(said.contains("no Vietnamese voice is installed"), "{said}");
@@ -4953,6 +5019,131 @@ mod tests {
             !said.contains("Settings > Speech"),
             "nothing to get there: {said}"
         );
+    }
+
+    /// With no model named, a reading is read in a Vietnamese voice and in
+    /// no other. On a machine with only the studio voice, which reads
+    /// English, it is refused up front and sent to download a Vietnamese
+    /// one - the studio voice, downloaded and maybe still loaded from the
+    /// last read, does not stand in - as is a voice of the studio's named
+    /// without its model. Downloaded, Piper reads, else Mimic 3; and a
+    /// Vietnamese voice named reads in its own model, or not at all.
+    #[test]
+    fn a_reading_that_names_no_model_is_read_in_a_vietnamese_voice_or_refused() {
+        use concat_speech::vits::{MIMIC_ID, PIPER_ID};
+        let english = speech_status(&[STUDIO]);
+        let refused = Api::reading_from(&english, None, None, 1.0)
+            .err()
+            .expect("no Vietnamese voice");
+        assert_eq!(refused.code, ErrorCode::Failed, "{refused}");
+        assert_eq!(refused.message, no_voice(&english.models).message);
+        assert!(
+            refused.message.contains("download Vietnamese · Piper"),
+            "{refused}"
+        );
+        let refused = Api::reading_from(&english, None, Some(2000), 1.0)
+            .err()
+            .expect("a voice of the studio's");
+        assert_eq!(refused.code, ErrorCode::Invalid, "{refused}");
+        assert!(
+            refused
+                .message
+                .contains("voice 2000 is not a Vietnamese voice"),
+            "{refused}"
+        );
+
+        for (downloaded, model, voice) in [
+            (&[STUDIO, MIMIC_ID][..], MIMIC_ID, 3101),
+            (&[MIMIC_ID, STUDIO, PIPER_ID][..], PIPER_ID, 3100),
+        ] {
+            let reading = Api::reading_from(&speech_status(downloaded), None, None, 1.0)
+                .unwrap_or_else(|error| panic!("{downloaded:?}: {error}"));
+            assert_eq!((reading.model.as_str(), reading.voice), (model, voice));
+            assert!(reading.paced, "a Vietnamese voice keeps the pace");
+        }
+        let all = speech_status(&[STUDIO, PIPER_ID, MIMIC_ID]);
+        let reading = Api::reading_from(&all, None, Some(3101), 1.0)
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!((reading.model.as_str(), reading.voice), (MIMIC_ID, 3101));
+        let refused = Api::reading_from(&speech_status(&[STUDIO, PIPER_ID]), None, Some(3101), 1.0)
+            .err()
+            .expect("Mimic 3 is not downloaded");
+        assert_eq!(refused.code, ErrorCode::Failed, "{refused}");
+        assert!(refused.message.contains(MIMIC_ID), "{refused}");
+    }
+
+    /// A model named is read with whatever its language, in its own voice
+    /// unless one is named too: asked for, the studio voice reads though a
+    /// Vietnamese voice is downloaded.
+    #[test]
+    fn a_model_named_is_read_with_whatever_its_language() {
+        let both = speech_status(&[STUDIO, concat_speech::vits::PIPER_ID]);
+        let reading = Api::reading_from(&both, Some(STUDIO.to_owned()), None, 1.0)
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(reading.model, STUDIO);
+        assert_eq!(
+            reading.voice,
+            concat_speech::tts::CHATTERBOX_VOICES[0].0,
+            "its own voice"
+        );
+        assert!(!reading.paced, "the studio voice reads at its own pace");
+        let reading = Api::reading_from(&both, Some(STUDIO.to_owned()), Some(2001), 1.0)
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!((reading.model.as_str(), reading.voice), (STUDIO, 2001));
+        let refused = Api::reading_from(&speech_status(&[]), Some(STUDIO.to_owned()), None, 1.0)
+            .err()
+            .expect("not downloaded");
+        assert!(refused.message.contains("is not downloaded"), "{refused}");
+    }
+
+    /// Each read placed names the model that read it - in the job's status,
+    /// in the event the job ends with, and so in what a tool returns: the
+    /// one a reading that names none chose, or the one named.
+    #[test]
+    fn each_read_placed_names_the_model_that_read_it() {
+        let (mut api, scratch, events) = api();
+        let path = project(&mut api, &scratch, "Named");
+        let chosen = Api::reading_from(
+            &speech_status(&[STUDIO, concat_speech::vits::MIMIC_ID]),
+            None,
+            None,
+            1.0,
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
+        let named = Api::reading_from(
+            &speech_status(&[STUDIO]),
+            Some(STUDIO.to_owned()),
+            None,
+            1.0,
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
+        for (reading, model) in [(chosen, concat_speech::vits::MIMIC_ID), (named, STUDIO)] {
+            let started = api
+                .start_reading(
+                    &path,
+                    vec![
+                        title_line("c1", 0.0, 2.0, "Một"),
+                        title_line("c2", 2.0, 2.0, "Hai"),
+                    ],
+                    reading,
+                    Arc::default(),
+                    stand_in(&Arc::default(), None),
+                )
+                .expect("begun");
+            api.finish();
+            let ended = api.job_status(&started.job).expect("known");
+            assert_eq!(ended.state, JobState::Done, "{ended:?}");
+            let models: Vec<&str> = ended.reads.iter().map(|read| read.model.as_str()).collect();
+            assert_eq!(models, [model, model]);
+            let written = serde_json::to_value(&ended).expect("writes");
+            assert_eq!(written["reads"][1]["model"], model);
+            let said = events.lock().expect("events");
+            assert!(said.iter().any(|event| matches!(
+                event,
+                Event::SpeechPlaced { job, reads, .. }
+                    if *job == started.job && reads.iter().all(|read| read.model == model)
+            )));
+        }
     }
 
     /// The voice is held from a reading's request to its last line: one
