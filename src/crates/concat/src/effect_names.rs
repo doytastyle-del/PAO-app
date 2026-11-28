@@ -239,6 +239,7 @@ mod tests {
     use super::*;
 
     /// Every table reads, names and describes every built-in package,
+    /// names every retired one a package's `[[replaces]]` stands in for,
     /// translates every shelf, subhead, knob and choice the catalogue
     /// shows and every unit with a letter in it, and holds nothing that is
     /// not there: a package added or renamed, or a knob relabelled,
@@ -269,10 +270,19 @@ mod tests {
         let mut knobs = std::collections::HashSet::new();
         let mut choices = std::collections::HashSet::new();
         let mut units = std::collections::HashSet::new();
+        let mut retired = std::collections::HashSet::new();
         for package in catalogue.packages() {
             let meta = &package.manifest.effect;
             shelves.insert(meta.category.clone());
             shelves.extend(meta.shelves.iter().cloned());
+            retired.extend(
+                package
+                    .manifest
+                    .replaces
+                    .iter()
+                    .map(|replaced| replaced.id.as_str())
+                    .filter(|id| *id != package.id()),
+            );
             for param in &package.manifest.params {
                 knobs.insert(param.label.clone());
                 if !param.group.is_empty() {
@@ -296,12 +306,21 @@ mod tests {
                     );
                 }
             }
+            // A retired package another stands in for is named too: the
+            // window says what an older project's link to it became.
+            for id in &retired {
+                assert!(
+                    table.names.contains_key(*id),
+                    "{code}: no name for {id}, which a package replaces"
+                );
+            }
             // By the id a package goes by: one of its aliases is never
             // asked for.
             for id in table.names.keys() {
                 assert!(
-                    catalogue.get(id).is_some_and(|package| package.id() == id),
-                    "{code}: {id} is not a package"
+                    catalogue.get(id).is_some_and(|package| package.id() == id)
+                        || retired.contains(id.as_str()),
+                    "{code}: {id} is not a package, nor one a package replaces"
                 );
             }
             for id in table.descriptions.keys() {

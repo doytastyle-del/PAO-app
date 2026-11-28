@@ -3091,7 +3091,10 @@ fn paste_plan(
         .collect()
 }
 
-/// Each rewritten link as "Old → New", the new one by its package's name.
+/// Each rewritten link as "Old → New", both in the interface's language:
+/// the new one by its package's name, the retired one by the name the
+/// table gives the id a package's `[[replaces]]` lists - which a link may
+/// write without its `concat.` - or else by its id.
 fn upgraded_effects(pairs: &[(String, String)]) -> Vec<String> {
     let catalogue = Catalogue::builtin();
     pairs
@@ -3101,7 +3104,12 @@ fn upgraded_effects(pairs: &[(String, String)]) -> Vec<String> {
                 .get(new)
                 .map(|package| effect_names::name(package.id(), &package.manifest.effect.name))
                 .unwrap_or_else(|| label_of(new));
-            format!("{} → {new}", label_of(old))
+            let retired = catalogue
+                .packages()
+                .flat_map(|package| &package.manifest.replaces)
+                .find(|replaced| replaced.names(old))
+                .map_or(old.as_str(), |replaced| replaced.id.as_str());
+            format!("{} → {new}", effect_names::name(retired, &label_of(old)))
         })
         .collect()
 }
@@ -3656,6 +3664,38 @@ mod tests {
         }
         assert!(has(&dissolving, "concat.dissolve"));
         assert!(has(&dissolving, "concat.blur-dissolve"));
+    }
+
+    /// When an older project's links to retired effects open as the ones
+    /// standing in for them, the notice names both sides in the
+    /// interface's language: the retired one by the id a `[[replaces]]`
+    /// lists, as a link writes it with its `concat.` or without.
+    #[test]
+    fn an_upgraded_effect_is_named_on_both_sides_in_the_interface_s_language() {
+        let _language = crate::i18n::language_lock();
+        let root = std::env::temp_dir().join(format!("concat-upgraded-{}", std::process::id()));
+        let dirs = concat_host::AppDirs::under(&root);
+        let pairs = [
+            (
+                "concat.green-screen".to_owned(),
+                "concat.chroma-key".to_owned(),
+            ),
+            ("box-blur".to_owned(), "concat.gaussian-blur".to_owned()),
+        ];
+        crate::i18n::select("vi", &dirs);
+        let vietnamese = super::upgraded_effects(&pairs);
+        crate::i18n::select(crate::i18n::ENGLISH, &dirs);
+        assert_eq!(
+            vietnamese,
+            [
+                "Phông xanh lá → Khóa phông xanh",
+                "Làm mờ hộp → Làm mờ Gauss"
+            ]
+        );
+        assert_eq!(
+            super::upgraded_effects(&pairs),
+            ["Green Screen → Chroma Key", "Box Blur → Gaussian Blur"]
+        );
     }
 
     /// A text box's caret counts bytes and a run counts characters: an
