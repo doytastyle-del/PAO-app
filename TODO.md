@@ -24,13 +24,16 @@
 | 8 | Tự cắt khoảng lặng | xong: lệnh `keepSpans`, dò tiếng nói bằng Silero, `clips.cutSilences` cho API và Trợ lý, nút trong Thuộc tính › Âm thanh |
 | 9 | Tên hiệu ứng, bộ lọc, chuyển cảnh bằng tiếng Việt | xong: bảng `locales/effects/vi.json` (156 tên và mô tả, 40 kệ, 130 nhãn núm, 54 lựa chọn), tìm kiếm không dấu ("mo" ra "Làm mờ", gõ tiếng Anh cũng ra) |
 | 10 | Trợ lý Claude tự làm phụ đề từ giọng nói (kèm karaoke) | đang làm (nhánh `pao/assistant-captions`) |
-| 11 | Tự giảm nhạc khi có giọng | xong: menu chuột phải trên clip âm thanh "Tự giảm nhạc khi có giọng" / "Bỏ tự giảm nhạc" (dò giọng bằng Silero, giảm còn 0,25 ≈ -12 dB, vào 0,15 s, ra 0,4 s, một lần hoàn tác); API `clips.autoDuck`, MCP `clip_auto_duck` |
+| 11 | Tự giảm nhạc khi có giọng | xong: menu chuột phải trên clip âm thanh "Tự giảm nhạc khi có giọng" / "Bỏ tự giảm nhạc" (dò giọng bằng Silero, giảm còn 0,25 ≈ -12 dB, vào 0,15 s, ra 0,4 s, một lần hoàn tác); API `clips.autoDuck`, MCP `clip_auto_duck`; giảm chồng lên keyframe âm lượng có sẵn (lấy mức thấp hơn), xuất được cả bài nhạc dài (biểu thức FFmpeg dạng cây cân bằng) |
 | 12 | Hoạt ảnh vào/ra/lặp | xong: upstream đã có (#369, vẽ giống nhau ở xem trước và xuất); PAO thêm lệnh `setClipMotion` và MCP `clip_animate` cho Trợ lý, cắt/gộp clip giữ đúng hoạt ảnh vào ở mảnh đầu, ra ở mảnh cuối |
 | 13 | Preset xuất TikTok/Reels/Shorts, nhớ thư mục xuất, vùng an toàn TikTok | đang làm: preset và nhớ thư mục xong (nhánh `pao/export-presets`), còn vùng an toàn |
 | 14 | Tô màu từ khoá bán hàng trong phụ đề | đang làm (nhánh `pao/caption-keywords`) |
-| 15 | Kệ "Nhãn bán hàng" (SALE, FREESHIP, -50%…) | đang làm (nhánh `pao/sales-labels`) |
+| 15 | Kệ "Nhãn bán hàng" (SALE, FREESHIP, -50%…) | xong: 15 nhãn, kệ riêng trong trang Chữ |
 | 16 | Trợ lý Claude lồng tiếng (đọc tiêu đề, đọc kịch bản) | đang làm (nhánh `pao/assistant-voice`) |
 | 17 | Dịch nốt 303 chuỗi tiếng Anh còn lộ trong giao diện | đã rà xong (Slint, cửa sổ, thông báo lỗi từ crate dưới); sửa sau khi gộp các nhánh |
+| 18 | Mẫu dựng video bán hàng 9:16 đi kèm app | đang làm (nhánh `pao/sales-templates`) |
+| 19 | Tự canh khung 9:16 theo người (video quay ngang) | đang làm (nhánh `pao/reframe`) |
+| 20 | Hướng dẫn dùng PAO bằng tiếng Việt | xong: `docs/HUONG-DAN-PAO.md` |
 
 **Hoãn:** cập nhật lên upstream sau 0.2.12. Upstream đã thay mô hình dự án bằng `concat-doc`, nên phải chuyển live mode và Trợ lý sang mô hình mới. Việc này làm thành một đợt riêng.
 
