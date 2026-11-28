@@ -541,7 +541,7 @@ pub fn catalogue() -> Vec<Tool> {
         method(
             "export_cancel",
             "Cancel an export",
-            "Stops a running export job at its next frame; it then ends as \"cancelled\".",
+            "Stops a running export job at its next frame, or a reading still going after titles_read_aloud or voiceover_add; it then ends as \"cancelled\".",
             "export.cancel",
             Raw,
         )
@@ -925,9 +925,11 @@ fn captions(mut arguments: Value) -> Result<Request, ApiError> {
 /// `titles_read_aloud` and `voiceover_add`: the reading `method` started,
 /// waited on with its progress reported until it has placed its voices,
 /// and the project as it then stands, with what each read came to. A
-/// call the client cancels stops the reading, and nothing is placed; one
-/// still reading when the wait is up says so, and its voices land when it
-/// ends all the same.
+/// call the client cancels asks the reading to stop and is answered with
+/// nothing, as the protocol has it: a reading stopped before its voices
+/// are placed changes nothing, and one already placing them lands all the
+/// same. One still reading when the wait is up says so, and how to follow
+/// or stop it; its voices land when it ends.
 fn voice(
     method: &str,
     arguments: Value,
@@ -984,7 +986,7 @@ fn voice(
         }
         if Instant::now() >= until {
             current["note"] = json!(
-                "still reading: follow the job with export_wait; its voices are placed when it ends"
+                "still reading: follow the job with export_wait, or stop it with export_cancel; its voices are placed when it ends"
             );
             return Ok(Outcome::json(current));
         }

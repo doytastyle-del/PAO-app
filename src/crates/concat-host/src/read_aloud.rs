@@ -6,16 +6,26 @@
 //! the API - so a voice fits its title the same whoever asked for it.
 //!
 //! A title is read where its words begin. A read longer than its title is
-//! read again faster, up to [`MAX_RATE`] times the pace asked for, by a
-//! voice that honours a pace; longer still, it runs over its title's end
-//! by what [`Fitted::overflow`] says. A script, a voice-over in words of
-//! its own ([`Line::script`]), is read once where it is to start. Nothing
-//! here speaks: the caller hands [`read_to_fit`] the speaking.
+//! read again faster, up to [`MAX_RATE`] times the pace asked for and no
+//! faster than the voice reads ([`max_rate`]), by a voice that honours a
+//! pace; longer still, it runs over its title's end by what
+//! [`Fitted::overflow`] says. A script, a voice-over in words of its own
+//! ([`Line::script`]), is read once where it is to start. Nothing here
+//! speaks: the caller hands [`read_to_fit`] the speaking.
 
 use concat_project::model;
 
 /// The fastest a read is sped up to fit its title.
 pub const MAX_RATE: f32 = 1.3;
+
+/// The most a read at `pace`, 1 being the voice's own, is sped up to fit
+/// its title: [`MAX_RATE`] times, short of `fastest`, the quickest pace
+/// the voice reads at - asked for more, it reads no faster, and the rate a
+/// read is said to be sped up by would not be the one heard. 1, a read
+/// asked for once, at `fastest` itself.
+pub fn max_rate(pace: f32, fastest: f32) -> f32 {
+    (fastest / pace).clamp(1.0, MAX_RATE)
+}
 
 /// How far past its title's end a read may run and still be taken to fit:
 /// a few hundredths of a second nobody hears.
@@ -177,6 +187,22 @@ mod tests {
         let plan = plan_reads(&[line(0.0, 2.0, "a")], &[3.2], 1.3);
         assert_eq!(plan[0].rate, 1.3);
         assert!(plan[0].overflow > 0.0, "{plan:?}");
+    }
+
+    #[test]
+    fn a_read_is_sped_up_no_further_than_the_voice_reads() {
+        assert_eq!(max_rate(1.0, 2.0), MAX_RATE);
+        assert_eq!(max_rate(0.5, 2.0), MAX_RATE);
+        let quick = max_rate(1.8, 2.0);
+        assert!((quick - 2.0 / 1.8).abs() < 1e-6, "{quick}");
+        assert_eq!(max_rate(2.0, 2.0), 1.0, "read once at the fastest");
+        let mut asked = Vec::new();
+        let read = read_to_fit(&line(0.0, 1.0, "a"), quick, voice(3.0, &mut asked)).expect("read");
+        assert_eq!(read.rate, quick, "the rate said is the rate asked for");
+        assert!(
+            read.overflow > 0.0,
+            "and what still runs over is said: {read:?}"
+        );
     }
 
     #[test]

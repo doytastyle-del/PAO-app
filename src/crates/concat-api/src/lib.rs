@@ -1220,8 +1220,14 @@ impl Api {
     }
 
     /// [`Request::ExportCancel`]. The export slot may be the window's as
-    /// well; only a job of this API's that is an export reaches it.
+    /// well; only a job of this API's that is an export reaches it. A
+    /// reading, which `export.status` follows as it follows an export, is
+    /// stopped as [`Request::SpeechCancel`] stops it.
     pub fn cancel(&mut self, job: &str) -> Result<(), ApiError> {
+        self.jobs.reap(&self.book);
+        if self.jobs.runs(job, "reading") {
+            return self.cancel_reading(job);
+        }
         self.no_such_job(job, "export")?;
         // Whichever phase it is in: the analysis ahead of the render, or
         // the render itself.
@@ -1593,20 +1599,21 @@ impl Api {
         label: &'static str,
         work: impl FnOnce() -> Event + Send + 'static,
     ) -> Result<Started, ApiError> {
-        self.background_stopping(started, label, move |_| work())
+        self.background_stopping(started, label, Arc::default(), move |_| work())
     }
 
-    /// [`Api::background`], `work` handed the job's stop flag, raised by
-    /// [`Request::SpeechCancel`] for a reading and by
-    /// [`Stopper::cancel_all`]: what a job of several steps looks at
-    /// between them.
+    /// [`Api::background`], with `cancel` for the job's stop flag - raised
+    /// by [`Request::SpeechCancel`] for a reading and by
+    /// [`Stopper::cancel_all`] - and `work` handed it: what a job of
+    /// several steps looks at between them. A flag a slot handed the job
+    /// for its own run (a held voice's) stops the step inside it as well.
     fn background_stopping(
         &mut self,
         started: Started,
         label: &'static str,
+        cancel: Arc<std::sync::atomic::AtomicBool>,
         work: impl FnOnce(&std::sync::atomic::AtomicBool) -> Event + Send + 'static,
     ) -> Result<Started, ApiError> {
-        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.book.start(
             JobStatus::running(&started.job, &started.path, ""),
             Arc::clone(&cancel),
@@ -1714,6 +1721,7 @@ impl Api {
             speed: speed.unwrap_or(1.0),
             project: project.clone(),
         };
+        let reader = self.hold_voice()?;
         let started = Started {
             job: self.jobs.mint(),
             path: project.clone(),
@@ -1722,8 +1730,8 @@ impl Api {
         let job = started.job.clone();
         let dirs = self.dirs.clone();
         let events = Arc::clone(&self.events);
-        let reader = Arc::clone(&self.speech);
-        self.background(started, "reading", move || {
+        let stop = reader.stop();
+        self.background_stopping(started, "reading", stop, move |_| {
             let progress = {
                 let (job, path, events) = (job.clone(), project.clone(), Arc::clone(&events));
                 move |stage: concat_speech::JobStage| {
@@ -1829,8 +1837,8 @@ impl Api {
     /// downloaded (Piper, which reads most clearly, then Mimic 3), else the
     /// model in use, still loaded from the last read, else the first
     /// speech model downloaded; and the model's own voice. Refused, saying
-    /// that no Vietnamese voice is installed and how to get one, when no
-    /// speech model is downloaded at all.
+    /// that no Vietnamese voice is installed and what this build offers to
+    /// download ([`no_voice`]), when no speech model is downloaded at all.
     fn reading(
         &self,
         model: Option<String>,
@@ -1878,7 +1886,7 @@ impl Api {
                         .filter(|loaded| downloaded.contains(&loaded.as_str()))
                 })
                 .or_else(|| downloaded.first().map(|model| (*model).to_owned()))
-                .ok_or_else(no_voice)?,
+                .ok_or_else(|| no_voice(&status.models))?,
         };
         if !downloaded.contains(&model.as_str()) {
             return Err(if status.models.iter().any(|known| known.id == model) {
@@ -1925,22 +1933,52 @@ impl Api {
     /// read places them all, their files in the bin, in one undo step: in
     /// the window, from the job's own thread; in a session of this API's,
     /// before the next request runs ([`Api::land`]). A reading, as
-    /// [`Request::SpeechCancel`] knows it: stopped there, nothing lands.
-    /// One at a time: the voice is free between a reading's lines, and
-    /// another reading begun there would fail it part-way.
+    /// [`Request::SpeechCancel`] knows it: stopped before its voices are
+    /// placed, nothing lands. The voice is held from now until the last
+    /// line is read ([`Api::hold_voice`]).
     fn read_aloud(
         &mut self,
         path: &str,
         lines: Vec<Line>,
         reading: Reading,
     ) -> Result<Started, ApiError> {
-        let folder = self.folder_of(path)?;
-        if self.jobs.runs_any("reading") || self.speech.is_busy() {
-            return Err(ApiError::new(
+        let voice = self.hold_voice()?;
+        let (stop, dirs) = (voice.stop(), self.dirs.clone());
+        self.start_reading(
+            path,
+            lines,
+            reading,
+            stop,
+            Box::new(move |request, progress| voice.speak(&dirs, request, progress)),
+        )
+    }
+
+    /// The voice, held for a reading of this API's from the request until
+    /// its last line is read, so nobody's read - the window's, another
+    /// server's sharing the voice, one of this API's own - begins between
+    /// two of its lines and fails it part-way. Busy while another holds
+    /// it, and nothing begins.
+    fn hold_voice(&self) -> Result<concat_speech::tts::Lease, ApiError> {
+        self.speech.lease().map_err(|_| {
+            ApiError::new(
                 ErrorCode::Busy,
-                "a reading is already running: wait for it to end, or cancel it, then ask again",
-            ));
-        }
+                "the voice is busy with another reading, here or in the window: wait for it to end, then ask again",
+            )
+        })
+    }
+
+    /// Starts the job that reads `lines` with `speak`, one read a request,
+    /// stopped by `stop`, and places them where `path`'s project is: in the
+    /// window, for the project it lends; in this API's own session else.
+    fn start_reading(
+        &mut self,
+        path: &str,
+        lines: Vec<Line>,
+        reading: Reading,
+        stop: Arc<std::sync::atomic::AtomicBool>,
+        speak: Speak,
+    ) -> Result<Started, ApiError> {
+        let folder = self.folder_of(path)?;
         let landing = match self.live(path) {
             Some(window) => Landing::Window(window, path.to_owned()),
             None => Landing::Here(Arc::clone(&self.landings), folder.clone()),
@@ -1955,12 +1993,10 @@ impl Api {
             folder,
             lines,
             reading,
-            speech: Arc::clone(&self.speech),
-            dirs: self.dirs.clone(),
             events: Arc::clone(&self.events),
             landing,
         };
-        self.background_stopping(started, "reading", move |stop| job.run(stop))
+        self.background_stopping(started, "reading", stop, move |stop| job.run(stop, speak))
     }
 
     /// Lands what finished readings left for sessions of this API's own -
@@ -1984,13 +2020,14 @@ impl Api {
         }
     }
 
-    /// [`Request::SpeechCancel`]. The reading slot may be the window's as
-    /// well: only a reading of this API's reaches it, and while one runs
-    /// the slot is its. A reading of titles is stopped between them too.
+    /// [`Request::SpeechCancel`]: the job's own stop flag, which is also
+    /// the voice's for its reads while the job holds it, so a read of the
+    /// window's or another server's - the voice is shared - is never the
+    /// one stopped. A reading of titles is stopped between them too; one
+    /// already placing its voices places them all the same.
     fn cancel_reading(&mut self, job: &str) -> Result<(), ApiError> {
         self.no_such_job(job, "reading")?;
         self.book.cancel(job);
-        self.speech.cancel();
         Ok(())
     }
 
@@ -2484,13 +2521,6 @@ impl Jobs {
             && self.running.iter().any(|(running, _)| running == name)
     }
 
-    /// Whether any job of this API's of `kind` is still running.
-    fn runs_any(&self, kind: &str) -> bool {
-        self.running
-            .iter()
-            .any(|(running, _)| self.kinds.get(running) == Some(&kind))
-    }
-
     /// Forgets the jobs that have ended. One that ended without its last
     /// event - a panic in the render - is booked as failed.
     fn reap(&mut self, book: &job::Book) {
@@ -2529,11 +2559,39 @@ fn lock_stops(
 const READING_CANCELLED: &str = "The reading was cancelled";
 
 /// Why a reading has nothing to read with: no speech model is downloaded.
-fn no_voice() -> ApiError {
-    ApiError::failed(
-        "no Vietnamese voice is installed: download Vietnamese · Piper (it reads most clearly) or Vietnamese · Mimic 3 (its licence suits videos that sell) in Settings > Speech, then ask again",
-    )
+/// It sends the person only for what Settings > Speech offers in this
+/// build, `offered`: the Vietnamese voices, on Apple-silicon Macs and
+/// Linux; elsewhere what there is instead, said to read in English.
+fn no_voice(offered: &[concat_speech::tts::ModelStatus]) -> ApiError {
+    if offered
+        .iter()
+        .any(|model| model.family == concat_speech::tts::Family::Vits)
+    {
+        return ApiError::failed(
+            "no Vietnamese voice is installed: download Vietnamese · Piper (it reads most clearly) or Vietnamese · Mimic 3 (its licence suits videos that sell) in Settings > Speech, then ask again",
+        );
+    }
+    let others: Vec<&str> = offered.iter().map(|model| model.label.as_str()).collect();
+    ApiError::failed(if others.is_empty() {
+        "no Vietnamese voice is installed, and this build has no voice to read with: the Vietnamese voices are on Apple-silicon Macs and Linux".to_owned()
+    } else {
+        format!(
+            "no Vietnamese voice is installed, and this build has none (the Vietnamese voices are on Apple-silicon Macs and Linux): to read in English, download {} in Settings > Speech, then ask again",
+            others.join(" or ")
+        )
+    })
 }
+
+/// What reads the lines of a reading, one read a request, telling how far
+/// each has got as it goes: in the app, the voice, held for the whole
+/// reading ([`Api::hold_voice`]).
+type Speak = Box<
+    dyn FnMut(
+            &concat_speech::tts::SpeakRequest,
+            Box<dyn FnMut(concat_speech::JobStage) + Send>,
+        ) -> Result<concat_speech::tts::SpeakResult, Halt>
+        + Send,
+>;
 
 /// The voice a reading is read in; see [`Api::reading`].
 struct Reading {
@@ -2582,16 +2640,19 @@ struct ReadingJob {
     folder: String,
     lines: Vec<Line>,
     reading: Reading,
-    speech: Arc<concat_speech::Speech>,
-    dirs: AppDirs,
     events: EventSink,
     landing: Landing,
 }
 
 impl ReadingJob {
-    /// Reads every line, then places them all: the job's last event.
-    fn run(self, stop: &std::sync::atomic::AtomicBool) -> Event {
-        let placed = self.read(stop).and_then(|(reads, files)| {
+    /// Reads every line with `speak`, lets the voice go, then places them
+    /// all: the job's last event.
+    fn run(self, stop: &std::sync::atomic::AtomicBool, mut speak: Speak) -> Event {
+        let read = self.read(stop, &mut speak);
+        // Free for whoever is next while the reads land, which may wait on
+        // the window.
+        drop(speak);
+        let placed = read.and_then(|(reads, files)| {
             let command = Command::PlaceFiles { files };
             if command.has_non_finite() {
                 return Err(ApiError::failed(
@@ -2618,15 +2679,18 @@ impl ReadingJob {
         }
     }
 
-    /// Every line read to fit, in order, each a read to report and a file
-    /// to place; stopped, or failed, at the first line that is.
+    /// Every line read to fit by `speak`, in order, each a read to report
+    /// and a file to place; stopped, or failed, at the first line that is.
+    /// A line is sped up no faster than the voice reads, so the rate each
+    /// read reports is the one heard.
     fn read(
         &self,
         stop: &std::sync::atomic::AtomicBool,
+        speak: &mut Speak,
     ) -> Result<(Vec<ReadPlaced>, Vec<FileCue>), ApiError> {
         let count = self.lines.len() as f32;
         let max_rate = if self.reading.paced {
-            read_aloud::MAX_RATE
+            read_aloud::max_rate(self.reading.pace, concat_speech::tts::FASTEST)
         } else {
             1.0
         };
@@ -2647,7 +2711,7 @@ impl ReadingJob {
                     project: self.folder.clone(),
                 };
                 let progress = self.progress(through, count, rate > 1.0);
-                let spoken = self.speech.speak(&self.dirs, &request, progress)?;
+                let spoken = speak(&request, Box::new(progress))?;
                 let seconds = spoken.duration;
                 Ok::<_, Halt>((spoken, seconds))
             })
@@ -3124,16 +3188,96 @@ mod tests {
         }
     }
 
-    /// A sound file `seconds` long, as the probe describes one.
-    fn sound(path: &str, seconds: f64) -> NewMedia {
-        NewMedia {
-            name: path.rsplit('/').next().unwrap_or(path).to_owned(),
-            duration: Some(seconds),
-            kind: MediaKind::Audio,
-            width: None,
-            height: None,
-            has_audio: true,
-            ..still(path)
+    /// Writes `seconds` of silence as a 16 kHz mono WAV at `path`; how long
+    /// it is, to the sample.
+    fn silence(path: &Path, seconds: f64) -> f64 {
+        let samples = (seconds * 16_000.0).round() as u32;
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&(36 + samples * 2).to_le_bytes());
+        bytes.extend_from_slice(b"WAVEfmt ");
+        for field in [16u32.to_le_bytes(), [1, 0, 1, 0], 16_000u32.to_le_bytes()] {
+            bytes.extend_from_slice(&field);
+        }
+        bytes.extend_from_slice(&32_000u32.to_le_bytes());
+        bytes.extend_from_slice(&[2, 0, 16, 0]);
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&(samples * 2).to_le_bytes());
+        bytes.resize(44 + samples as usize * 2, 0);
+        std::fs::write(path, bytes).expect("writes the wav");
+        f64::from(samples) / 16_000.0
+    }
+
+    /// When a stand-in voice's reads end: each says on `begun` that it has
+    /// begun, then waits for a word on `go`.
+    struct Turn {
+        begun: std::sync::mpsc::Sender<()>,
+        go: std::sync::mpsc::Receiver<()>,
+    }
+
+    /// A [`Turn`], and the test's ends of it: where a read says it has
+    /// begun, and where it is told to finish.
+    fn turn() -> (
+        Turn,
+        std::sync::mpsc::Receiver<()>,
+        std::sync::mpsc::Sender<()>,
+    ) {
+        let (begun, reading) = std::sync::mpsc::channel();
+        let (finish, go) = std::sync::mpsc::channel();
+        (Turn { begun, go }, reading, finish)
+    }
+
+    /// A voice for a reading where there is no model: a tenth of a second
+    /// a character at its own pace, written as silence into the project's
+    /// audio folder. Every pace it is asked to read at is kept in `asked`;
+    /// with a [`Turn`], each read ends only when told to.
+    fn stand_in(asked: &Arc<Mutex<Vec<f32>>>, turn: Option<Turn>) -> Speak {
+        /// How many reads every stand-in has made: each its own file.
+        static READS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let asked = Arc::clone(asked);
+        Box::new(move |request, mut progress| {
+            if let Some(turn) = &turn {
+                let _ = turn.begun.send(());
+                turn.go
+                    .recv()
+                    .map_err(|_| Halt::Failed("never told to finish".to_owned()))?;
+            }
+            asked.lock().expect("asked").push(request.speed);
+            progress(concat_speech::JobStage::Working {
+                done: 1.0,
+                next: 1.0,
+            });
+            let folder = Path::new(&request.project).join("audio");
+            std::fs::create_dir_all(&folder).expect("an audio folder");
+            let file = folder.join(format!(
+                "stand-in-{}.wav",
+                READS.fetch_add(1, Ordering::Relaxed)
+            ));
+            let seconds = request.text.chars().count() as f64 * 0.1 / f64::from(request.speed);
+            Ok(concat_speech::tts::SpeakResult {
+                duration: silence(&file, seconds),
+                path: file.to_string_lossy().into_owned(),
+            })
+        })
+    }
+
+    /// A reading in a Vietnamese voice at `pace`.
+    fn read_at(pace: f32) -> Reading {
+        Reading {
+            model: concat_speech::vits::PIPER_ID.to_owned(),
+            voice: 3100,
+            pace,
+            paced: true,
+        }
+    }
+
+    /// The title `clip_id`, `text` from `start` for `duration` seconds.
+    fn title_line(clip_id: &str, start: f64, duration: f64, text: &str) -> Line {
+        Line {
+            clip_id: Some(clip_id.to_owned()),
+            start,
+            duration,
+            text: text.to_owned(),
         }
     }
 
@@ -3636,6 +3780,10 @@ mod tests {
             assert_eq!(refused.code, ErrorCode::Invalid, "{refused}");
             assert!(refused.message.contains(why), "{refused}");
         }
+        // Said for what this build offers to download.
+        let offered = concat_speech::Speech::status(api.dirs())
+            .expect("status")
+            .models;
         for request in [
             json!({ "method": "speech.readTitles", "path": path, "clipIds": [title_id] }),
             json!({ "method": "speech.readTitles", "path": path, "trackId": lane }),
@@ -3644,10 +3792,10 @@ mod tests {
             let refused = refusal(&mut api, request);
             assert_eq!(refused.code, ErrorCode::Failed, "{refused}");
             assert!(
-                refused.message.contains("no Vietnamese voice is installed")
-                    && refused.message.contains("Settings > Speech"),
+                refused.message.contains("no Vietnamese voice is installed"),
                 "{refused}"
             );
+            assert_eq!(refused.message, no_voice(&offered).message);
         }
         let closed = refusal(
             &mut api,
@@ -3657,68 +3805,254 @@ mod tests {
         assert_eq!(api.running(), 0, "no reading was started");
     }
 
-    /// One reading at a time: another asked for while one runs is busy,
-    /// and nothing more begins.
+    /// With no speech model downloaded, a reading is sent only for what
+    /// Settings > Speech offers in the build it runs in: the Vietnamese
+    /// voices where there are any, and elsewhere what there is, said to
+    /// read in English.
     #[test]
-    fn a_reading_asked_for_while_one_runs_is_busy() {
-        let (mut api, scratch, _) = api();
-        let path = project(&mut api, &scratch, "Twice");
-        let job = api.jobs.mint();
-        let begun = Started {
-            job: job.clone(),
-            path: path.clone(),
-            output: String::new(),
+    fn a_reading_with_no_voice_is_sent_only_for_what_the_build_offers() {
+        use concat_speech::tts::{Family, ModelStatus};
+        let model = |id: &str, family: Family, label: &str| ModelStatus {
+            id: id.to_owned(),
+            family,
+            label: label.to_owned(),
+            blurb: String::new(),
+            size_bytes: 0,
+            downloaded: false,
         };
-        // A reading that goes on until it is stopped.
-        api.background_stopping(begun, "reading", {
-            let (job, path) = (job.clone(), path.clone());
-            move |stop| {
-                while !stop.load(Ordering::Relaxed) {
-                    std::thread::sleep(std::time::Duration::from_millis(5));
-                }
-                Event::SpeechFailed {
-                    job,
-                    path,
-                    error: halt_error(Halt::Cancelled, READING_CANCELLED),
-                }
-            }
-        })
-        .expect("begun");
-        let reading = Reading {
-            model: "vits-piper-vi_VN-vais1000-medium-int8".to_owned(),
-            voice: 3100,
-            pace: 1.0,
-            paced: true,
-        };
-        let busy = api
-            .read_aloud(&path, vec![Line::script(0.0, "Mua ngay")], reading)
-            .expect_err("busy");
-        assert_eq!(busy.code, ErrorCode::Busy, "{busy}");
-        assert_eq!(api.running(), 1, "nothing more began");
-        ok(api.dispatch(Request::SpeechCancel { job }));
-        api.finish();
-        assert_eq!(api.running(), 0);
+        let studio = model("chatterbox-turbo-q8", Family::Chatterbox, "Studio voice");
+        let vietnamese = [
+            studio.clone(),
+            model(
+                concat_speech::vits::PIPER_ID,
+                Family::Vits,
+                "Vietnamese · Piper",
+            ),
+            model(
+                concat_speech::vits::MIMIC_ID,
+                Family::Vits,
+                "Vietnamese · Mimic 3",
+            ),
+        ];
+        let said = no_voice(&vietnamese).message;
+        assert!(said.contains("no Vietnamese voice is installed"), "{said}");
+        assert!(
+            said.contains("Vietnamese · Piper") && said.contains("Settings > Speech"),
+            "{said}"
+        );
+        let said = no_voice(&[studio]).message;
+        assert!(said.contains("no Vietnamese voice is installed"), "{said}");
+        assert!(
+            said.contains("download Studio voice in Settings > Speech") && said.contains("English"),
+            "{said}"
+        );
+        assert!(!said.contains("Piper") && !said.contains("Mimic"), "{said}");
+        let said = no_voice(&[]).message;
+        assert!(said.contains("no Vietnamese voice is installed"), "{said}");
+        assert!(
+            !said.contains("Settings > Speech"),
+            "nothing to get there: {said}"
+        );
     }
 
-    /// What a reading leaves for a project of the API's own lands before
-    /// the next request runs, its files and clips one undo step; a project
-    /// closed before then has nowhere for it to land.
+    /// The voice is held from a reading's request to its last line: one
+    /// asked for while another holds it - the window's Read aloud, a
+    /// reading of another server sharing the voice - is busy, and nothing
+    /// begins; one taken lets the voice go when it ends.
+    #[test]
+    fn a_reading_asked_for_while_the_voice_is_held_is_busy() {
+        let (mut beside, elsewhere, _) = api();
+        let (mut api, scratch, _) = api();
+        let path = project(&mut api, &scratch, "Twice");
+        beside.share_speech(Arc::clone(&api.speech));
+        let beside_path = project(&mut beside, &elsewhere, "Beside");
+
+        let window = api.speech.lease().expect("the voice is free");
+        let busy = api
+            .read_aloud(&path, vec![Line::script(0.0, "Mua ngay")], read_at(1.0))
+            .expect_err("busy");
+        assert_eq!(busy.code, ErrorCode::Busy, "{busy}");
+        let busy = err(api.dispatch(Request::SpeechSpeak {
+            path: path.clone(),
+            text: "Mua ngay".to_owned(),
+            model: concat_speech::vits::PIPER_ID.to_owned(),
+            voice: 3100,
+            speed: None,
+        }));
+        assert_eq!(busy.code, ErrorCode::Busy, "{busy}");
+        let busy = beside
+            .read_aloud(
+                &beside_path,
+                vec![Line::script(0.0, "Xin chào")],
+                read_at(1.0),
+            )
+            .expect_err("busy beside");
+        assert_eq!(busy.code, ErrorCode::Busy, "{busy}");
+        assert_eq!(api.running() + beside.running(), 0, "nothing began");
+
+        drop(window);
+        let started = api
+            .read_aloud(&path, vec![Line::script(0.0, "Mua ngay")], read_at(1.0))
+            .expect("the voice is free again");
+        api.finish();
+        let ended = api.job_status(&started.job).expect("known");
+        assert_eq!(ended.state, JobState::Failed, "no model to read with here");
+        assert!(!api.speech.is_busy(), "let go as the reading ended");
+    }
+
+    /// A cancel of a reading raises its own stop flag, never the voice's
+    /// for a read of the window's - which the voice may be busy with while
+    /// the reading waits its turn or lands - and the reading stops before
+    /// its next line, placing nothing.
+    #[test]
+    fn a_reading_s_cancel_never_stops_a_read_of_the_window_s() {
+        let (mut api, scratch, _) = api();
+        let path = project(&mut api, &scratch, "Shared");
+        let (turn, reading, finish) = turn();
+        let (stop, asked) = (Arc::new(AtomicBool::new(false)), Arc::default());
+        let started = api
+            .start_reading(
+                &path,
+                vec![
+                    title_line("c1", 0.0, 2.0, "Một"),
+                    title_line("c2", 2.0, 2.0, "Hai"),
+                ],
+                read_at(1.0),
+                Arc::clone(&stop),
+                stand_in(&asked, Some(turn)),
+            )
+            .expect("begun");
+        reading.recv().expect("the first line is being read");
+        let window = api.speech.lease().expect("the window's read");
+        ok(api.dispatch(Request::SpeechCancel {
+            job: started.job.clone(),
+        }));
+        assert!(stop.load(Ordering::Relaxed), "the reading's own flag");
+        assert!(
+            !window.stop().load(Ordering::Relaxed),
+            "the window reads on"
+        );
+        finish.send(()).expect("the first line is waiting");
+        api.finish();
+        let ended = api.job_status(&started.job).expect("known");
+        assert_eq!(ended.state, JobState::Cancelled, "{ended:?}");
+        assert_eq!(asked.lock().expect("asked").len(), 1, "no second line");
+        let after = view(ok(api.dispatch(Request::ProjectGet { path })));
+        assert!(after.project.media.is_empty(), "nothing placed");
+    }
+
+    /// A reading whose wait ran out is followed with `export.status`, and
+    /// `export.cancel` stops it as `speech.cancel` does.
+    #[test]
+    fn export_cancel_stops_a_reading_as_speech_cancel_does() {
+        let (mut api, scratch, _) = api();
+        let path = project(&mut api, &scratch, "Long");
+        let (turn, reading, finish) = turn();
+        let (stop, asked) = (Arc::new(AtomicBool::new(false)), Arc::default());
+        let started = api
+            .start_reading(
+                &path,
+                vec![
+                    title_line("c1", 0.0, 2.0, "Một"),
+                    title_line("c2", 2.0, 2.0, "Hai"),
+                ],
+                read_at(1.0),
+                Arc::clone(&stop),
+                stand_in(&asked, Some(turn)),
+            )
+            .expect("begun");
+        reading.recv().expect("the first line is being read");
+        ok(api.dispatch(Request::ExportCancel {
+            job: started.job.clone(),
+        }));
+        assert!(stop.load(Ordering::Relaxed));
+        finish.send(()).expect("the first line is waiting");
+        api.finish();
+        let ended = api.job_status(&started.job).expect("known");
+        assert_eq!(ended.state, JobState::Cancelled, "{ended:?}");
+        let gone = err(api.dispatch(Request::ExportCancel { job: started.job }));
+        assert_eq!(gone.code, ErrorCode::NotFound, "{gone}");
+    }
+
+    /// A read is sped up to fit its title no faster than the voice reads:
+    /// near the voice's fastest pace by what is left, the rate each read
+    /// reports being the one it was read at; at the fastest, read once.
+    #[test]
+    fn a_reading_reports_the_rate_its_voice_read_at() {
+        let (mut api, scratch, _) = api();
+        let path = project(&mut api, &scratch, "Quick");
+        let text = "Mua ngay hôm nay giảm giá sốc!";
+        let alone = text.chars().count() as f64 * 0.1;
+        for pace in [1.8_f32, concat_speech::tts::FASTEST] {
+            let asked = Arc::default();
+            let started = api
+                .start_reading(
+                    &path,
+                    vec![title_line("c1", 0.0, 1.0, text)],
+                    read_at(pace),
+                    Arc::default(),
+                    stand_in(&asked, None),
+                )
+                .expect("begun");
+            api.finish();
+            let ended = api.job_status(&started.job).expect("known");
+            assert_eq!(ended.state, JobState::Done, "{ended:?}");
+            let read = &ended.reads[0];
+            let asked = asked.lock().expect("asked").clone();
+            assert!(
+                asked
+                    .iter()
+                    .all(|speed| *speed <= concat_speech::tts::FASTEST + 1e-5),
+                "{asked:?}"
+            );
+            let heard = asked.last().copied().expect("read") / pace;
+            assert!((read.rate - heard).abs() < 1e-5, "{read:?}, {asked:?}");
+            assert!(read.overflow > 0.0, "it runs over even so: {read:?}");
+            if pace < concat_speech::tts::FASTEST {
+                assert_eq!(asked.len(), 2, "{asked:?}");
+                assert!(
+                    read.rate > 1.0 && read.rate < read_aloud::MAX_RATE,
+                    "{read:?}"
+                );
+            } else {
+                assert_eq!(asked, [pace], "read once");
+                assert_eq!(read.rate, 1.0);
+            }
+            let expected = alone / f64::from(pace * read.rate);
+            assert!((read.duration - expected).abs() < 1e-3, "{read:?}");
+        }
+    }
+
+    /// A whole reading of a project of the API's own: each line read to
+    /// fit its title, the voices left to land as the next request runs -
+    /// its files and clips one undo step - and a project closed before its
+    /// reading ended given nothing, then or on any later request.
     #[test]
     fn a_reading_lands_before_the_next_request_as_one_undo_step() {
-        let (mut api, scratch, _) = api();
+        let (mut api, scratch, events) = api();
         let path = project(&mut api, &scratch, "Voiced");
-        let reads = |files: &[(&str, f64)]| Command::PlaceFiles {
-            files: files
-                .iter()
-                .map(|(file, start)| FileCue {
-                    item: sound(file, 1.5),
-                    start: *start,
-                })
-                .collect(),
-        };
-        Landing::Here(Arc::clone(&api.landings), path.clone())
-            .land(reads(&[("/voice/one.wav", 1.0), ("/voice/two.wav", 3.0)]))
-            .expect("left to land");
+        let asked = Arc::default();
+        let started = api
+            .start_reading(
+                &path,
+                vec![
+                    title_line("c1", 1.0, 1.0, "Giá chỉ 199k"),
+                    title_line("c2", 3.0, 2.0, "Mua ngay"),
+                ],
+                read_at(1.0),
+                Arc::default(),
+                stand_in(&asked, None),
+            )
+            .expect("begun");
+        api.finish();
+        assert!(
+            api.open_session(&path)
+                .expect("open")
+                .project()
+                .media
+                .is_empty(),
+            "not until the next request"
+        );
         let landed = view(ok(api.dispatch(Request::ProjectGet { path: path.clone() })));
         assert_eq!(landed.project.media.len(), 2);
         let clips = &landed.project.active().clips;
@@ -3729,21 +4063,63 @@ mod tests {
                 .iter()
                 .all(|clip| clip.kind == concat_project::model::ClipKind::Audio)
         );
+        let speeds = asked.lock().expect("asked").clone();
+        assert_eq!(speeds.len(), 3, "the first title read again: {speeds:?}");
+        assert!((speeds[1] - 1.2).abs() < 1e-5, "{speeds:?}");
+        let ended = api.job_status(&started.job).expect("known");
+        assert_eq!(ended.state, JobState::Done);
+        let clip_ids: Vec<Option<&str>> = ended
+            .reads
+            .iter()
+            .map(|read| read.clip_id.as_deref())
+            .collect();
+        assert_eq!(clip_ids, [Some("c1"), Some("c2")]);
+        assert!(
+            (ended.reads[0].rate - 1.2).abs() < 1e-5,
+            "{:?}",
+            ended.reads
+        );
+        assert_eq!(ended.reads[0].overflow, 0.0, "it fits sped up");
+        assert_eq!(ended.reads[1].rate, 1.0, "it fits as it is");
+        let said = events.lock().expect("events");
+        assert!(said.iter().any(|event| matches!(
+            event,
+            Event::SpeechPlaced { job, reads, .. } if *job == started.job && reads.len() == 2
+        )));
+        drop(said);
         let undone = view(ok(api.dispatch(Request::EditUndo { path: path.clone() })));
         assert!(
             undone.project.media.is_empty() && undone.project.active().clips.is_empty(),
             "one undo takes the files and the clips back"
         );
 
+        let (turn, reading, finish) = turn();
+        let late = api
+            .start_reading(
+                &path,
+                vec![Line::script(0.0, "Xin chào")],
+                read_at(1.0),
+                Arc::default(),
+                stand_in(&asked, Some(turn)),
+            )
+            .expect("begun");
+        reading.recv().expect("the script is being read");
         ok(api.dispatch(Request::ProjectClose {
             path: path.clone(),
             save: false,
         }));
-        Landing::Here(Arc::clone(&api.landings), path.clone())
-            .land(reads(&[("/voice/late.wav", 0.0)]))
-            .expect("left to land");
-        let reopened = view(ok(api.dispatch(Request::ProjectOpen { path })));
-        assert!(reopened.project.media.is_empty(), "nowhere to land");
+        finish.send(()).expect("the reading is waiting");
+        api.finish();
+        assert_eq!(
+            api.job_status(&late.job).expect("known").state,
+            JobState::Done
+        );
+        ok(api.dispatch(Request::ProjectOpen { path: path.clone() }));
+        let later = view(ok(api.dispatch(Request::ProjectGet { path })));
+        assert!(
+            later.project.media.is_empty(),
+            "nowhere to land, then or later"
+        );
     }
 
     /// Freeze splits a picture and holds it in one undo step; reverse and
@@ -4659,10 +5035,12 @@ mod tests {
     }
 
     /// A reading of the project the window lends is asked of the window's
-    /// session, and lands through the window, in its history, as one edit.
+    /// session, and a whole reading lands through the window, from its
+    /// own thread, in the window's history as one edit: nothing is left
+    /// for this API's sessions.
     #[test]
     fn a_reading_of_the_window_s_project_lands_through_the_window() {
-        let (mut api, scratch, _events) = api();
+        let (mut api, scratch, events) = api();
         let (path, _open, window) = handed_to_window(&mut api, &scratch, "Read here", true);
         let refused = err(api.dispatch(Request::SpeechNarrate {
             path: path.clone(),
@@ -4674,19 +5052,41 @@ mod tests {
         }));
         assert_eq!(refused.code, ErrorCode::Failed, "{refused}");
         assert!(refused.message.contains("no Vietnamese voice"), "{refused}");
-        Landing::Window(Arc::clone(&window) as Arc<dyn WindowLink>, path)
-            .land(Command::PlaceFiles {
-                files: vec![FileCue {
-                    item: sound("/voice/one.wav", 1.5),
-                    start: 2.0,
-                }],
-            })
-            .expect("landed");
+
+        let asked = Arc::default();
+        let started = api
+            .start_reading(
+                &path,
+                vec![Line::script(2.0, "Xin chào các bạn")],
+                read_at(1.0),
+                Arc::default(),
+                stand_in(&asked, None),
+            )
+            .expect("begun");
+        api.finish();
         assert_eq!(WindowStandIn::count(&window.edits), 1, "one edit");
-        let session = window.session();
-        assert_eq!(session.project().media.len(), 1);
-        assert_eq!(session.project().active().clips[0].start, 2.0);
-        assert!(session.can_undo());
+        {
+            let session = window.session();
+            assert_eq!(session.project().media.len(), 1);
+            let clip = &session.project().active().clips[0];
+            assert_eq!(clip.start, 2.0);
+            assert_eq!(clip.kind, concat_project::model::ClipKind::Audio);
+            assert!(session.can_undo());
+        }
+        assert!(
+            api.landings.lock().expect("landings").is_empty(),
+            "nothing left to land here"
+        );
+        let ended = api.job_status(&started.job).expect("known");
+        assert_eq!(ended.state, JobState::Done, "{ended:?}");
+        assert_eq!(
+            (ended.reads[0].clip_id.as_deref(), ended.reads[0].start),
+            (None, 2.0)
+        );
+        assert!(events.lock().expect("events").iter().any(|event| matches!(
+            event,
+            Event::SpeechPlaced { job, .. } if *job == started.job
+        )));
     }
 
     #[test]

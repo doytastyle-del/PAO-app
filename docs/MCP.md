@@ -67,7 +67,7 @@ Tools are named for what they do, and their argument schemas are generated from 
 | Editing | `clip_add`, `clips_add_sequence`, `clip_trim`, `clips_split`, `clips_move`, `clips_move_to_new_lane`, `clips_remove`, `clip_update`, `clip_transform`, `clip_speed`, `clip_frame`, `track_add`, `timeline_linkage` |
 | Picture | `clip_masks`, `mask_key_set`, `clip_stabilize`, `timeline_background` |
 | Titles and captions | `title_add`, `shapes_list` (the Stickers cards and the style each places), `title_style_words` (some words in another colour, weight, size...), `title_clear_word_styles`, `captions_add` (on a caption lane of their own; restyle them all with `edit_apply` and `setCaptionLook`) |
-| Voices | `titles_read_aloud` (titles or captions read aloud where they stand, each sped up to fit, up to 1.3 times), `voiceover_add` (a script read aloud at a time); both read in the Vietnamese voice when one is installed, and wait for the reading with progress |
+| Voices | `titles_read_aloud` (titles or captions read aloud where they stand, each sped up to fit, up to 1.3 times), `voiceover_add` (a script read aloud at a time); both read in the Vietnamese voice when one is installed, and wait for the reading with progress; one still reading when the wait is up is followed with `export_wait` and stopped with `export_cancel` |
 | Keyframes and effects | `keyframe_set`, `keyframe_clear`, `effects_list`, `effect_layer_add`, `effect_key_set` |
 | Anything else | `edit_apply` (any edit command, or a batch of them as one undo step), `edit_undo`, `edit_redo` |
 | Templates | `template_list`, `template_instantiate` |

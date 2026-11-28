@@ -210,7 +210,8 @@ pub enum Request {
         spec: ExportSpec,
     },
     /// Stops a running export at its next frame. The job then ends with
-    /// [`Event::ExportFailed`] carrying [`ErrorCode::Cancelled`].
+    /// [`Event::ExportFailed`] carrying [`ErrorCode::Cancelled`]. A reading
+    /// is stopped as [`Request::SpeechCancel`] stops it.
     #[serde(rename = "export.cancel")]
     ExportCancel {
         /// The job [`Started`] named.
@@ -434,7 +435,9 @@ pub enum Request {
         speed: Option<f32>,
     },
     /// Stops the running reading. Its job then ends with
-    /// [`Event::SpeechFailed`] carrying [`ErrorCode::Cancelled`].
+    /// [`Event::SpeechFailed`] carrying [`ErrorCode::Cancelled`] - unless
+    /// it was already placing its voices, which land all the same, ending
+    /// it with [`Event::SpeechPlaced`].
     #[serde(rename = "speech.cancel")]
     SpeechCancel {
         /// The job [`Started`] named.

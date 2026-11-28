@@ -5,15 +5,19 @@
 //! words begin, as one undo step.
 //!
 //! The reads run one after another on the project's background lane, in
-//! the voice the Speech sheet has chosen. A read longer than its title is
-//! read again faster, up to [`MAX_RATE`] times the sheet's pace, by a
-//! voice that honours a pace (Chatterbox reads at its own); longer still,
-//! it runs over and the notice says how many did. Nothing lands until
-//! every read is done: a run stopped or failed part-way changes nothing.
+//! the voice the Speech sheet has chosen, which they hold from the first
+//! to the last: an agent's reading through the API's servers, sharing the
+//! voice, neither begins between two of them nor is cut into. A read
+//! longer than its title is read again faster, up to
+//! [`MAX_RATE`](concat_host::read_aloud::MAX_RATE) times the sheet's pace
+//! and no faster than the voice reads, by a voice that honours a pace
+//! (Chatterbox reads at its own); longer still, it runs over and the
+//! notice says how many did. Nothing lands until every read is done: a
+//! run stopped or failed part-way changes nothing.
 
 use concat_core::Halt;
 use concat_host::media::{self, MediaSummary};
-use concat_host::read_aloud::{MAX_RATE, lines_of, read_to_fit};
+use concat_host::read_aloud::{lines_of, max_rate, read_to_fit};
 use concat_project::commands::FileCue;
 use concat_project::model::MediaOrigin;
 
@@ -56,8 +60,21 @@ impl Studio {
         // A pace the voice honours: Chatterbox reads at its own.
         let paced =
             concat_speech::tts::family_of(&model_id) != concat_speech::tts::Family::Chatterbox;
+        let most = if paced {
+            max_rate(pace, concat_speech::tts::FASTEST)
+        } else {
+            1.0
+        };
+        // The voice, held from now until the last title is read - its wait
+        // for a turn on the lane included - so no other read slips in.
+        let held = match self.host.speech.lease() {
+            Ok(lease) => lease,
+            Err(busy) => {
+                self.notify(&tf("readAloud.failed", &[&busy]), true);
+                return;
+            }
+        };
         let dirs = self.host.dirs.clone();
-        let speech = std::sync::Arc::clone(&self.host.speech);
         let count = lines.len();
         self.read_aloud_busy = true;
         self.notify(&tf("readAloud.started", &[&count]), false);
@@ -73,11 +90,11 @@ impl Studio {
                         speed,
                         project: project.clone(),
                     };
-                    speech.speak(&dirs, &request, |_| {})
+                    held.speak(&dirs, &request, |_| {})
                 };
                 let mut reads = Vec::with_capacity(lines.len());
                 for line in &lines {
-                    let read = read_to_fit(line, if paced { MAX_RATE } else { 1.0 }, |rate| {
+                    let read = read_to_fit(line, most, |rate| {
                         let spoken = speak(&line.text, pace * rate)?;
                         let seconds = spoken.duration;
                         Ok::<_, Halt>((spoken, seconds))
