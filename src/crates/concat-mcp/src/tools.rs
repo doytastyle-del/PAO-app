@@ -416,6 +416,13 @@ pub fn catalogue() -> Vec<Tool> {
         )
         .destroying(),
         command(
+            "clip_animate",
+            "Animate a clip",
+            "Gives a video, picture, title or shape a ready-made move, as the window's Animate tab does: `slot` \"in\" is how it comes on, \"out\" how it goes off, \"loop\" what it does all along, under both. Moves are named for the way they go: slide-left comes on from the right and goes off to the left; zoom-in grows, zoom-out shrinks. A move replaces the one on its slot; an in and an out longer than the clip share it. Other moves and keyframes stay; `timeline_read` lists each clip's `motion`.",
+            "setClipMotion",
+        )
+        .idempotent(),
+        command(
             "effect_layer_add",
             "Add an effect layer",
             "Places an effect or look as a layer over the timeline: from `start` for `duration` seconds (5 s when absent), it treats everything beneath it. `effectId` is a package id from `effects_list`; the layer's opacity (via `clip_update`) is how strongly it applies. To put an effect on one clip instead, set that clip's `videoEffects` with `clip_update`. With `sound: true` and an \"audio\" package it is a sound layer (kind \"soundLayer\"): its chain, in the clip's `filters`, treats the mix of everything audible for its span, its opacity the wet/dry and its fades the ramps.",
@@ -1102,6 +1109,10 @@ mod tests {
                 json!({ "path": "/tmp/Cut", "clipId": "c1", "property": "opacity", "at": 1.0 }),
             ),
             (
+                "clip_animate",
+                json!({ "path": "/tmp/Cut", "clipId": "c1", "slot": "in", "kind": "slide-up", "seconds": 0.4 }),
+            ),
+            (
                 "effect_layer_add",
                 json!({ "path": "/tmp/Cut", "start": 0.0, "duration": 2.0, "effectId": "concat.warm", "name": "Warm", "trackId": null }),
             ),
@@ -1283,6 +1294,28 @@ mod tests {
             *seen.borrow(),
             vec![(50.0, 100.0), (60.0, 100.0), (99.9, 100.0), (100.0, 100.0)]
         );
+    }
+
+    /// `kind: null` takes a move off and no `kind` keeps it to retime it:
+    /// the schema lets both through and the command reads them apart, so
+    /// an agent can do either.
+    #[test]
+    fn clip_animate_tells_a_move_taken_off_from_one_retimed() {
+        let toolbox = Toolbox::new();
+        let (_, schema) = toolbox.find("clip_animate").expect("a tool");
+        let read = |arguments: Value| {
+            check(schema, &arguments, schema, "clip_animate").unwrap_or_else(|why| panic!("{why}"));
+            let built = edit("setClipMotion", arguments).expect("reads");
+            serde_json::to_value(built).expect("writes")["command"].clone()
+        };
+        let off = read(json!({ "path": "/p", "clipId": "c1", "slot": "loop", "kind": null }));
+        assert_eq!(off.get("kind"), Some(&Value::Null));
+        let retimed = read(json!({ "path": "/p", "clipId": "c1", "slot": "in", "seconds": 1.2 }));
+        assert_eq!(retimed.get("kind"), None);
+        assert_eq!(retimed["seconds"], json!(1.2));
+        let nowhere = json!({ "path": "/p", "clipId": "c1", "slot": "middle", "kind": "pop" });
+        assert!(check(schema, &nowhere, schema, "clip_animate").is_err());
+        assert!(edit("setClipMotion", nowhere).is_err());
     }
 
     #[test]
