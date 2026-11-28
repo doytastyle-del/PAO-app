@@ -385,9 +385,7 @@ impl Studio {
         if commands.is_empty() {
             return;
         }
-        if let Some(look) = lane_look_follows(&ids, self.timeline(), echo.active()) {
-            commands.push(look);
-        }
+        commands.extend(lane_looks_follow(&ids, self.timeline(), echo.active()));
         // One undo step per gesture, not per pointer move: a commit that
         // changes the same things on the same clips as the last, within a
         // moment of it, folds into the last one's step. The editor does the
@@ -411,42 +409,68 @@ impl Studio {
     }
 }
 
-/// The caption lane's look following a restyle of its captions - the batch
-/// `style_targets` made of the lane, or a lane's one caption - from the
-/// timeline as it stands (`before`) to the echo's (`after`). The look takes
-/// the restyled caption's style, so the lane keeps one look, captions laid
-/// on it later take this one, and `SetCaptionLook` suits the highlight's
-/// colours and the sales words picked out to it again. None when the style
-/// did not change, or when the edit is one caption of several.
-fn lane_look_follows(ids: &[String], before: &Timeline, after: &Timeline) -> Option<Command> {
-    let first = ids.first()?;
-    let clip = after.clip(first)?;
-    let style = clip.text.as_ref()?;
-    let look = before.track(&clip.track_id)?.captions.as_ref()?;
-    let alone = ids.len() == 1
-        && before
+/// The caption lanes' looks following a restyle of their captions, from
+/// the timeline as it stands (`before`) to the echo's (`after`). A lane is
+/// restyled as a whole when every caption on it is among `ids` - the batch
+/// `style_targets` makes of a lane, a lane's one caption, or a selection
+/// that holds them all - and then its look takes the style of its first
+/// caption in `ids`, so the lane keeps one look, captions laid on it later
+/// take this one, and `SetCaptionLook` suits the highlight's colours and
+/// the sales words picked out to it again. SetCaptionLook puts every
+/// caption of the lane at the look's height: a lane's one caption stays
+/// where it was put. Nothing for a lane only partly among `ids`, or whose
+/// style did not change.
+fn lane_looks_follow(ids: &[String], before: &Timeline, after: &Timeline) -> Vec<Command> {
+    let mut lanes: Vec<&str> = Vec::new();
+    let mut commands = Vec::new();
+    for id in ids {
+        let Some(clip) = after.clip(id) else {
+            continue;
+        };
+        if lanes.contains(&clip.track_id.as_str()) {
+            continue;
+        }
+        lanes.push(&clip.track_id);
+        let (Some(style), Some(look)) = (
+            clip.text.as_ref(),
+            before
+                .track(&clip.track_id)
+                .and_then(|track| track.captions.as_ref()),
+        ) else {
+            continue;
+        };
+        let on_lane: Vec<&str> = before
             .clips
             .iter()
             .filter(|other| other.track_id == clip.track_id && other.kind == model::ClipKind::Text)
-            .count()
-            == 1;
-    if ids.len() < 2 && !alone {
-        return None;
+            .map(|other| other.id.as_str())
+            .collect();
+        if !on_lane
+            .iter()
+            .all(|caption| ids.iter().any(|id| id == caption))
+        {
+            continue;
+        }
+        let next = model::CaptionLook {
+            style: TextStyle {
+                content: String::new(),
+                runs: Vec::new(),
+                ..style.clone()
+            },
+            offset_y: if on_lane.len() == 1 {
+                clip.offset_y
+            } else {
+                look.offset_y
+            },
+        };
+        if next.style != look.style {
+            commands.push(Command::SetCaptionLook {
+                track_id: clip.track_id.clone(),
+                look: Some(next),
+            });
+        }
     }
-    let next = model::CaptionLook {
-        style: TextStyle {
-            content: String::new(),
-            runs: Vec::new(),
-            ..style.clone()
-        },
-        // SetCaptionLook puts every caption of the lane at the look's
-        // height: a lane's one caption stays where it was put.
-        offset_y: if alone { clip.offset_y } else { look.offset_y },
-    };
-    (next.style != look.style).then(|| Command::SetCaptionLook {
-        track_id: clip.track_id.clone(),
-        look: Some(next),
-    })
+    commands
 }
 
 #[cfg(test)]
@@ -512,14 +536,17 @@ mod tests {
         let (before, lane_id) = lane(&["Giảm giá 50% hôm nay"]);
         let only = captions_on(&before, &lane_id).remove(0);
         let after = restyled(&before, &only, "#ffd60a", 0.12);
-        let Some(Command::SetCaptionLook {
-            track_id,
-            look: Some(look),
-        }) = lane_look_follows(std::slice::from_ref(&only), &before, &after)
+        let followed = lane_looks_follow(std::slice::from_ref(&only), &before, &after);
+        let [
+            Command::SetCaptionLook {
+                track_id,
+                look: Some(look),
+            },
+        ] = followed.as_slice()
         else {
             panic!("the lane's look does not follow");
         };
-        assert_eq!(track_id, lane_id);
+        assert_eq!(*track_id, lane_id);
         assert_eq!(look.style.color, "#ffd60a");
         assert!((look.offset_y - 0.12).abs() < 1e-9, "the caption stays put");
         assert!(look.style.content.is_empty() && look.style.runs.is_empty());
@@ -532,23 +559,86 @@ mod tests {
         let (before, lane_id) = lane(&["Giảm giá", "mua ngay"]);
         let ids = captions_on(&before, &lane_id);
         let after = restyled(&before, &ids[0], "#ffd60a", 0.12);
-        assert!(lane_look_follows(&ids[..1], &before, &after).is_none());
+        assert!(lane_looks_follow(&ids[..1], &before, &after).is_empty());
         let after = restyled(&after, &ids[1], "#ffd60a", 0.12);
         let lane_height = before
             .track(&lane_id)
             .and_then(|track| track.captions.as_ref())
             .expect("a look")
             .offset_y;
-        let Some(Command::SetCaptionLook {
-            look: Some(look), ..
-        }) = lane_look_follows(&ids, &before, &after)
+        let followed = lane_looks_follow(&ids, &before, &after);
+        let [
+            Command::SetCaptionLook {
+                look: Some(look), ..
+            },
+        ] = followed.as_slice()
         else {
             panic!("the lane's look does not follow its batch");
         };
         assert!((look.offset_y - lane_height).abs() < 1e-9);
         assert!(
-            lane_look_follows(&ids, &before, &before).is_none(),
+            lane_looks_follow(&ids, &before, &before).is_empty(),
             "nothing changed"
         );
+    }
+
+    /// Captions of two lanes of one caption each, selected together and
+    /// restyled: each lane takes the look, each caption staying where it
+    /// was put; a lane only partly selected keeps its own.
+    #[test]
+    fn lanes_restyled_together_each_follow_where_whole() {
+        let mut editor = concat_project::Editor::new();
+        let look = (
+            concat_host::captions::CAPTION_OFFSETS[0],
+            concat_host::captions::CAPTION_SIZES[1],
+        );
+        for texts in [
+            vec!["Giảm giá"],
+            vec!["mua ngay"],
+            vec!["Hôm nay", "chỉ 199k"],
+        ] {
+            let cues = texts
+                .iter()
+                .map(|text| CaptionCue {
+                    start: 0.0,
+                    duration: 1.0,
+                    text: (*text).to_owned(),
+                    effects: Vec::new(),
+                    runs: Vec::new(),
+                })
+                .collect();
+            let place = concat_host::captions::place_captions(cues, look, None).expect("words");
+            editor.apply(place).expect("placed");
+        }
+        let before = editor.project().active().clone();
+        let lanes: Vec<String> = before
+            .tracks
+            .iter()
+            .filter(|track| track.captions.is_some())
+            .map(|track| track.id.clone())
+            .collect();
+        assert_eq!(lanes.len(), 3, "a lane a placing");
+        let first = captions_on(&before, &lanes[0]).remove(0);
+        let second = captions_on(&before, &lanes[1]).remove(0);
+        let partly = captions_on(&before, &lanes[2]).remove(0);
+        let after = restyled(&before, &first, "#ffd60a", -0.3);
+        let after = restyled(&after, &second, "#ffd60a", 0.2);
+        let after = restyled(&after, &partly, "#ffd60a", 0.25);
+        let ids = [first, second, partly];
+        let followed: Vec<(String, f64)> = lane_looks_follow(&ids, &before, &after)
+            .into_iter()
+            .filter_map(|command| match command {
+                Command::SetCaptionLook {
+                    track_id,
+                    look: Some(look),
+                } => Some((track_id, look.offset_y)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(followed.len(), 2, "{followed:?}");
+        assert_eq!(followed[0].0, lanes[0]);
+        assert!((followed[0].1 + 0.3).abs() < 1e-9);
+        assert_eq!(followed[1].0, lanes[1]);
+        assert!((followed[1].1 - 0.2).abs() < 1e-9);
     }
 }
