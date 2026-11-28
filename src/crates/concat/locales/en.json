@@ -2,6 +2,12 @@
   "_": {
     "name": "English"
   },
+  "animation.animating": "Animating a clip",
+  "animation.fadeIn": "Fade In",
+  "animation.none": "None",
+  "animation.slideFromLeft": "From Left",
+  "animation.slideFromRight": "From Right",
+  "animation.spinIn": "Spin In",
   "assistant.authFailed": "Could not check Claude Code's sign-in",
   "assistant.authFailedHint": "PAO could not ask Claude Code whether it is signed in. Check that Claude Code opens in Terminal, or set where it is in Settings › Automation, then try again.",
   "assistant.badPath": "The Claude Code path in Settings cannot be used",
