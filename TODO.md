@@ -39,7 +39,8 @@
 - Phụ đề do Trợ lý đặt dùng kiểu chữ phụ đề mặc định, không theo kiểu đang chọn trong bảng Phụ đề (API không đọc được tuỳ chọn của cửa sổ); Trợ lý đổi kiểu cả làn được bằng `setCaptionLook`.
 - Trợ lý lồng tiếng khi máy chỉ có giọng tiếng Anh thì vẫn đọc bằng giọng đó; kết quả không ghi giọng nào đã đọc.
 - Phụ đề rất dài kiểu Từng từ làm các câu trả lời `timeline_read` của Trợ lý dài theo.
-- Mẫu có sẵn, canh khung theo người, vùng an toàn mới kiểm bằng test và qua MCP; chưa có người bấm thử trong cửa sổ.
+- Mẫu có sẵn, canh khung theo người, phụ đề từ giọng nói và lồng tiếng đã chạy thật qua MCP trên bản cài (kèm Whisper large-v3-turbo và giọng Piper thật); các nút trong cửa sổ và vùng an toàn chưa có người bấm thử.
+- Dừng giữa chừng: một lượt tải model đang treo mạng chỉ nhận lệnh dừng sau 30 giây chờ đọc; bước ghép cuối của việc đảo ngược clip không dừng giữa chừng được.
 
 **Hoãn:** cập nhật lên upstream sau 0.2.12. Upstream đã thay mô hình dự án bằng `concat-doc`, nên phải chuyển live mode và Trợ lý sang mô hình mới. Việc này làm thành một đợt riêng.
 
