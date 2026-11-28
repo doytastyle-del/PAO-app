@@ -34,7 +34,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use concat_core::{Frame, FrameRate, Halt, Rational};
-use concat_media::audio::{AudioClip, mix_to_file_until, mux};
+use concat_media::audio::{AudioClip, mix_to_file_until, mux_until};
 use concat_media::{
     DecodeOptions, Decoder, EncodeOptions, Encoder, FrameSink, FrameSource, RateMode, VideoCodec,
 };
@@ -207,8 +207,9 @@ fn land(partial: &Path, target: &Path, written: Result<(), Halt>) -> Result<(), 
 
 /// The span's sound, backwards, into `partial`: the mixer's graph with
 /// `areverse` on it, stopped by `job`'s flag. `areverse` holds the whole
-/// span before it gives a sample back, so a stop is heard once the span
-/// has been read in; the mixer then takes away what it had of `partial`.
+/// span before it gives a sample back; the mixer asks the flag as it reads
+/// the span in as well as as it writes, and takes away what it had of
+/// `partial` once stopped.
 fn reversed_sound(
     request: &ReverseRequest,
     job: &crate::jobs::Job,
@@ -344,8 +345,12 @@ fn footage(
     }
     let partial_audio = request.target.with_extension("part.m4a");
     let partial_muxed = request.target.with_extension("muxed.part.mp4");
-    let muxed = reversed_sound(request, job, &partial_audio)
-        .and_then(|()| mux(&partial_video, &partial_audio, &partial_muxed).map_err(Halt::from));
+    let muxed = reversed_sound(request, job, &partial_audio).and_then(|()| {
+        mux_until(&partial_video, &partial_audio, &partial_muxed, &|| {
+            job.cancelled()
+        })
+        .map_err(Halt::from)
+    });
     let _ = std::fs::remove_file(&partial_video);
     let _ = std::fs::remove_file(&partial_audio);
     land(&partial_muxed, &request.target, muxed)?;

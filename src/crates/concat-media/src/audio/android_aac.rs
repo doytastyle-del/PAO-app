@@ -293,6 +293,7 @@ pub(super) fn mix(
         "s16",
         Some(FRAME as u32),
         destination,
+        cancelled,
         |mixed| {
             if cancelled() {
                 return Err(Error::Cancelled);

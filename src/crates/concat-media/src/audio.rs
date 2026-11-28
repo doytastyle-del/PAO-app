@@ -1056,6 +1056,7 @@ fn mix_into(
         mix_format.name(),
         Some(frame_size),
         destination,
+        cancelled,
         |mixed| {
             if cancelled() {
                 return Err(Error::Cancelled);
@@ -1114,6 +1115,7 @@ pub fn mix_pcm(
         "s16",
         None,
         Path::new("the mix"),
+        &|| false,
         |mixed| {
             // Packed: one plane, two channels of two bytes a sample. The
             // plane can be padded past the samples, so it is cut to them.
@@ -1127,7 +1129,9 @@ pub fn mix_pcm(
 /// Opens the clips heard inside `window`, builds their graph and runs it,
 /// handing `take` every frame of the mix in `format` (stereo, at
 /// [`MIX_RATE`]) until the window's length has been taken. `frame_size`,
-/// when given, is what each frame is cut to - an encoder's frame.
+/// when given, is what each frame is cut to - an encoder's frame. Once
+/// `cancelled` says yes, asked as the inputs are fed, it ends with
+/// [`Error::Cancelled`].
 fn run_mix(
     clips: &[AudioClip],
     buses: &[AudioBus],
@@ -1135,6 +1139,7 @@ fn run_mix(
     format: &str,
     frame_size: Option<u32>,
     destination: &Path,
+    cancelled: &dyn Fn() -> bool,
     mut take: impl FnMut(&mut Audio) -> Result<()>,
 ) -> Result<()> {
     let (from, to) = window;
@@ -1338,6 +1343,12 @@ fn run_mix(
             .map_err(|error| ffi::fail("filter", &inputs[index].path, error))?;
     }
     'mix: loop {
+        // Asked between pushes as well as by `take`: a filter that holds
+        // all of its input before it gives a sample back - `areverse` - has
+        // the mix read the whole window in with nothing coming out.
+        if cancelled() {
+            return Err(Error::Cancelled);
+        }
         // Pull everything the sink has.
         loop {
             let mut mixed = Audio::empty();
@@ -1427,6 +1438,28 @@ fn run_mix(
 /// asked, and a second pass would cost time and a generation of quality.
 /// The result ends with the shorter of the two.
 pub fn mux(video: &Path, audio: &Path, output: &Path) -> Result<()> {
+    mux_until(video, audio, output, &|| false)
+}
+
+/// [`mux`] that stops when told to: `cancelled` is asked at every packet,
+/// and once it says yes the join ends with [`Error::Cancelled`] and what
+/// it had written of `output` is removed. Only the trailer, written once
+/// the last packet is in, is not stopped part-way.
+pub fn mux_until(
+    video: &Path,
+    audio: &Path,
+    output: &Path,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<()> {
+    let joined = join(video, audio, output, cancelled);
+    if matches!(joined, Err(Error::Cancelled)) {
+        let _ = std::fs::remove_file(output);
+    }
+    joined
+}
+
+/// The body of [`mux_until`], which takes away a stopped join's file.
+fn join(video: &Path, audio: &Path, output: &Path, cancelled: &dyn Fn() -> bool) -> Result<()> {
     ffi::init();
     let video_in = ffmpeg::format::input(video).map_err(|error| ffi::fail("open", video, error))?;
     let audio_in = ffmpeg::format::input(audio).map_err(|error| ffi::fail("open", audio, error))?;
@@ -1533,6 +1566,9 @@ pub fn mux(video: &Path, audio: &Path, output: &Path) -> Result<()> {
             && feeds[pick].shown().is_some_and(|shown| shown >= cutoff)
         {
             break;
+        }
+        if cancelled() {
+            return Err(Error::Cancelled);
         }
         feeds[pick].write(&mut out, output)?;
     }
@@ -2050,6 +2086,89 @@ mod tests {
             "the sound is there too, not {} packets",
             counts[1]
         );
+    }
+
+    /// A join told to stop ends as cancelled and leaves no file behind,
+    /// whether it is told before the first packet or part-way through.
+    #[test]
+    fn a_join_told_to_stop_ends_cancelled_and_leaves_no_file() {
+        use crate::{EncodeOptions, Encoder, FrameSink};
+        use concat_core::frame::Frame;
+        use concat_core::time::FrameRate;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let dir = std::env::temp_dir();
+        let id = std::process::id();
+        let video = dir.join(format!("concat-mux-stop-{id}-picture.mp4"));
+        let audio = dir.join(format!("concat-mux-stop-{id}-sound.m4a"));
+        let output = dir.join(format!("concat-mux-stop-{id}-joined.mp4"));
+        let options = EncodeOptions {
+            preset: "ultrafast".to_owned(),
+            ..EncodeOptions::default()
+        };
+        let mut encoder = Encoder::create(&video, 64, 64, FrameRate::THIRTY, &options)
+            .expect("the linked FFmpeg encodes h264");
+        let frame = Frame::black(64, 64);
+        for _ in 0..60 {
+            encoder.write_frame(&frame).expect("writes");
+        }
+        encoder.finish().expect("finishes");
+        silent_aac(&audio, 2.0);
+
+        let at_once = mux_until(&video, &audio, &output, &|| true);
+        let gone_at_once = !output.exists();
+        let asked = AtomicUsize::new(0);
+        let part_way = mux_until(&video, &audio, &output, &|| {
+            asked.fetch_add(1, Ordering::SeqCst) >= 20
+        });
+        let gone_part_way = !output.exists();
+        let whole = mux_until(&video, &audio, &output, &|| false);
+        let counts = packets_of(&output);
+        let _ = std::fs::remove_file(&video);
+        let _ = std::fs::remove_file(&audio);
+        let _ = std::fs::remove_file(&output);
+
+        assert!(matches!(at_once, Err(Error::Cancelled)), "{at_once:?}");
+        assert!(gone_at_once, "nothing left of a join stopped at once");
+        assert!(matches!(part_way, Err(Error::Cancelled)), "{part_way:?}");
+        assert!(gone_part_way, "nothing left of a join stopped part-way");
+        assert_eq!(asked.load(Ordering::SeqCst), 21, "asked at every packet");
+        whole.expect("joins when not told to stop");
+        assert_eq!(counts[0], 60, "every picture packet");
+    }
+
+    /// A mix told to stop stops as its inputs are read in, before a frame
+    /// comes out: `areverse` gives nothing back until it holds the whole
+    /// window, which was read in to its end before a stop was heard. The
+    /// stop comes after the first look, once the reading in has begun, so
+    /// only a look between the pushes can hear it.
+    #[test]
+    fn a_mix_told_to_stop_stops_while_its_inputs_are_read_in() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let source =
+            std::env::temp_dir().join(format!("concat-mix-stop-{}.wav", std::process::id()));
+        tone_wav(&source, 2.0);
+        let mut backwards = clip(source.to_str().expect("a path"));
+        backwards.filter_chain = "areverse".to_owned();
+        let asked = AtomicUsize::new(0);
+        let mut taken = 0;
+        let stopped = run_mix(
+            &[backwards],
+            &[],
+            (0.0, 2.0),
+            "fltp",
+            Some(1024),
+            &source,
+            &|| asked.fetch_add(1, Ordering::SeqCst) >= 1,
+            |_| {
+                taken += 1;
+                Ok(())
+            },
+        );
+        let _ = std::fs::remove_file(&source);
+        assert!(matches!(stopped, Err(Error::Cancelled)), "{stopped:?}");
+        assert_eq!(asked.load(Ordering::SeqCst), 2, "heard at the second look");
+        assert_eq!(taken, 0, "no frame came out");
     }
 
     /// The export's mix keeps a file's sound with its picture whichever
