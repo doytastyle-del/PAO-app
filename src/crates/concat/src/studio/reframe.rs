@@ -27,6 +27,8 @@ use crate::i18n::{t, tf};
 /// Where the person was through the clip, for the clip as it was asked.
 pub(crate) struct Looked {
     asked: Shot,
+    /// The timeline the clip was asked on, the one showing then.
+    timeline: String,
     /// Seconds into the clip, each with the person's centre across the
     /// picture or none.
     looks: Result<Vec<(f64, Option<f64>)>, Halt>,
@@ -51,6 +53,7 @@ impl Studio {
             }
         };
         let cutouts = Arc::clone(&self.host.cutouts);
+        let timeline = self.project().active_timeline_id.clone();
         let epoch = crate::host::project_epoch();
         self.reframe_busy = true;
         self.notify(&t("reframe.looking"), false);
@@ -71,7 +74,11 @@ impl Studio {
                         }
                     })
                 });
-                Looked { asked: shot, looks }
+                Looked {
+                    asked: shot,
+                    timeline,
+                    looks,
+                }
             },
             |studio, _, _, looked: Looked| studio.reframe_looked(looked),
         );
@@ -91,7 +98,20 @@ impl Studio {
         };
         let now = match reframe::shot(self.project(), &id) {
             Ok(now) if now.same_footage(&looked.asked) => now,
-            Err(Refusal::Missing) => return,
+            Err(Refusal::Missing) => {
+                // Not on the timeline showing: another tab was opened while
+                // it looked, and an edit lands only on the one on screen.
+                // A clip gone from the project is let go without a word.
+                let project = self.project();
+                let elsewhere = project.active_timeline_id != looked.timeline
+                    && project.timelines.iter().any(|timeline| {
+                        timeline.id == looked.timeline && timeline.clip(&id).is_some()
+                    });
+                if elsewhere {
+                    self.notify(&t("reframe.otherTimeline"), true);
+                }
+                return;
+            }
             Ok(_) | Err(_) => {
                 self.notify(&t("reframe.clipChanged"), true);
                 return;

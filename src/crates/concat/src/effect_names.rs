@@ -137,11 +137,14 @@ pub fn folded(text: &str) -> String {
 /// in `shown` alone: "mờ" finds "Làm mờ" and not "một", "đen" finds "Đen
 /// trắng" and not a lamp's "đèn". The one difference let through is where
 /// a tone sits on an open oa, oe or uy, written either way (see
-/// [`tones_placed`]). Typed without marks - or with marks that come as
-/// characters of their own after their letters, as some keyboards send
-/// them - a query is [`folded`] and looked for in `shown` folded the same
-/// way, and at the start of a word of `english`: "mo" finds "Làm mờ" and
-/// "blur" finds "Gaussian Blur", but "den" does not find "Golden Hour". A
+/// [`tones_placed`]). A tone, hat, horn or breve sent as a character of
+/// its own after a Vietnamese vowel, as some keyboards send them, is first
+/// put back on the vowel ([`composed`]), and the query is then one typed
+/// with marks. Only a query left with no marked letter - typed without
+/// marks, or with marks that cannot be placed - is [`folded`] and looked
+/// for in `shown` folded the same way, and at the start of a word of
+/// `english`: "mo" finds "Làm mờ" and "blur" finds "Gaussian Blur", but
+/// "den" does not find "Golden Hour". A
 /// Vietnamese window shows no English, and a card found by letters hidden
 /// inside a word of it is found for no reason anyone can see; for that
 /// the manifest's description is not searched at all.
