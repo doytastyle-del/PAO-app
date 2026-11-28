@@ -1,0 +1,23 @@
+id = "pao.label-live"
+name = "Live"
+language = "Vietnamese"
+order = 84
+salesLabel = true
+offsetY = -0.36
+sample = "LIVE"
+
+# On air: a dot and LIVE in white Be Vietnam Pro Black on a red plate, at
+# the top of the frame.
+[style]
+content = "• LIVE"
+fontFamily = "Be Vietnam Pro"
+fontWeight = 900
+fontSize = 0.055
+textCase = "upper"
+color = "#ffffff"
+background = "#ff1f3d"
+backgroundRadius = 0.008
+backgroundPaddingX = 0.018
+backgroundPaddingY = 0.004
+tracking = 0.003
+shadow = false

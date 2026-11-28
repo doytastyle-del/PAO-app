@@ -1,0 +1,30 @@
+id = "pao.label-price-cut"
+name = "Giá gạch"
+language = "Vietnamese"
+order = 75
+salesLabel = true
+sample = "99K"
+
+# The new price big and yellow on a red plate, the old one before it
+# small, white and struck through: Anton, figures that stay narrow at
+# any size. Its card shows the new price, so it is not taken for the
+# price tag's beside it.
+[style]
+content = "199K 99K"
+fontFamily = "Anton"
+fontWeight = 400
+fontSize = 0.1
+textCase = "upper"
+color = "#ffd400"
+background = "#e8112d"
+backgroundRadius = 0.012
+backgroundPaddingX = 0.032
+backgroundPaddingY = 0.0
+shadow = false
+
+[[style.runs]]
+start = 0
+end = 4
+color = "#ffffff"
+strikethrough = true
+fontScale = 0.6

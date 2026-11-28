@@ -1,0 +1,20 @@
+id = "pao.label-new"
+name = "Hàng mới"
+language = "Vietnamese"
+order = 79
+salesLabel = true
+sample = "MỚI"
+
+# Just in: white Paytone One on a round blue badge.
+[style]
+content = "MỚI"
+fontFamily = "Paytone One"
+fontWeight = 400
+fontSize = 0.08
+textCase = "upper"
+color = "#ffffff"
+background = "#1463ff"
+backgroundRadius = 0.08
+backgroundPaddingX = 0.045
+backgroundPaddingY = 0.006
+shadow = false

@@ -1,0 +1,19 @@
+id = "pao.label-hot"
+name = "Hot"
+language = "Vietnamese"
+order = 78
+salesLabel = true
+sample = "HOT"
+
+# Hot property: round, heavy Paytone One in flame red inside a yellow
+# outline, spaced a little.
+[style]
+content = "HOT"
+fontFamily = "Paytone One"
+fontWeight = 400
+fontSize = 0.14
+textCase = "upper"
+color = "#ff3b1f"
+strokeWidth = 0.016
+strokeColor = "#ffd400"
+tracking = 0.004

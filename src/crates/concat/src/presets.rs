@@ -509,6 +509,58 @@ mod tests {
         );
     }
 
+    /// The sales labels have a shelf of their own, in the order a seller
+    /// reaches for them: every `pao.label-` preset is on it and no other
+    /// is, and the Vietnamese shelf keeps its own looks. Each label is
+    /// Vietnamese, which holds its face to every Vietnamese letter in the
+    /// test above.
+    #[test]
+    fn the_sales_labels_have_a_shelf_of_their_own() {
+        let presets = builtin();
+        let labels: Vec<&TextPreset> = presets
+            .iter()
+            .filter(|preset| preset.shelf() == Shelf::SalesLabels)
+            .collect();
+        let shelved: Vec<String> = labels.iter().map(|label| label.id.clone()).collect();
+        let expected = [
+            "sale",
+            "percent-off",
+            "discount",
+            "shock-price",
+            "price",
+            "price-cut",
+            "freeship",
+            "gift",
+            "hot",
+            "new",
+            "today-only",
+            "genuine",
+            "buy-now",
+            "order-now",
+            "live",
+        ]
+        .map(|name| format!("pao.label-{name}"));
+        assert_eq!(shelved, expected);
+        for preset in &presets {
+            assert_eq!(
+                preset.id.starts_with("pao.label-"),
+                preset.shelf() == Shelf::SalesLabels,
+                "{} is on {:?}",
+                preset.id,
+                preset.shelf()
+            );
+        }
+        for label in &labels {
+            assert_eq!(label.language, "Vietnamese", "{}", label.id);
+        }
+        assert!(
+            presets
+                .iter()
+                .any(|preset| preset.shelf() == Shelf::Vietnamese),
+            "the Vietnamese shelf is empty"
+        );
+    }
+
     /// A preset file asks for the Sales labels shelf with `salesLabel =
     /// true`, whatever its writing; without it, a preset is on its
     /// writing's shelf.

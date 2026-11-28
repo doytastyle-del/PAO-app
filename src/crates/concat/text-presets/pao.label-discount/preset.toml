@@ -1,0 +1,21 @@
+id = "pao.label-discount"
+name = "Tem giảm giá"
+language = "Vietnamese"
+order = 72
+salesLabel = true
+sample = "GIÁ"
+
+# A coupon: red Montserrat Black on a white, nearly square plate.
+[style]
+content = "GIẢM GIÁ"
+fontFamily = "Montserrat"
+fontWeight = 900
+fontSize = 0.068
+textCase = "upper"
+color = "#e8112d"
+background = "#ffffff"
+backgroundRadius = 0.004
+backgroundPaddingX = 0.02
+backgroundPaddingY = 0.008
+tracking = 0.002
+shadow = false
