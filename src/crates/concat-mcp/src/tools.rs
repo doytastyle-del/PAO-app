@@ -468,7 +468,8 @@ pub fn catalogue() -> Vec<Tool> {
             "Lowers a music or other sound clip wherever someone speaks over it - voice-overs, videos with their sound - as one undo step: a voice detector finds the speech, and the clip's volume keyframes dip to `level` under it and come back up between. They replace the clip's volume keyframes; with no speech heard nothing changes. To take the dips off, `edit_apply` with `{\"op\":\"clearClipKeys\",\"clipId\":...,\"property\":\"volume\"}`. Refused for a clip that is not a sound clip, one already no louder than `level`, or one nothing with sound plays with.",
             "clips.autoDuck",
             Summary,
-        ),
+        )
+        .destroying(),
         method(
             "clips_bounds",
             "Where titles and shapes are drawn",
@@ -1327,6 +1328,21 @@ mod tests {
         let nowhere = json!({ "path": "/p", "clipId": "c1", "slot": "middle", "kind": "pop" });
         assert!(check(schema, &nowhere, schema, "clip_animate").is_err());
         assert!(edit("setClipMotion", nowhere).is_err());
+    }
+
+    /// A tool that replaces what a clip holds says it may, so a client
+    /// that runs the harmless ones unasked asks first: the dips replace
+    /// every key on the clip's level, the person's own included.
+    #[test]
+    fn ducking_says_it_may_overwrite_the_volume_keys() {
+        let toolbox = Toolbox::new();
+        let listed = toolbox.list();
+        let duck = listed
+            .iter()
+            .find(|tool| tool["name"] == "clip_auto_duck")
+            .expect("a tool");
+        assert_eq!(duck["annotations"]["destructiveHint"], true);
+        assert_eq!(duck["annotations"]["readOnlyHint"], false);
     }
 
     #[test]
