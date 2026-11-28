@@ -329,6 +329,23 @@ fn fill(text: &str, args: &[&dyn Display]) -> String {
     out
 }
 
+/// A timeline's stored name as the window shows it. The names a timeline
+/// is given unasked - "Timeline", "Timeline 2" - read in the interface's
+/// language; a name somebody typed reads as typed. The document keeps the
+/// English, so the next timeline's number, and a window in another
+/// language, read it as before.
+pub fn timeline_name(name: &str) -> String {
+    if name == "Timeline" {
+        return t("studio.timelineUnnumbered");
+    }
+    match name.strip_prefix("Timeline ") {
+        Some(number) if !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()) => {
+            tf("studio.timelineNumber", &[&number])
+        }
+        _ => name.to_owned(),
+    }
+}
+
 /// A locale file's name for its language and its strings. `None` for a
 /// file that is not a JSON object.
 fn parse(text: &str) -> Option<(String, HashMap<String, String>)> {
@@ -370,6 +387,43 @@ mod tests {
     /// the source.
     fn inventory() -> HashMap<String, String> {
         parse(BUILT_IN[0].1).expect("en.json parses").1
+    }
+
+    /// The names a timeline is given unasked read in the window's
+    /// language; one somebody typed, or one only shaped like them, reads
+    /// as it was typed.
+    #[test]
+    fn a_timeline_named_unasked_reads_in_the_window_s_language() {
+        let _language = language();
+        let root =
+            std::env::temp_dir().join(format!("concat-timeline-names-{}", std::process::id()));
+        let dirs = concat_host::AppDirs::under(&root);
+        select("vi", &dirs);
+        let named: Vec<String> = [
+            "Timeline 1",
+            "Timeline 12",
+            "Timeline",
+            "Timeline 2 v10",
+            "Timeline x",
+            "Bản dựng TikTok",
+        ]
+        .into_iter()
+        .map(timeline_name)
+        .collect();
+        select(ENGLISH, &dirs);
+        assert_eq!(
+            named,
+            [
+                "Dòng thời gian 1",
+                "Dòng thời gian 12",
+                "Dòng thời gian",
+                "Timeline 2 v10",
+                "Timeline x",
+                "Bản dựng TikTok"
+            ]
+        );
+        assert_eq!(timeline_name("Timeline 3"), "Timeline 3");
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

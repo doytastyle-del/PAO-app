@@ -1346,15 +1346,18 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     }));
     editor.on_tab_renamed(on_window!(|state, index: i32, name: SharedString| {
         let trimmed = name.trim().to_string();
-        let Some(id) = state
+        let Some((id, shown)) = state
             .project()
             .timelines
             .get(index.max(0) as usize)
-            .map(|timeline| timeline.id.clone())
+            .map(|timeline| (timeline.id.clone(), i18n::timeline_name(&timeline.name)))
         else {
             return;
         };
-        if !trimmed.is_empty() {
+        // The tab shows a name given unasked in the window's language
+        // (`i18n::timeline_name`); handed back as shown, it is no rename,
+        // and the stored English goes on numbering the next timeline.
+        if !trimmed.is_empty() && trimmed != shown {
             state.apply(concat_project::Command::RenameTimeline {
                 timeline_id: id,
                 name: trimmed,

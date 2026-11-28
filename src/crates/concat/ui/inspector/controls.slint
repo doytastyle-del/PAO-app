@@ -20,7 +20,7 @@ import { ClipField, ClipKeyData, Keyframes } from "../timeline/model.slint";
 // renders it.
 export enum ParamFormat {
     percent,     // "45%"
-    pitch,       // 0 is I18n.t("common.autoValue"), else "+3 st"
+    pitch,       // 0 is I18n.t("common.autoValue"), else "+3 st" or "-3 st"
     seconds,     // 0 is I18n.t("common.off"), else "1.4 s"
     millis,      // 0 is I18n.t("common.off"), else "320 ms"
     hertz,       // "120 Hz", "6.5 kHz"
@@ -64,7 +64,9 @@ export global InspectorFmt {
     public pure function format(fmt: ParamFormat, v: float) -> string {
         if (fmt == ParamFormat.percent) { return "\{Math.round(v)}%"; }
         if (fmt == ParamFormat.pitch) {
-            return v == 0 ? I18n.t("common.autoValue") : "+\{Math.round(v)} st";
+            // A drop reads with its own minus: "-5", never "+-5".
+            return v == 0 ? I18n.t("common.autoValue")
+                : I18n.t1("controls.semitones", (v > 0 ? "+" : "") + "\{Math.round(v)}");
         }
         if (fmt == ParamFormat.seconds) {
             return v == 0 ? I18n.t("common.off") : InspectorFmt.fixed1(v) + " s";

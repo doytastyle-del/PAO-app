@@ -246,7 +246,7 @@ impl Studio {
                 .iter()
                 .map(|timeline| TimelineTabData {
                     id: timeline.id.as_str().into(),
-                    name: timeline.name.as_str().into(),
+                    name: crate::i18n::timeline_name(&timeline.name).into(),
                 })
                 .collect(),
         );

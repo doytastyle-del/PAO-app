@@ -173,7 +173,7 @@ impl ProjectPane {
             open: self.open,
             name: self.name.as_str().into(),
             folder,
-            timeline: studio.timeline().name.as_str().into(),
+            timeline: crate::i18n::timeline_name(&studio.timeline().name).into(),
             size: self.size as i32,
             rate: self.rate as i32,
             custom_width: width as f32,

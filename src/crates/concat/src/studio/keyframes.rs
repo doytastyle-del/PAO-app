@@ -2029,7 +2029,7 @@ impl Studio {
             .map(|session| session.path().to_owned())
             .unwrap_or_else(|| "—".to_owned())
             .into();
-        let timeline_name: SharedString = self.timeline().name.as_str().into();
+        let timeline_name: SharedString = crate::i18n::timeline_name(&self.timeline().name).into();
         editor.set_project_name(self.project_name.as_str().into());
         editor.set_project_folder(folder.clone());
         editor.set_timeline_name(timeline_name.clone());
