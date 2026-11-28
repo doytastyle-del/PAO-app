@@ -156,6 +156,7 @@
   "captions.wordEffectNone": "None",
   "captions.wordEffectReveal": "Words come in one by one",
   "assistant.toolTranscribe": "Hearing what is said",
+  "assistant.toolTranscribeCancel": "Cancelling the hearing",
   "clipInspector.add": "더하기",
   "clipInspector.analysis": "분석",
   "clipInspector.audioTrack": "Audio track",

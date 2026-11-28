@@ -156,6 +156,7 @@
   "captions.wordEffectNone": "None",
   "captions.wordEffectReveal": "Words come in one by one",
   "assistant.toolTranscribe": "Hearing what is said",
+  "assistant.toolTranscribeCancel": "Cancelling the hearing",
   "clipInspector.add": "जोड़ें",
   "clipInspector.analysis": "विश्लेषण",
   "clipInspector.audioTrack": "ऑडियो ट्रैक",

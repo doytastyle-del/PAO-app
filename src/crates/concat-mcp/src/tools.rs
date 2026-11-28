@@ -32,6 +32,10 @@ const POLL: Duration = Duration::from_millis(250);
 /// How long `export_wait` waits when told nothing, and at most.
 const WAIT_DEFAULT: f64 = 60.0;
 const WAIT_LONGEST: f64 = 600.0;
+/// How much of a transcript one answer holds, in characters of its JSON:
+/// some ten thousand tokens, well inside what an agent's client takes from
+/// one call, so a long clip's words come in pages rather than not at all.
+const TRANSCRIPT_PAGE: usize = 24_000;
 /// How many stages an export has, for one progress figure across them.
 const STAGES: usize = 5;
 
@@ -76,6 +80,9 @@ pub enum Action {
     /// `captions.transcribe`, then its job's status until it ends or the
     /// time is up: what was heard.
     Transcribe,
+    /// `captions.place` of what a hearing's job kept, corrected, or of the
+    /// segments given: what was placed, in short.
+    Place,
     /// `export.status` until the job ends or the time is up.
     ExportWait,
     /// `updateClip` with only a mask.
@@ -410,24 +417,39 @@ pub fn catalogue() -> Vec<Tool> {
         // words a seller most needs right - a brand, a price, a phone
         // number - so an assistant reads what was heard and corrects it
         // before anything lands, and the captions then arrive as one undo
-        // step, in the length and word effect asked for. A wait that runs
-        // out is taken up again by its job, never heard twice.
+        // step, in the length and word effect asked for. Placing takes the
+        // hearing's job and the corrected stretches alone, so the words'
+        // times never pass through the agent: a minute of speech is some
+        // three hundred of them, which it would read and have to write
+        // back exactly. A wait that runs out is taken up again by its job,
+        // never heard twice, and a hearing no longer wanted is stopped by
+        // it.
         Tool {
             name: "captions_transcribe",
             title: "Hear a clip's speech",
-            description: "Hears what is said in a video or sound clip (`clipId`, from `timeline_read`) and returns it as `segments`: each stretch of speech with its `start` and `end` in seconds into the clip's sound, its `text`, and its `words`, each with its own time - what `captions_place` takes. Nothing is placed: read the words and correct what was misheard first, a brand, a price or a phone number above all. With no `model` or `language`, it hears as the window's Captions sheet would: Vietnamese in a Vietnamese window. Waits up to `timeoutSeconds` (60 by default, 600 at most), reporting progress; if it is still hearing then, call it again with the same arguments and the `job` it gave rather than hearing the clip twice.",
+            description: "Hears what is said in a video or sound clip (`clipId`) and returns its `job` and `segments`: each stretch of speech numbered (`index`) and timed in seconds into the clip's sound, with its `text` and its `words`, each timed too. Nothing is placed: `captions_place` takes the `job`, with what was misheard corrected - a brand, a price or a phone number above all. Waits up to `timeoutSeconds`, reporting progress; still hearing then, call it again with the `job` it gave. A long transcript comes in pages.",
             read_only: true,
             destructive: false,
             idempotent: true,
             action: Action::Transcribe,
         },
         method(
-            "captions_place",
-            "Place heard words as captions",
-            "Puts heard words on the timeline as captions over the clip they were heard in (`clipId`), each where it was said, on a caption lane of their own, in one undoable step (its id is `createdId`; restyle them all with `edit_apply` and `setCaptionLook`). `segments` are what `captions_transcribe` returned, corrected where it misheard: a word corrected in a segment's `text` keeps its time while the number of words stays the same. `length` cuts them into short runs (the default), whole lines or single words; `wordEffect` lights each word as it is said: karaoke, highlight, box or reveal.",
-            "captions.place",
-            Summary,
-        ),
+            "captions_cancel",
+            "Stop hearing a clip",
+            "Stops a hearing `captions_transcribe` began, by its `job`; it ends as \"cancelled\" and keeps nothing it heard.",
+            "captions.cancel",
+            Raw,
+        )
+        .destroying(),
+        Tool {
+            name: "captions_place",
+            title: "Place heard words as captions",
+            description: "Puts heard words on the timeline as captions over the clip they were heard in (`clipId`), each where it was said, on a caption lane of their own, in one undoable step. Pass the hearing's `job` from `captions_transcribe`, with only the stretches it misheard as `corrections` (each its `index` and the right `text`; an empty text leaves the stretch out): each word keeps its time while a stretch's word count stays the same. Or pass `segments` of your own. Returns the caption lane's id (`createdId`, which `setCaptionLook` restyles), how many captions it holds, and its first and last.",
+            read_only: false,
+            destructive: false,
+            idempotent: false,
+            action: Action::Place,
+        },
         command(
             "keyframe_set",
             "Set a keyframe",
@@ -580,6 +602,17 @@ impl Outcome {
         }
     }
 
+    /// [`Outcome::json`] on one line, for an answer long enough that its
+    /// indentation would cost an agent's context more than it helps it
+    /// read: a transcript, word by word.
+    fn compact(value: Value) -> Outcome {
+        Outcome {
+            content: vec![json!({ "type": "text", "text": value.to_string() })],
+            structured: value.is_object().then_some(value),
+            is_error: false,
+        }
+    }
+
     fn error(error: &ApiError) -> Outcome {
         let code = serde_json::to_value(error.code)
             .ok()
@@ -693,8 +726,37 @@ fn input_schema(schemas: &Schemas, tool: &Tool) -> Option<Value> {
             schema["properties"]["timeoutSeconds"] = wait_property();
             schema["properties"]["job"] = json!({
                 "type": "string",
-                "description": "The job of a hearing an earlier call began and was still waiting on when its time ran out: it is waited on again rather than begun anew.",
+                "description": "The `job` an earlier call gave, to wait on or read on through rather than hear the clip anew.",
             });
+            schema["properties"]["from"] = json!({
+                "type": "integer",
+                "minimum": 0,
+                "description": "With `job`: where a long transcript goes on, the `next` the last answer gave.",
+            });
+            Some(schema)
+        }
+        Action::Place => {
+            let mut schema = schemas.method("captions.place")?;
+            schema["properties"]["job"] = json!({
+                "type": "string",
+                "description": "The `job` captions_transcribe gave: what it heard is placed, each word at its time.",
+            });
+            schema["properties"]["corrections"] = json!({
+                "type": "array",
+                "description": "With `job`: the stretches it misheard, by `index`, each with the `text` that was said.",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "index": { "type": "integer", "minimum": 0 },
+                        "text": { "type": "string" },
+                    },
+                    "required": ["index", "text"],
+                },
+            });
+            // Given by the job instead, as a rule.
+            if let Some(required) = schema["required"].as_array_mut() {
+                required.retain(|name| name != "segments");
+            }
             Some(schema)
         }
         Action::ExportWait => {
@@ -823,6 +885,7 @@ fn run(tool: &Tool, arguments: Value, context: Context<'_>) -> Result<Outcome, A
             Ok(Outcome::json(summary::view(&result)))
         }
         Action::Transcribe => transcribe(arguments, backend, context.cancelled, context.progress),
+        Action::Place => place(arguments, backend),
         Action::ExportWait => export_wait(arguments, backend, context.cancelled, context.progress),
         Action::PreviewFrame => preview(arguments, backend),
         Action::Mask => {
@@ -929,8 +992,8 @@ fn captions(mut arguments: Value) -> Result<Request, ApiError> {
 
 /// `captions_transcribe`: the clip's speech heard - or a hearing an earlier
 /// call began, named by `job`, waited on again - until the job ends or the
-/// time is up, with progress reported on the way; what was heard, as
-/// `captions_place` takes it.
+/// time is up, with progress reported on the way; what was heard, from the
+/// stretch `from` on, as [`transcript`] pages it.
 fn transcribe(
     mut arguments: Value,
     backend: &mut dyn Backend,
@@ -939,11 +1002,30 @@ fn transcribe(
 ) -> Result<Outcome, ApiError> {
     let timeout = wait_seconds(&mut arguments)?;
     let clip = arguments.get("clipId").cloned().unwrap_or(Value::Null);
+    let from = match arguments
+        .as_object_mut()
+        .and_then(|fields| fields.remove("from"))
+    {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(
+            value
+                .as_u64()
+                .and_then(|index| usize::try_from(index).ok())
+                .ok_or_else(|| {
+                    ApiError::invalid("invalid arguments: `from` is a stretch's `index`")
+                })?,
+        ),
+    };
     let job = match arguments
         .as_object_mut()
         .and_then(|fields| fields.remove("job"))
     {
         None | Some(Value::Null) => {
+            if from.is_some() {
+                return Err(ApiError::invalid(
+                    "invalid arguments: `from` goes on through the transcript of a hearing's `job`",
+                ));
+            }
             let started = backend.call(request("captions.transcribe", arguments)?)?;
             started["job"]
                 .as_str()
@@ -969,12 +1051,8 @@ fn transcribe(
                 if let Some(progress) = progress {
                     progress(100.0, 100.0, "heard".to_owned());
                 }
-                let segments = heard(&current["segments"]);
-                let mut result = json!({ "job": job, "clipId": clip, "segments": segments });
-                if segments.as_array().is_none_or(Vec::is_empty) {
-                    result["note"] = json!("nothing was said in the clip");
-                }
-                return Ok(Outcome::json(result));
+                let result = transcript(&job, &clip, &current["segments"], from.unwrap_or(0))?;
+                return Ok(Outcome::compact(result));
             }
             _ => {
                 return Err(serde_json::from_value(current["error"].clone())
@@ -1002,7 +1080,9 @@ fn transcribe(
         if cancelled.load(Ordering::Relaxed) {
             return Err(ApiError::new(
                 ErrorCode::Cancelled,
-                format!("stopped waiting; the hearing goes on as job {job}"),
+                format!(
+                    "stopped waiting; the hearing goes on as job {job}, which captions_cancel stops"
+                ),
             ));
         }
         if Instant::now() >= until {
@@ -1013,7 +1093,7 @@ fn transcribe(
                 "stage": stage,
                 "fraction": current["fraction"],
                 "note": format!(
-                    "still hearing: call captions_transcribe again with the same arguments and \"job\": \"{job}\""
+                    "still hearing: call captions_transcribe again with the same arguments and \"job\": \"{job}\", or stop it with captions_cancel"
                 ),
             })));
         }
@@ -1021,29 +1101,140 @@ fn transcribe(
     }
 }
 
-/// What a transcription heard, as `captions_place` takes it: each stretch
-/// and each of its words timed to the millisecond, an agent's context
-/// being better spent on words than on digits.
-fn heard(segments: &Value) -> Value {
+/// What the hearing `job` of `clip` heard, from its stretch `from` on: each
+/// stretch numbered, as `captions_place` corrects it, and it and each of
+/// its words timed to the millisecond - an agent's context being better
+/// spent on words than on digits - as many stretches as fit in
+/// [`TRANSCRIPT_PAGE`], always one at least, and the one to go on from
+/// when more remain.
+fn transcript(job: &str, clip: &Value, segments: &Value, from: usize) -> Result<Value, ApiError> {
+    let heard = segments.as_array().map(Vec::as_slice).unwrap_or_default();
+    if heard.is_empty() {
+        return Ok(json!({
+            "job": job, "clipId": clip, "segments": [], "note": "nothing was said in the clip",
+        }));
+    }
+    if from >= heard.len() {
+        return Err(ApiError::invalid(format!(
+            "invalid arguments: hearing {job} heard {} stretches, numbered from 0",
+            heard.len()
+        )));
+    }
     let timed = |part: &Value| {
         let seconds = |key: &str| summary::round(part[key].as_f64().unwrap_or(0.0), 3);
         json!({ "start": seconds("start"), "end": seconds("end"), "text": part["text"] })
     };
-    segments
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|segment| {
-            let mut stretch = timed(segment);
-            if let Some(words) = segment["words"]
-                .as_array()
-                .filter(|words| !words.is_empty())
-            {
-                stretch["words"] = words.iter().map(timed).collect();
+    let mut page = Vec::new();
+    let mut size = 0;
+    for (index, segment) in heard.iter().enumerate().skip(from) {
+        let mut stretch = timed(segment);
+        stretch["index"] = json!(index);
+        if let Some(words) = segment["words"]
+            .as_array()
+            .filter(|words| !words.is_empty())
+        {
+            stretch["words"] = words.iter().map(timed).collect();
+        }
+        let length = stretch.to_string().len();
+        if !page.is_empty() && size + length > TRANSCRIPT_PAGE {
+            break;
+        }
+        size += length;
+        page.push(stretch);
+    }
+    let next = from + page.len();
+    let mut result = json!({ "job": job, "clipId": clip, "segments": page });
+    if next < heard.len() {
+        result["next"] = json!(next);
+        result["note"] = json!(format!(
+            "stretches {from} to {} of {}: call captions_transcribe again with \"job\": \"{job}\" and \"from\": {next} for the rest",
+            next - 1,
+            heard.len()
+        ));
+    }
+    Ok(result)
+}
+
+/// `captions_place`: `captions.place` of the words a hearing kept - named
+/// by its `job`, the stretches it misheard corrected - or of the
+/// `segments` given; what was placed, in short.
+fn place(mut arguments: Value, backend: &mut dyn Backend) -> Result<Outcome, ApiError> {
+    let invalid = |why: &str| ApiError::invalid(format!("invalid arguments: {why}"));
+    let fields = arguments
+        .as_object_mut()
+        .ok_or_else(|| invalid("the arguments are an object"))?;
+    let corrections = fields.remove("corrections").filter(|list| !list.is_null());
+    match fields.remove("job") {
+        None | Some(Value::Null) => {
+            if corrections.is_some() {
+                return Err(invalid(
+                    "`corrections` amend the words of a hearing's `job`",
+                ));
             }
-            stretch
-        })
-        .collect()
+        }
+        Some(Value::String(job)) => {
+            if fields.get("segments").is_some_and(|given| !given.is_null()) {
+                return Err(invalid("a hearing's `job` or `segments`, not both"));
+            }
+            let mut segments = kept_words(&job, backend)?;
+            let corrections = match corrections {
+                None => Vec::new(),
+                Some(Value::Array(corrections)) => corrections,
+                Some(_) => return Err(invalid("`corrections` is a list of {index, text}")),
+            };
+            let count = segments.len();
+            for correction in corrections {
+                let (Some(index), Some(text)) =
+                    (correction["index"].as_u64(), correction["text"].as_str())
+                else {
+                    return Err(invalid("each correction is an `index` and a `text`"));
+                };
+                let stretch = usize::try_from(index)
+                    .ok()
+                    .and_then(|index| segments.get_mut(index))
+                    .ok_or_else(|| {
+                        invalid(&format!(
+                            "hearing {job} heard {count} stretches, numbered from 0; there is no {index}"
+                        ))
+                    })?;
+                stretch["text"] = json!(text);
+            }
+            fields.insert("segments".to_owned(), Value::Array(segments));
+        }
+        Some(_) => return Err(invalid("`job` is a job's name, such as \"j3\"")),
+    }
+    let result = backend.call(request("captions.place", arguments)?)?;
+    Ok(Outcome::json(summary::placed_captions(&result)))
+}
+
+/// What the hearing `job` heard, each stretch with its words' times, as
+/// its status keeps it once it is done.
+fn kept_words(job: &str, backend: &mut dyn Backend) -> Result<Vec<Value>, ApiError> {
+    let status = backend.call(request("export.status", json!({ "job": job }))?)?;
+    match status["state"].as_str() {
+        Some("done") => {}
+        Some("running") => {
+            return Err(ApiError::new(
+                ErrorCode::Busy,
+                format!(
+                    "hearing {job} is still going: wait for it with captions_transcribe and \"job\": \"{job}\""
+                ),
+            ));
+        }
+        _ => {
+            return Err(
+                serde_json::from_value(status["error"].clone()).unwrap_or_else(|_| {
+                    ApiError::failed(format!("hearing {job} ended without its words"))
+                }),
+            );
+        }
+    }
+    match status.get("segments") {
+        Some(Value::Array(segments)) if !segments.is_empty() => Ok(segments.clone()),
+        _ => Err(ApiError::invalid(format!(
+            "job {job} kept no words to place: it heard nothing, or it was not a hearing"
+        ))),
+    }
 }
 
 /// How long a wait may last: its `timeoutSeconds`, taken out of the
@@ -1263,6 +1454,7 @@ mod tests {
                 "captions_transcribe",
                 json!({ "path": "/tmp/Cut", "clipId": "c1", "language": "vi", "timeoutSeconds": 120 }),
             ),
+            ("captions_cancel", json!({ "job": "j3" })),
             (
                 "captions_place",
                 json!({ "path": "/tmp/Cut", "clipId": "c1", "segments": [{ "start": 0.0, "end": 1.2, "text": "Mua ngay", "words": [{ "start": 0.0, "end": 0.5, "text": "Mua" }, { "start": 0.5, "end": 1.2, "text": "ngay" }] }], "length": "short", "wordEffect": "karaoke", "placement": "bottom" }),
@@ -1390,9 +1582,11 @@ mod tests {
                     if let Some(fields) = sample.as_object_mut() {
                         fields.remove("timeoutSeconds");
                         fields.remove("job");
+                        fields.remove("from");
                     }
                     request("captions.transcribe", sample)
                 }
+                Action::Place => request("captions.place", sample.clone()),
                 Action::ExportWait => {
                     let mut sample = sample.clone();
                     sample
@@ -1468,8 +1662,9 @@ mod tests {
     }
 
     /// A hearing is waited on to its end, its progress rising through the
-    /// stages the transcriber reports, and what was heard comes back timed
-    /// to the millisecond, as `captions_place` takes it.
+    /// stages the transcriber reports, and what was heard comes back on one
+    /// line, each stretch numbered and timed to the millisecond, with the
+    /// job `captions_place` takes it by.
     #[test]
     fn captions_transcribe_waits_for_the_words_and_hands_them_back_to_place() {
         let running = |stage: &str, fraction: f64| json!({ "job": "j7", "state": "running", "stage": stage, "fraction": fraction });
@@ -1504,6 +1699,12 @@ mod tests {
             *seen.borrow(),
             vec![(0.0, 100.0), (5.0, 100.0), (55.0, 100.0), (100.0, 100.0)]
         );
+        assert!(
+            outcome.content[0]["text"]
+                .as_str()
+                .is_some_and(|text| !text.contains('\n')),
+            "one line"
+        );
         let heard = outcome.structured.expect("an object");
         assert_eq!(
             (&heard["job"], &heard["clipId"]),
@@ -1511,16 +1712,238 @@ mod tests {
         );
         assert_eq!(
             heard["segments"],
-            json!([{ "start": 0.123, "end": 1.0, "text": "Mua ngay", "words": [
+            json!([{ "index": 0, "start": 0.123, "end": 1.0, "text": "Mua ngay", "words": [
                 { "start": 0.123, "end": 0.5, "text": "Mua" },
                 { "start": 0.5, "end": 1.0, "text": "ngay" }
             ] }])
         );
+        assert!(heard.get("next").is_none(), "all of it in one answer");
         let toolbox = Toolbox::new();
         let (_, schema) = toolbox.find("captions_place").expect("a tool");
-        let place = json!({ "path": "/p", "clipId": heard["clipId"], "segments": heard["segments"], "wordEffect": "karaoke" });
+        let place = json!({ "path": "/p", "clipId": heard["clipId"], "job": heard["job"],
+                            "corrections": [{ "index": 0, "text": "Mua ngay nhé" }], "wordEffect": "karaoke" });
         check(schema, &place, schema, "captions_place").unwrap_or_else(|why| panic!("{why}"));
-        request("captions.place", place).expect("reads as captions.place");
+    }
+
+    /// A transcript too long for one answer comes in pages, each well
+    /// inside what an agent's client takes from one call, every stretch
+    /// once and in order, each answer naming where the next goes on from;
+    /// going on needs the hearing's job, and a stretch it never heard is
+    /// refused.
+    #[test]
+    fn a_long_transcript_comes_in_pages_from_its_job() {
+        let segments: Vec<Value> = (0..400)
+            .map(|index| {
+                let start = f64::from(index) * 3.0;
+                let words: Vec<Value> =
+                    ["Hôm", "nay", "mình", "giới", "thiệu", "sản", "phẩm", "mới"]
+                        .iter()
+                        .enumerate()
+                        .map(|(at, word)| {
+                            let at = start + at as f64 * 0.375;
+                            json!({ "start": at, "end": at + 0.375, "text": word })
+                        })
+                        .collect();
+                json!({ "start": start, "end": start + 3.0,
+                        "text": "Hôm nay mình giới thiệu sản phẩm mới", "words": words })
+            })
+            .collect();
+        let mut backend = Statuses(
+            [json!({ "job": "j4", "state": "done", "fraction": 1.0, "segments": segments })].into(),
+        );
+        let cancelled = AtomicBool::new(false);
+        let toolbox = Toolbox::new();
+        let (_, schema) = toolbox.find("captions_transcribe").expect("a tool");
+        let mut from = 0;
+        let mut pages = 0;
+        loop {
+            let arguments = json!({ "path": "/p", "clipId": "c1", "job": "j4", "from": from });
+            check(schema, &arguments, schema, "captions_transcribe")
+                .unwrap_or_else(|why| panic!("{why}"));
+            let outcome = transcribe(arguments, &mut backend, &cancelled, None).expect("a page");
+            let text = outcome.content[0]["text"].as_str().expect("text");
+            assert!(
+                text.len() < TRANSCRIPT_PAGE + 500,
+                "{} characters",
+                text.len()
+            );
+            let page = outcome.structured.expect("an object");
+            let indices: Vec<u64> = page["segments"]
+                .as_array()
+                .expect("stretches")
+                .iter()
+                .filter_map(|stretch| stretch["index"].as_u64())
+                .collect();
+            assert_eq!(indices.first(), Some(&from), "it goes on where it was told");
+            assert!(
+                indices.windows(2).all(|pair| pair[1] == pair[0] + 1),
+                "in order"
+            );
+            pages += 1;
+            match page["next"].as_u64() {
+                Some(next) => {
+                    assert_eq!(next, from + indices.len() as u64);
+                    assert!(
+                        page["note"]
+                            .as_str()
+                            .is_some_and(|note| note.contains("\"from\""))
+                    );
+                    from = next;
+                }
+                None => {
+                    assert_eq!(indices.last(), Some(&399), "to the last stretch");
+                    break;
+                }
+            }
+        }
+        assert!(pages > 1, "a long transcript is paged");
+
+        let alone = transcribe(
+            json!({ "path": "/p", "clipId": "c1", "from": 8 }),
+            &mut backend,
+            &cancelled,
+            None,
+        );
+        assert!(
+            alone.is_err(),
+            "`from` without a job would hear the clip again"
+        );
+        let Err(past) = transcribe(
+            json!({ "path": "/p", "clipId": "c1", "job": "j4", "from": 400 }),
+            &mut backend,
+            &cancelled,
+            None,
+        ) else {
+            panic!("a stretch it never heard");
+        };
+        assert!(past.message.contains("400 stretches"), "{past}");
+    }
+
+    /// A backend that answers each request as `answer` does, and keeps what
+    /// it was asked.
+    struct Answering<F> {
+        asked: Vec<Request>,
+        answer: F,
+    }
+
+    impl<F: FnMut(&Request) -> Value + Send> Backend for Answering<F> {
+        fn call(&mut self, request: Request) -> Result<Value, ApiError> {
+            let answer = (self.answer)(&request);
+            self.asked.push(request);
+            Ok(answer)
+        }
+
+        fn describe(&self) -> Value {
+            json!({ "mode": "test" })
+        }
+    }
+
+    /// Captions are placed from what a hearing's job kept, each word with
+    /// its time and only the misheard stretch corrected, none of it sent
+    /// back by the agent; what comes back is the caption lane in short.
+    /// Corrections without a job, a job beside segments, a stretch the
+    /// hearing never heard and a hearing still going are refused, and
+    /// nothing is placed.
+    #[test]
+    fn captions_are_placed_by_the_hearings_job_with_its_corrections() {
+        let kept = json!([
+            { "start": 0.0, "end": 1.0, "text": "Son Bờ Lách Rút", "words": [
+                { "start": 0.0, "end": 0.25, "text": "Son" }, { "start": 0.25, "end": 0.5, "text": "Bờ" },
+                { "start": 0.5, "end": 0.75, "text": "Lách" }, { "start": 0.75, "end": 1.0, "text": "Rút" }
+            ] },
+            { "start": 1.5, "end": 2.5, "text": "chỉ 199k", "words": [
+                { "start": 1.5, "end": 2.0, "text": "chỉ" }, { "start": 2.0, "end": 2.5, "text": "199k" }
+            ] }
+        ]);
+        let caption = |id: &str, start: f64, text: &str| {
+            json!({ "id": id, "kind": "text", "trackId": "t9", "start": start, "duration": 0.5,
+                    "text": { "content": text } })
+        };
+        let edited = json!({
+            "project": { "activeTimelineId": "tl1", "timelines": [{ "id": "tl1", "name": "Main",
+                "tracks": [{ "id": "t1" }, { "id": "t9" }],
+                "clips": [
+                    { "id": "c1", "kind": "video", "trackId": "t1", "start": 0.0, "duration": 4.0 },
+                    caption("c11", 1.5, "chỉ 199k"),
+                    caption("c10", 0.0, "Son Black Rouge"),
+                ] }], "media": [] },
+            "settings": { "name": "Cut", "width": 1080, "height": 1920, "rateNum": 30, "rateDen": 1 },
+            "canUndo": true, "canRedo": false, "createdId": "t9",
+        });
+        let answer = move |request: &Request| match request {
+            Request::ExportStatus { job } if job == "j5" => {
+                json!({ "job": "j5", "state": "done", "fraction": 1.0, "segments": kept })
+            }
+            Request::ExportStatus { .. } => {
+                json!({ "job": "j6", "state": "running", "stage": "hearing", "fraction": 0.5 })
+            }
+            _ => edited.clone(),
+        };
+        let mut backend = Answering {
+            asked: Vec::new(),
+            answer,
+        };
+        let outcome = place(
+            json!({ "path": "/p", "clipId": "c1", "job": "j5", "length": "line",
+                    "corrections": [{ "index": 0, "text": "Son Black Rouge" }] }),
+            &mut backend,
+        )
+        .expect("placed");
+        let Some(Request::CaptionsPlace {
+            segments, length, ..
+        }) = backend.asked.last()
+        else {
+            panic!("not placed: {:?}", backend.asked);
+        };
+        assert_eq!(length.as_deref(), Some("line"));
+        assert_eq!(segments.len(), 2);
+        assert_eq!(
+            segments[0].text, "Son Black Rouge",
+            "the misheard stretch corrected"
+        );
+        assert_eq!(segments[0].words.len(), 4, "its words' times kept");
+        assert!((segments[0].words[2].start - 0.5).abs() < 1e-9);
+        assert_eq!(segments[1].text, "chỉ 199k", "the rest as it was heard");
+        assert_eq!(
+            outcome.structured.expect("an object"),
+            json!({ "createdId": "t9", "captions": 2, "canUndo": true,
+                    "first": { "start": 0.0, "end": 0.5, "text": "Son Black Rouge" },
+                    "last": { "start": 1.5, "end": 2.0, "text": "chỉ 199k" } })
+        );
+
+        let asked = backend.asked.len();
+        let own = json!([{ "start": 0.0, "end": 1.0, "text": "Son Black Rouge" }]);
+        for (arguments, why) in [
+            (
+                json!({ "path": "/p", "clipId": "c1", "segments": own,
+                        "corrections": [{ "index": 0, "text": "x" }] }),
+                "corrections",
+            ),
+            (
+                json!({ "path": "/p", "clipId": "c1", "job": "j5", "segments": own }),
+                "not both",
+            ),
+            (
+                json!({ "path": "/p", "clipId": "c1", "job": "j5",
+                        "corrections": [{ "index": 2, "text": "x" }] }),
+                "no 2",
+            ),
+            (
+                json!({ "path": "/p", "clipId": "c1", "job": "j6" }),
+                "still going",
+            ),
+        ] {
+            let Err(refused) = place(arguments, &mut backend) else {
+                panic!("placed despite {why}");
+            };
+            assert!(refused.message.contains(why), "{why}: {refused}");
+        }
+        assert!(
+            backend.asked[asked..]
+                .iter()
+                .all(|request| matches!(request, Request::ExportStatus { .. })),
+            "nothing placed"
+        );
     }
 
     /// A backend that answers every request with `answer`, and keeps what

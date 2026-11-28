@@ -1081,9 +1081,10 @@ pub fn system_prompt(project: &str, exports: &Path, language: &str) -> String {
          - Do not export unless the user asks you to. An export goes in {exports}.\n\
          - You can caption a clip from what is said in it: captions_transcribe hears its words, \
          each with its time - in Vietnamese by default in a Vietnamese window, or pass language - \
-         and captions_place lays them down in short runs, whole lines or one word at a time, \
-         with a word effect such as karaoke or highlight when the user wants one. Before placing \
-         them, correct any word it misheard, such as a brand, a price or a phone number.\n\
+         and captions_place lays them down from that hearing's job, in short runs, whole lines or \
+         one word at a time, with a word effect such as karaoke or highlight when the user wants \
+         one. Give it as corrections only the lines it misheard, such as a brand, a price or a \
+         phone number.\n\
          - When you are done, say in a sentence or two what you changed.\n\
          \n\
          The project is live in the window: each edit appears on the user's screen at once and \
@@ -1299,8 +1300,9 @@ mod tests {
         assert!(prompt.contains("Do not export unless the user asks"));
         assert!(prompt.contains("captions_transcribe hears its words"));
         assert!(prompt.contains("in Vietnamese by default in a Vietnamese window"));
-        assert!(prompt.contains("captions_place lays them down"));
+        assert!(prompt.contains("captions_place lays them down from that hearing's job"));
         assert!(prompt.contains("karaoke"));
+        assert!(prompt.contains("as corrections only the lines it misheard"));
         assert!(prompt.contains("/films/Reel/exports"));
         assert!(prompt.contains("saves it by itself"));
         assert!(prompt.contains("busy, nothing was changed"));

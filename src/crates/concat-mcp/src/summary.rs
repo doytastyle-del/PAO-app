@@ -80,6 +80,30 @@ pub fn view(view: &Value) -> Value {
     summary
 }
 
+/// What placing captions made, from the edit's view: the caption lane
+/// `createdId` names, how many captions it holds, and its first and last -
+/// not every caption, which a long clip heard word by word makes hundreds
+/// of. `timeline_read` lists them all.
+pub fn placed_captions(edit: &Value) -> Value {
+    let summary = view(edit);
+    let lane = summary.get("createdId").cloned().unwrap_or(Value::Null);
+    let captions: Vec<&Value> = summary["timeline"]["clips"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|clip| clip["track"] == lane)
+        .collect();
+    let said =
+        |clip: &&Value| json!({ "start": clip["start"], "end": clip["end"], "text": clip["text"] });
+    json!({
+        "createdId": lane,
+        "captions": captions.len(),
+        "first": captions.first().map(said),
+        "last": captions.last().map(said),
+        "canUndo": summary["canUndo"],
+    })
+}
+
 fn track_of(index: usize, track: &Value) -> Value {
     let mut out = json!({ "id": track["id"], "index": index });
     if track["visible"] == json!(false) {
