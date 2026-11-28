@@ -523,6 +523,7 @@
   "monitor.drawnSlowly": "PAO рисует просмотр медленным способом, без эффектов, пока не перезапустится.",
   "monitor.previewFailed": "Просмотр не удался: {0}",
   "monitor.previewMissing": "Просмотр не удался: файл {0} отсутствует.",
+  "monitor.safeZones": "TikTok/Reels safe zone",
   "motion.amount": "Сила",
   "motion.animate": "Анимация",
   "motion.breathe": "Дыхание",

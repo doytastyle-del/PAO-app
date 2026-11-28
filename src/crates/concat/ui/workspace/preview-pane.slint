@@ -11,13 +11,14 @@ import { NumberField } from "../primitives/number-field.slint";
 import { Select } from "../primitives/select.slint";
 import { Pane, PaneHeader } from "pane.slint";
 import { PaneKind, PaneSwitcher } from "pane-switcher.slint";
-import { ClipKind, StageGuideData, StageItemData } from "../timeline/model.slint";
+import { ClipKind, StageGuideData, StageItemData, StageSafeZonesData } from "../timeline/model.slint";
 import { ContextMenu, MenuMetrics, MenuRow } from "../primitives/context-menu.slint";
 
 // The programme monitor: a header that says what the output is, a stage on a
 // sunken viewport, and a transport tray under it in three parts — timecode on
 // the leading edge, the buttons dead centre, the output and zoom pickers on
-// the trailing edge.
+// the trailing edge, with the TikTok / Reels safe zones' switch among them on
+// a 9:16 timeline.
 //
 // Time is held in frames, not seconds. A monitor that cannot land on a frame
 // is not a monitor, and every rounding question disappears once the unit is
@@ -588,6 +589,42 @@ component Guide inherits Rectangle {
     }
 }
 
+/// The TikTok / Reels safe zones over a 9:16 frame: what those apps' own
+/// buttons and words will cover, washed dark with the picture still
+/// showing through, and a hairline round the area they leave - light
+/// inside a dark one, so it reads over a white shirt and a black one
+/// alike. Not in the accent, which is the selection's. Draws only: a
+/// press goes through it to the stage.
+component SafeZones inherits Rectangle {
+    in property <StageSafeZonesData> zones;
+
+    for area in [root.zones.top, root.zones.actions, root.zones.caption]: Rectangle {
+        x: area.x * root.width;
+        y: area.y * root.height;
+        width: area.w * root.width;
+        height: area.h * root.height;
+        background: Theme.scrim.with-alpha(0.4);
+    }
+
+    Rectangle {
+        x: root.zones.safe.x * root.width - 1px;
+        y: root.zones.safe.y * root.height - 1px;
+        width: root.zones.safe.w * root.width + 2px;
+        height: root.zones.safe.h * root.height + 2px;
+        border-width: 1px;
+        border-color: Theme.scrim;
+
+        Rectangle {
+            x: 1px;
+            y: 1px;
+            width: parent.width - 2px;
+            height: parent.height - 2px;
+            border-width: 1px;
+            border-color: Theme.on-scrim.with-alpha(0.8);
+        }
+    }
+}
+
 /// The layer over the stage: the floor that takes a press on a picture or on
 /// nothing, and one StageItem per selected picture above it.
 component StageOverlay inherits Rectangle {
@@ -737,6 +774,10 @@ export component PreviewPane inherits Rectangle {
     in property <float> frame-rate: 30;
     in property <int> ratio-index;
     in property <int> quality-index;
+    /// Where TikTok's and Reels' own buttons and words cover a 9:16 frame,
+    /// and whether they are drawn over the picture; see SafeZones.
+    in property <StageSafeZonesData> safe-zones;
+    in property <bool> safe-zones-shown;
 
     /// A library look is shown over the picture without being laid down.
     in property <bool> previewing;
@@ -783,6 +824,8 @@ export component PreviewPane inherits Rectangle {
     callback step(frames: float);
     callback ratio-changed(index: int);
     callback quality-changed(index: int);
+    /// The safe-zones button: shown or put away.
+    callback safe-zones-changed(on: bool);
 
     // The stage's own gestures; see the Editor global for what each means.
     callback stage-pressed(x: float, y: float, additive: bool);
@@ -1075,6 +1118,19 @@ export component PreviewPane inherits Rectangle {
                     source: root.frame;
                     image-fit: contain;
                 }
+
+                // Where TikTok's and Reels' own buttons and words will lie
+                // over the picture: on the frame and under the selection's
+                // overlay, so a box still grabs where they cover it. The
+                // timeline's alone - a library file on the monitor is not
+                // what gets posted.
+                if root.safe-zones-shown && root.safe-zones.fits && root.source-name == "": SafeZones {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: parent.height;
+                    zones: root.safe-zones;
+                }
             }
 
             // The selection, over the stage and the same size as it. A
@@ -1344,6 +1400,21 @@ export component PreviewPane inherits Rectangle {
                             options: [I18n.t("common.full"), I18n.t("previewPane.half"), I18n.t("previewPane.quarter")];
                             details: ["1:1", "1:2", "1:4"];
                             changed(index) => { root.quality-changed(index); }
+                        }
+                    }
+
+                    // Where TikTok's and Reels' own buttons and words will
+                    // cover the picture. Only for a 9:16 timeline, the one
+                    // shape they are drawn over: a greyed button could not
+                    // say why, since a disabled one takes no hover.
+                    if root.safe-zones.fits: VerticalLayout {
+                        alignment: center;
+                        IconButton {
+                            glyph: Glyph.safe-zones;
+                            label: I18n.t("monitor.safeZones");
+                            icon-size: 15px;
+                            checked: root.safe-zones-shown;
+                            clicked => { root.safe-zones-changed(!root.safe-zones-shown); }
                         }
                     }
 

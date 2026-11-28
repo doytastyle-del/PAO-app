@@ -523,6 +523,7 @@
   "monitor.drawnSlowly": "PAO đang vẽ bản xem trước theo cách chậm, không có hiệu ứng, cho đến khi khởi động lại.",
   "monitor.previewFailed": "Xem trước thất bại: {0}",
   "monitor.previewMissing": "Xem trước thất bại: thiếu tệp {0}.",
+  "monitor.safeZones": "Vùng an toàn TikTok/Reels",
   "motion.amount": "Mức độ",
   "motion.animate": "Hoạt ảnh",
   "motion.breathe": "Thở",

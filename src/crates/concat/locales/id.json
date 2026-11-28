@@ -523,6 +523,7 @@
   "monitor.drawnSlowly": "PAO menggambar pratinjau dengan cara lambat, tanpa efek, sampai dimulai ulang.",
   "monitor.previewFailed": "Pratinjau gagal: {0}",
   "monitor.previewMissing": "Pratinjau gagal: {0} hilang.",
+  "monitor.safeZones": "TikTok/Reels safe zone",
   "motion.amount": "Jumlah",
   "motion.animate": "Animasi",
   "motion.breathe": "Bernapas",

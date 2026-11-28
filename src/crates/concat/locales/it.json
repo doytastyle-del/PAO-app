@@ -523,6 +523,7 @@
   "monitor.drawnSlowly": "PAO sta disegnando l'anteprima nel modo lento, senza effetti, fino al riavvio.",
   "monitor.previewFailed": "Anteprima fallita: {0}",
   "monitor.previewMissing": "Anteprima fallita: manca {0}.",
+  "monitor.safeZones": "TikTok/Reels safe zone",
   "motion.amount": "Intensità",
   "motion.animate": "Anima",
   "motion.breathe": "Respiro",

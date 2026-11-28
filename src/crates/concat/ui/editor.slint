@@ -16,7 +16,7 @@ import { PaneKind } from "workspace/pane-switcher.slint";
 import { MenuItemData } from "primitives/context-menu.slint";
 import {
     ClipData, ClipField, ClipTextField, DropData, SelectedClipData, SelectedTransitionData,
-    StageGuideData, StageItemData, TimelineTabData, TimelineTool, TrackData,
+    StageGuideData, StageItemData, StageSafeZonesData, TimelineTabData, TimelineTool, TrackData,
     TrackSize,
 } from "timeline/model.slint";
 
@@ -283,6 +283,12 @@ export global Editor {
     in-out property <int> output-height;
     in-out property <int> ratio-index;
     in-out property <int> quality-index;
+    /// Where TikTok's and Reels' own buttons and words cover the timeline's
+    /// frame, and whether the monitor draws them over it; see
+    /// StageSafeZonesData. Shown is the person's, from Rust: the monitor's
+    /// button asks through `safe-zones-changed`.
+    in-out property <StageSafeZonesData> safe-zones;
+    in-out property <bool> safe-zones-shown;
     in-out property <bool> playing;
     in-out property <bool> has-picture;
     in-out property <string> preview-clip-name;
@@ -302,6 +308,8 @@ export global Editor {
     callback step-frames(frames: float);
     callback ratio-changed(index: int);
     callback quality-changed(index: int);
+    /// The monitor's safe-zones button: shown or put away.
+    callback safe-zones-changed(on: bool);
 
     /// Every picture under the playhead, placed as the compositor places it.
     /// The stage outlines the selected ones and lets them be moved, scaled

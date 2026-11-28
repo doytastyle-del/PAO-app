@@ -115,6 +115,9 @@ export enum Glyph {
     align-bottom,
     distribute,
     fit,
+    /// the monitor's TikTok / Reels safe zones: a phone's screen with the
+    /// bands those apps' buttons and words take
+    safe-zones,
     rows,
     film,
     music,
@@ -775,6 +778,15 @@ export component Icon inherits Rectangle {
         size: root.size; tint: root.tint; weight: root.weight;
         commands: "M8 3H5a2 2 0 0 0-2 2v3 M21 8V5a2 2 0 0 0-2-2h-3 M3 16v3a2 2 0 0 0"
             + " 2 2h3 M16 21h3a2 2 0 0 0 2-2v-3";
+    }
+
+    // The safe zones: lucide/smartphone's outline, with the bar across its
+    // top, the band across its foot and the column of buttons down its
+    // right, as TikTok and Reels lay theirs over a video.
+    if root.glyph == Glyph.safe-zones: Stroked {
+        size: root.size; tint: root.tint; weight: root.weight;
+        commands: "M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1"
+            + " 2-2z M5 6h14 M5 16h14 M15 10v6";
     }
 
     // lucide/hand

@@ -523,6 +523,7 @@
   "monitor.drawnSlowly": "تعرض PAO المعاينة بالطريقة البطيئة ومن دون تأثيرات حتى تُعاد تشغيلها.",
   "monitor.previewFailed": "فشلت المعاينة: {0}",
   "monitor.previewMissing": "فشلت المعاينة: الملف {0} مفقود.",
+  "monitor.safeZones": "TikTok/Reels safe zone",
   "motion.amount": "المقدار",
   "motion.animate": "تحريك",
   "motion.breathe": "تنفّس",

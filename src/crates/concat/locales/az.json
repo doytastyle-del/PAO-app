@@ -523,6 +523,7 @@
   "monitor.drawnSlowly": "PAO önbaxışı yavaş üsulla, effektsiz çəkir; yenidən başlayana qədər belə qalacaq.",
   "monitor.previewFailed": "Önbaxış uğursuz oldu: {0}",
   "monitor.previewMissing": "Önbaxış uğursuz oldu: {0} itkindir.",
+  "monitor.safeZones": "TikTok/Reels safe zone",
   "motion.amount": "Miqdar",
   "motion.animate": "Animasiya",
   "motion.breathe": "Nəfəs",

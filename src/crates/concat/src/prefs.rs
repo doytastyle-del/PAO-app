@@ -192,6 +192,12 @@ pub struct Preferences {
     /// loud the cut plays is worth seeing before anyone thinks to ask, and
     /// the tray's meter button puts them away.
     pub vu_meters: Option<bool>,
+    /// The TikTok / Reels safe zones over the monitor of a 9:16 timeline:
+    /// where those apps' own buttons and words cover the picture, and the
+    /// outline of what they leave. Off by default: they are a check made
+    /// before posting, not something every edit wants over its picture,
+    /// and the monitor's own button is where they are asked for.
+    pub safe_zones: bool,
     /// Where model downloads look first: a `SourcePreference` by name.
     /// Absent is automatic.
     pub download_source: Option<String>,
@@ -949,6 +955,28 @@ mod tests {
         assert_eq!(prefs.export_folder_for(&second), second);
         assert_eq!(prefs.export_folder_for(&first), sales);
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The safe zones, once shown, are shown again after a restart, and put
+    /// away stay away; a file from before they existed has them off.
+    #[test]
+    fn the_safe_zones_switch_survives_a_restart() {
+        let dirs = scratch("safe-zones");
+        let mut prefs = Preferences::load(&dirs);
+        assert!(!prefs.safe_zones, "off until asked for");
+        prefs.safe_zones = true;
+        prefs.save(&dirs);
+        assert_eq!(on_disk(&dirs)["safeZones"], true);
+
+        let mut prefs = Preferences::load(&dirs);
+        assert!(prefs.safe_zones, "the next run shows them");
+        prefs.safe_zones = false;
+        prefs.save(&dirs);
+        assert!(!Preferences::load(&dirs).safe_zones);
+
+        let older: Preferences = serde_json::from_str(r#"{"vuMeters": false}"#).unwrap();
+        assert!(!older.safe_zones);
+        let _ = std::fs::remove_dir_all(dirs.config.parent().expect("a root"));
     }
     const NAMES: [&str; 3] = ["Lime", "Sky", "Violet"];
 

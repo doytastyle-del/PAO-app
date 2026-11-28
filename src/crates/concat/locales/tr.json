@@ -523,6 +523,7 @@
   "monitor.drawnSlowly": "PAO önizlemeyi yavaş yoldan, efektsiz çiziyor; yeniden başlayana kadar böyle kalacak.",
   "monitor.previewFailed": "Önizleme başarısız: {0}",
   "monitor.previewMissing": "Önizleme başarısız: {0} eksik.",
+  "monitor.safeZones": "TikTok/Reels safe zone",
   "motion.amount": "Miktar",
   "motion.animate": "Canlandır",
   "motion.breathe": "Nefes",

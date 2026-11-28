@@ -523,6 +523,7 @@
   "monitor.drawnSlowly": "PAO is drawing the preview the slow way, without effects, until it restarts.",
   "monitor.previewFailed": "Preview failed: {0}",
   "monitor.previewMissing": "Preview failed: {0} is missing.",
+  "monitor.safeZones": "TikTok/Reels safe zone",
   "motion.amount": "Amount",
   "motion.animate": "Animate",
   "motion.breathe": "Breathe",

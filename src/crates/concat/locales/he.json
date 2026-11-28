@@ -523,6 +523,7 @@
   "monitor.drawnSlowly": "PAO מציירת את התצוגה המקדימה בדרך האיטית, בלי אפקטים, עד שתופעל מחדש.",
   "monitor.previewFailed": "התצוגה המקדימה נכשלה: {0}",
   "monitor.previewMissing": "התצוגה המקדימה נכשלה: {0} חסר.",
+  "monitor.safeZones": "TikTok/Reels safe zone",
   "motion.amount": "עוצמה",
   "motion.animate": "הנפשה",
   "motion.breathe": "נשימה",

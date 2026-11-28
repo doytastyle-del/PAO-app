@@ -523,6 +523,7 @@
   "monitor.drawnSlowly": "A PAO az újraindulásáig a lassabb módon, effektek nélkül rajzolja az előnézetet.",
   "monitor.previewFailed": "Az előnézet sikertelen: {0}",
   "monitor.previewMissing": "Az előnézet sikertelen: {0} hiányzik.",
+  "monitor.safeZones": "TikTok/Reels safe zone",
   "motion.amount": "Mérték",
   "motion.animate": "Animálás",
   "motion.breathe": "Lélegzés",

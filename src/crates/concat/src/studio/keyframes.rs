@@ -2007,6 +2007,8 @@ impl Studio {
                 .map_or(-1, |index| index as i32),
         );
         editor.set_quality_index(self.quality_of() as i32);
+        editor.set_safe_zones(crate::panes::monitor::safe_zones((width, height)));
+        editor.set_safe_zones_shown(self.prefs.safe_zones);
 
         // The Details panel, and the sheet its Modify button opens. The
         // frame, rate and duration are the active timeline's, and the panel

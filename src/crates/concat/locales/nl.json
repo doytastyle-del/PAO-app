@@ -523,6 +523,7 @@
   "monitor.drawnSlowly": "PAO tekent de voorvertoning op de trage manier, zonder effecten, tot het opnieuw start.",
   "monitor.previewFailed": "Voorvertoning mislukt: {0}",
   "monitor.previewMissing": "Voorvertoning mislukt: {0} ontbreekt.",
+  "monitor.safeZones": "TikTok/Reels safe zone",
   "motion.amount": "Hoeveelheid",
   "motion.animate": "Animeren",
   "motion.breathe": "Ademen",
