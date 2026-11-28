@@ -347,10 +347,17 @@ pub(super) fn apply(
             let Some(clip) = timeline.clip_mut(&clip_id) else {
                 return Ok(Outcome::default());
             };
-            if !matches!(
-                clip.kind,
-                ClipKind::Video | ClipKind::Image | ClipKind::Text | ClipKind::Shape
-            ) {
+            // A move is set or retimed only where there is a picture to
+            // move. One is taken off any clip: a sound detached by an
+            // earlier version kept its picture's moves, and its
+            // `timeline_read` lists them.
+            let taking_off = matches!(kind, Some(None));
+            if !taking_off
+                && !matches!(
+                    clip.kind,
+                    ClipKind::Video | ClipKind::Image | ClipKind::Text | ClipKind::Shape
+                )
+            {
                 return Err(CommandError::CannotAnimate {
                     reason: "Only a video, a picture, a title or a shape can be animated."
                         .to_owned(),

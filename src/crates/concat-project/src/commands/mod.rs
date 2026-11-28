@@ -575,10 +575,12 @@ pub enum Command {
     },
     /// Sets or takes off one of a clip's moves. Its other moves and its
     /// keys stay as they are, as with a card of the Animate panel; see
-    /// [`ClipMotion`]. Refused for a clip with no picture of its own and
-    /// for a name the slot has no move by.
+    /// [`ClipMotion`]. Setting or retiming a move is refused for a clip
+    /// with no picture of its own, and so is a name the slot has no move
+    /// by; null takes a move off any clip.
     SetClipMotion {
-        /// The clip: a video, a picture, a title or a shape.
+        /// The clip: a video, a picture, a title or a shape, or any clip
+        /// to take a move off.
         clip_id: String,
         /// Which of its moves.
         slot: MotionSlot,

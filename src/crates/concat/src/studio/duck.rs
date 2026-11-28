@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
 
-//! Duck music under speech: a sound clip's level dipped wherever someone
-//! speaks over it, as one undo step, and the dips taken off again.
+//! Duck a sound under speech - music, most often: a sound clip's level
+//! dipped wherever someone speaks over it, as one undo step, and the keys
+//! on its level taken off again.
 //!
 //! The listening runs on the project's background lane - Silero over the
 //! stretch of every clip heard with the music (`concat_speech::silence`) -
@@ -54,6 +55,22 @@ impl Studio {
             self.notify(&t("duck.noVoices"), true);
             return;
         }
+        // A file moved or deleted since it came in cannot be listened to,
+        // and the listening would fail on it in the decoder's words: say
+        // which one, by the name the bin gives it, before starting.
+        if let Some(gone) = voices
+            .iter()
+            .find(|voice| !std::path::Path::new(&voice.path).exists())
+        {
+            let name = self
+                .project()
+                .media
+                .iter()
+                .find(|item| item.path == gone.path)
+                .map_or_else(|| gone.path.clone(), |item| item.name.clone());
+            self.notify(&tf("duck.missingFile", &[&name]), true);
+            return;
+        }
         let dirs = self.host.dirs.clone();
         let asked = (clip.start, clip.duration);
         let clip_id = clip.id;
@@ -86,12 +103,14 @@ impl Studio {
         self.duck_busy = false;
         let speech = match heard.speech {
             Ok(speech) => speech,
+            // The detector's or the decoder's words go to the log: they are
+            // English, and the window may not be.
             Err(error) => {
                 log::warn!(
                     "duck: could not listen to the clips heard with {}: {error}",
                     heard.clip_id
                 );
-                self.notify(&tf("duck.failed", &[&error]), true);
+                self.notify(&t("duck.failed"), true);
                 return;
             }
         };
@@ -121,8 +140,9 @@ impl Studio {
         }
     }
 
-    /// Takes the dips off sound clip `id`: every key on its level, so it
-    /// plays at its own volume throughout again.
+    /// Takes every key off sound clip `id`'s level, so it plays at its own
+    /// volume throughout: a duck's dips, and keys set by hand alike, since
+    /// nothing tells them apart. The menu row and the notice say so.
     pub(crate) fn unduck(&mut self, id: &str) {
         let clear = Command::ClearClipKeys {
             clip_id: id.to_owned(),
