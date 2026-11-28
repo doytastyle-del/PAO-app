@@ -531,6 +531,145 @@ impl Studio {
         }
     }
 
+    // ── templates ──
+
+    /// The template `path` names in the library, if it is still there.
+    pub fn template(&self, path: &str) -> Option<templates::TemplateInfo> {
+        self.templates
+            .iter()
+            .find(|template| template.path == path)
+            .cloned()
+    }
+
+    /// Reads the template library again, so the Templates page shows a
+    /// template just saved.
+    pub fn refresh_templates(&mut self) {
+        self.templates = templates::list(&self.host.dirs.config);
+        // A poster of the user's own may be another one under the same
+        // path by now; the built-in ones cannot change while the app runs.
+        let built_in: HashSet<&str> = self
+            .templates
+            .iter()
+            .filter(|template| template.built_in)
+            .map(|template| template.path.as_str())
+            .collect();
+        self.template_posters
+            .borrow_mut()
+            .retain(|path, _| built_in.contains(path.as_str()));
+    }
+
+    /// One template's card on the Templates page.
+    pub(super) fn template_card(&self, template: &templates::TemplateInfo) -> TemplateCardData {
+        let poster = self
+            .template_posters
+            .borrow_mut()
+            .entry(template.path.clone())
+            .or_insert_with(|| {
+                if template.has_poster {
+                    template_poster(&template.path)
+                } else {
+                    slint::Image::default()
+                }
+            })
+            .clone();
+        TemplateCardData {
+            path: template.path.as_str().into(),
+            name: template.name.as_str().into(),
+            slots: i32::try_from(template.slots.len()).unwrap_or(i32::MAX),
+            seconds: template.seconds.round() as i32,
+            slot_names: template
+                .slots
+                .iter()
+                .enumerate()
+                .map(|(index, slot)| format!("{} · {}", index + 1, slot.name))
+                .collect::<Vec<String>>()
+                .join("\n")
+                .into(),
+            poster,
+        }
+    }
+
+    /// Makes a project from `template` with the files at `paths` in its
+    /// slots and opens it: where the New project sheet would make one,
+    /// named after the template and numbered past the folders already
+    /// there. The files go in in the order their names sort, which is the
+    /// order a camera or a phone shot them in. Fewer files than slots go
+    /// round again; more go into the new project's bin, for the person to
+    /// put where they like.
+    pub fn make_from_template(
+        &mut self,
+        template: templates::TemplateInfo,
+        mut paths: Vec<std::path::PathBuf>,
+    ) {
+        if paths.is_empty() || template.slots.is_empty() {
+            return;
+        }
+        paths.sort_by(|left, right| left.file_name().cmp(&right.file_name()));
+        let location = self.start.location.trim().to_owned();
+        if location.is_empty() {
+            self.notify(&t("start.chooseWhereProjectFolder"), true);
+            return;
+        }
+        let name = crate::panes::start::first_free_untitled(&template.name, |folder| {
+            std::path::Path::new(&location).join(folder).exists()
+        });
+        let wanted = template.slots.len();
+        let picked = paths.len();
+        let rest: Vec<std::path::PathBuf> = paths.iter().skip(wanted).cloned().collect();
+        log::info!(
+            "templates: making {name} from {} with {picked} file(s) for {wanted} slot(s)",
+            template.name
+        );
+        spawn_long(
+            move || -> Result<ProjectInfo, String> {
+                let mut items = Vec::new();
+                for path in paths.iter().take(wanted) {
+                    items.push(media::probe(&path.to_string_lossy())?.to_new_media());
+                }
+                let fills = template
+                    .slots
+                    .iter()
+                    .zip(items.iter().cycle())
+                    .map(|(slot, item)| templates::SlotFill {
+                        media_id: slot.media_id.clone(),
+                        item: item.clone(),
+                    })
+                    .collect();
+                std::fs::create_dir_all(&location)
+                    .map_err(|error| format!("could not create {location}: {error}"))?;
+                templates::instantiate(&template.path, &location, &name, fills)
+            },
+            move |studio, _, _, made| {
+                let opened = made.and_then(|info| {
+                    let name = info.name.clone();
+                    studio.open_project(info).map(|()| name)
+                });
+                match opened {
+                    Ok(name) => {
+                        let said = if picked < wanted {
+                            tf(
+                                "studio.madeFromTemplateRepeating",
+                                &[&name, &picked, &wanted],
+                            )
+                        } else {
+                            tf("studio.madeFromTemplate", &[&name])
+                        };
+                        studio.notify(&said, false);
+                        if !rest.is_empty() {
+                            studio.handle(crate::panes::Msg::Media(
+                                crate::panes::media_bin::MediaMsg::Import(rest),
+                            ));
+                        }
+                    }
+                    Err(error) => {
+                        log::error!("templates: making a project failed: {error}");
+                        studio.notify(&tf("studio.couldNotUseTemplate", &[&error]), true);
+                    }
+                }
+            },
+        );
+    }
+
     /// Routes one message to its pane and applies it. The pane is taken out
     /// of the studio for the duration, so its `update` can be handed the
     /// rest of the window without borrowing itself twice; a pane never
@@ -616,6 +755,27 @@ impl Studio {
                 self.assistant = pane;
                 self.assistant_to_dock();
             }
+        }
+    }
+}
+
+/// A template's poster, decoded, or no picture when it will not read.
+fn template_poster(path: &str) -> slint::Image {
+    let Ok(bytes) = templates::poster(path) else {
+        return slint::Image::default();
+    };
+    match image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg) {
+        Ok(picture) => {
+            let picture = picture.into_rgba8();
+            slint::Image::from_rgba8(slint::SharedPixelBuffer::clone_from_slice(
+                picture.as_raw(),
+                picture.width(),
+                picture.height(),
+            ))
+        }
+        Err(error) => {
+            log::warn!("templates: the poster of {path} does not read: {error}");
+            slint::Image::default()
         }
     }
 }

@@ -355,6 +355,13 @@ pub const FRAME_SIDES: (u32, u32) = (16, 8192);
 /// The slowest and fastest rate that may be typed, in frames a second.
 pub const FRAME_RATES: (f64, f64) = (1.0, 240.0);
 
+/// What a template's slots take, for the dialog that asks for its clips:
+/// footage and pictures, as Import offers them, without the sound.
+pub const TEMPLATE_CLIPS: &[&str] = &[
+    "mp4", "mov", "mkv", "webm", "avi", "m4v", "png", "jpg", "jpeg", "webp", "gif", "bmp", "tif",
+    "tiff", "svg",
+];
+
 /// A typed frame as the project can hold it: each side within
 /// [`FRAME_SIDES`] and even, rounded to the nearest even number rather
 /// than down, so 1081 becomes 1082 and not a frame a line short.
@@ -851,6 +858,10 @@ pub struct Models {
     pub vietnamese_presets: Rc<VecModel<TextPresetData>>,
     /// The sales labels, which have a shelf of their own too.
     pub sales_label_presets: Rc<VecModel<TextPresetData>>,
+    /// The Templates page: the templates that ship with the app, and the
+    /// user's own.
+    pub built_in_templates: Rc<VecModel<TemplateCardData>>,
+    pub my_templates: Rc<VecModel<TemplateCardData>>,
     /// The families a title can be set in; see `Studio::font_families`.
     pub font_families: Rc<VecModel<SharedString>>,
     /// Those of them the font picker's search lets through.
@@ -938,6 +949,8 @@ impl Models {
             language_presets: Rc::new(VecModel::default()),
             vietnamese_presets: Rc::new(VecModel::default()),
             sales_label_presets: Rc::new(VecModel::default()),
+            built_in_templates: Rc::new(VecModel::default()),
+            my_templates: Rc::new(VecModel::default()),
             font_families: Rc::new(VecModel::default()),
             font_matches: Rc::new(VecModel::default()),
             caption_styles: Rc::new(VecModel::default()),
@@ -1302,6 +1315,11 @@ pub struct Studio {
     /// Every speaker the voice engine offers, in its own order.
     /// The looks the Text page offers; see `presets`.
     pub text_presets: Vec<TextPreset>,
+    /// The template library, the built-in templates first: read at start,
+    /// and again when a template is saved.
+    pub templates: Vec<templates::TemplateInfo>,
+    /// Each template's poster, by its path, decoded once.
+    template_posters: std::cell::RefCell<HashMap<String, slint::Image>>,
     /// The fonts in the app's own folder - imported from the Text
     /// inspector, or brought by a preset - as (family, file), read once at
     /// start and added to as files come in. Offered to every title; a
@@ -3271,6 +3289,8 @@ impl Studio {
             meters: crate::meters::MeterFeed::default(),
             voiceover: crate::panes::voiceover::VoiceoverPane::default(),
             text_presets,
+            templates: templates::list(&host.dirs.config),
+            template_posters: std::cell::RefCell::new(HashMap::new()),
             installed_fonts: presets::installed_fonts(&host.dirs),
             system_fonts: Vec::new(),
             fonts_published: std::cell::Cell::new(None),
