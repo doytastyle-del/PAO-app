@@ -11,7 +11,7 @@
 use concat_core::motion::{Cycle, Move};
 use serde_json::json;
 
-use crate::commands::{MotionSlot, NewMedia, TrimEdge};
+use crate::commands::{ClipPatch, MotionSlot, NewMedia, TrimEdge};
 use crate::model::{ClipLoop, ClipMotion, ClipMove, KeyEase, KeyProperty, MediaKind};
 use crate::{Command, CommandError, Editor};
 
@@ -649,6 +649,76 @@ fn a_trimmed_clip_still_comes_on_at_its_new_start_and_goes_off_at_its_new_end() 
         0.0,
         "fades off to nothing"
     );
+}
+
+/// A sound detached by an earlier version kept its picture's moves, which
+/// `timeline_read` lists: null takes them off, as a patch of its `motion`
+/// would, while a move is still neither set on it nor retimed.
+#[test]
+fn a_move_a_sound_was_left_with_is_taken_off() {
+    let (mut editor, _) = reel();
+    let voice = created(
+        &mut editor,
+        Command::AddMedia {
+            item: footage("/footage/voice.m4a", MediaKind::Audio, Some(5.0)),
+        },
+    );
+    let sound = created(
+        &mut editor,
+        Command::AddClipAtFirstFree {
+            media_id: voice,
+            start: 0.0,
+        },
+    );
+    editor
+        .apply(Command::UpdateClip {
+            clip_id: sound.clone(),
+            patch: ClipPatch {
+                motion: Some(Some(ClipMotion {
+                    enter: moving("pop", 0.5),
+                    cycle: looping("float", 1.0, 1.0),
+                    ..ClipMotion::default()
+                })),
+                ..ClipPatch::default()
+            },
+        })
+        .expect("patches");
+    let pop = Some(Some("pop"));
+    assert!(
+        matches!(
+            animate(&mut editor, &sound, MotionSlot::In, pop, None, None),
+            Err(CommandError::CannotAnimate { .. })
+        ),
+        "a move is not set on a sound"
+    );
+    assert!(
+        matches!(
+            animate(&mut editor, &sound, MotionSlot::In, None, Some(1.0), None),
+            Err(CommandError::CannotAnimate { .. })
+        ),
+        "nor retimed there"
+    );
+    assert_eq!(
+        animate(&mut editor, &sound, MotionSlot::In, Some(None), None, None),
+        Ok(true)
+    );
+    assert_eq!(
+        animate(&mut editor, &sound, MotionSlot::Out, Some(None), None, None),
+        Ok(false),
+        "there was no exit to take off"
+    );
+    assert_eq!(
+        animate(
+            &mut editor,
+            &sound,
+            MotionSlot::Loop,
+            Some(None),
+            None,
+            None
+        ),
+        Ok(true)
+    );
+    assert_eq!(moves(&editor, &sound), None);
 }
 
 #[test]
