@@ -212,7 +212,8 @@ pub enum Request {
         spec: ExportSpec,
     },
     /// Stops a running export at its next frame. The job then ends with
-    /// [`Event::ExportFailed`] carrying [`ErrorCode::Cancelled`].
+    /// [`Event::ExportFailed`] carrying [`ErrorCode::Cancelled`]. A reading
+    /// is stopped as [`Request::SpeechCancel`] stops it.
     #[serde(rename = "export.cancel")]
     ExportCancel {
         /// The job [`Started`] named.
@@ -400,8 +401,70 @@ pub enum Request {
         #[serde(default)]
         speed: Option<f32>,
     },
+    /// Reads titles aloud where each starts, as a job, and places the reads
+    /// as sound clips, their files in the bin, in one undo step:
+    /// [`Event::SpeechProgress`] as the titles are read, ending in
+    /// [`Event::SpeechPlaced`] or [`Event::SpeechFailed`]. A read longer
+    /// than its title is read again faster, up to 1.3 times the pace, by a
+    /// voice that honours a pace; what still runs over is said in seconds.
+    /// Nothing lands until every title is read. A Vietnamese voice reads
+    /// prices, percentages and phone numbers as they are said.
+    #[serde(rename = "speech.readTitles")]
+    SpeechReadTitles {
+        /// The project folder.
+        path: String,
+        /// The titles to read, by clip id.
+        #[serde(default)]
+        clip_ids: Vec<String>,
+        /// A lane whose every title is read as well: a caption lane, say.
+        #[serde(default)]
+        track_id: Option<String>,
+        /// The speech model's id, as the models list names it. Absent, the
+        /// Vietnamese voice - Piper, else Mimic 3 - when one is downloaded,
+        /// else the model in use, else the first that is downloaded.
+        #[serde(default)]
+        model: Option<String>,
+        /// The voice's id, one the model reads with; the model's own when
+        /// absent.
+        #[serde(default)]
+        voice: Option<i32>,
+        /// The pace, from 0.5 to 2, 1 being the voice's own; 1 when absent.
+        /// The studio voice reads at its own.
+        #[serde(default)]
+        speed: Option<f32>,
+    },
+    /// Reads a script aloud and places it as a sound clip starting at
+    /// `start`, its file in the bin, in one undo step, as a job:
+    /// [`Event::SpeechProgress`] as it is read, ending in
+    /// [`Event::SpeechPlaced`] or [`Event::SpeechFailed`]. Read once, at
+    /// the pace asked for, however long it takes. A Vietnamese voice reads
+    /// prices, percentages and phone numbers as they are said.
+    #[serde(rename = "speech.narrate")]
+    SpeechNarrate {
+        /// The project folder.
+        path: String,
+        /// What to say.
+        text: String,
+        /// Where the voice starts, in seconds on the timeline.
+        start: f64,
+        /// The speech model's id, as the models list names it. Absent, the
+        /// Vietnamese voice - Piper, else Mimic 3 - when one is downloaded,
+        /// else the model in use, else the first that is downloaded.
+        #[serde(default)]
+        model: Option<String>,
+        /// The voice's id, one the model reads with; the model's own when
+        /// absent.
+        #[serde(default)]
+        voice: Option<i32>,
+        /// The pace, from 0.5 to 2, 1 being the voice's own; 1 when absent.
+        /// The studio voice reads at its own.
+        #[serde(default)]
+        speed: Option<f32>,
+    },
     /// Stops the running reading. Its job then ends with
-    /// [`Event::SpeechFailed`] carrying [`ErrorCode::Cancelled`].
+    /// [`Event::SpeechFailed`] carrying [`ErrorCode::Cancelled`] - unless
+    /// it was already placing its voices, which land all the same, ending
+    /// it with [`Event::SpeechPlaced`].
     #[serde(rename = "speech.cancel")]
     SpeechCancel {
         /// The job [`Started`] named.
@@ -869,6 +932,28 @@ pub struct CaptionWord {
     pub text: String,
 }
 
+/// One read placed on the timeline: what it voices, where, how long it
+/// lasts, and how it was fitted to its title.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadPlaced {
+    /// The title it reads; absent for a script.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip_id: Option<String>,
+    /// Where its sound clip starts, in seconds on the timeline.
+    pub start: f64,
+    /// How long it lasts, in seconds.
+    pub duration: f64,
+    /// How many times the pace asked for it was read at to fit its title:
+    /// 1 when it fitted as it was, 1.3 at most.
+    pub rate: f32,
+    /// Seconds it runs past its title's end even so; 0 when it fits.
+    pub overflow: f64,
+    /// The sound file written, in the project's audio folder.
+    pub file: String,
+}
+
 /// Where a job is in its life.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -900,6 +985,10 @@ pub struct JobStatus {
     /// job, and when nothing was said.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub segments: Vec<CaptionSegment>,
+    /// What a reading of titles or of a script placed, once done; empty
+    /// for any other job.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reads: Vec<ReadPlaced>,
     /// Running, or how it ended.
     pub state: JobState,
     /// What it is doing: "cutout" while masks are found, "stabilize" while
@@ -934,6 +1023,7 @@ impl JobStatus {
             path: path.to_owned(),
             output: output.to_owned(),
             segments: Vec::new(),
+            reads: Vec::new(),
             state: JobState::Running,
             stage: None,
             frame: 0,
@@ -1289,6 +1379,17 @@ pub enum Event {
         /// Its length in seconds.
         duration: f64,
     },
+    /// Titles or a script were read aloud and placed on the timeline, in
+    /// one undo step. The job is over.
+    #[serde(rename = "speech.placed")]
+    SpeechPlaced {
+        /// The job.
+        job: String,
+        /// The project folder.
+        path: String,
+        /// Each read placed, in timeline order.
+        reads: Vec<ReadPlaced>,
+    },
     /// The reading did not finish. The job is over.
     #[serde(rename = "speech.failed")]
     SpeechFailed {
@@ -1368,6 +1469,7 @@ impl Event {
             | Event::ModelsFailed { job, .. }
             | Event::SpeechProgress { job, .. }
             | Event::SpeechDone { job, .. }
+            | Event::SpeechPlaced { job, .. }
             | Event::SpeechFailed { job, .. }
             | Event::ReverseProgress { job, .. }
             | Event::ReverseDone { job, .. }

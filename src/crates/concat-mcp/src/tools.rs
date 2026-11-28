@@ -83,6 +83,12 @@ pub enum Action {
     /// `captions.place` of what a hearing's job kept, corrected, or of the
     /// segments given: what was placed, in short.
     Place,
+    /// A reading aloud, the API method `method`: started, waited on until
+    /// it has placed its voices, and the project as it then stands.
+    Voice {
+        /// The method's name, `speech.verb`.
+        method: &'static str,
+    },
     /// `export.status` until the job ends or the time is up.
     ExportWait,
     /// `updateClip` with only a mask.
@@ -450,6 +456,28 @@ pub fn catalogue() -> Vec<Tool> {
             idempotent: false,
             action: Action::Place,
         },
+        Tool {
+            name: "titles_read_aloud",
+            title: "Read titles aloud",
+            description: "Voices titles where they stand: each title in `clipIds`, and every title on the lane `trackId` (a caption lane, say), is read aloud and placed as a sound clip where it starts, all in one undoable step. A read longer than its title is read again faster, up to 1.3 times the pace; each of `reads` says its `rate` and the seconds it still runs past its title (`overflow`). Without `model` it reads in the Vietnamese voice (Piper, else Mimic 3) when one is installed, saying prices, percentages and phone numbers as people do; `speed` is the pace, 1 by default. Waits for the reading, reporting progress, and returns the project summary with `reads`.",
+            read_only: false,
+            destructive: false,
+            idempotent: false,
+            action: Action::Voice {
+                method: "speech.readTitles",
+            },
+        },
+        Tool {
+            name: "voiceover_add",
+            title: "Add a voice-over",
+            description: "Reads a script (`text`) aloud and places it as a sound clip starting at `start` seconds, in one undoable step: a voice-over. It is read once at the pace asked for (`speed`, 1 by default), however long that takes; the read in `reads` says its `duration` in seconds. Without `model` it reads in the Vietnamese voice (Piper, else Mimic 3) when one is installed, saying prices, percentages and phone numbers as people do. Waits for the reading, reporting progress, and returns the project summary with `reads`.",
+            read_only: false,
+            destructive: false,
+            idempotent: false,
+            action: Action::Voice {
+                method: "speech.narrate",
+            },
+        },
         command(
             "keyframe_set",
             "Set a keyframe",
@@ -585,7 +613,7 @@ pub fn catalogue() -> Vec<Tool> {
         method(
             "export_cancel",
             "Cancel an export",
-            "Stops a running export job at its next frame; it then ends as \"cancelled\".",
+            "Stops a running export job at its next frame, or a reading still going after titles_read_aloud or voiceover_add; it then ends as \"cancelled\".",
             "export.cancel",
             Raw,
         )
@@ -789,6 +817,7 @@ fn input_schema(schemas: &Schemas, tool: &Tool) -> Option<Value> {
             Some(schema)
         }
         Action::PreviewFrame => schemas.method("preview.frame"),
+        Action::Voice { method } => schemas.method(method),
         Action::Mask => {
             let update = schemas.command("updateClip")?;
             let mut masks = update
@@ -910,6 +939,13 @@ fn run(tool: &Tool, arguments: Value, context: Context<'_>) -> Result<Outcome, A
         }
         Action::Transcribe => transcribe(arguments, backend, context.cancelled, context.progress),
         Action::Place => place(arguments, backend),
+        Action::Voice { method } => voice(
+            method,
+            arguments,
+            backend,
+            context.cancelled,
+            context.progress,
+        ),
         Action::ExportWait => export_wait(arguments, backend, context.cancelled, context.progress),
         Action::PreviewFrame => preview(arguments, backend),
         Action::Mask => {
@@ -1279,6 +1315,78 @@ fn wait_seconds(arguments: &mut Value) -> Result<f64, ApiError> {
     }
 }
 
+/// `titles_read_aloud` and `voiceover_add`: the reading `method` started,
+/// waited on with its progress reported until it has placed its voices,
+/// and the project as it then stands, with what each read came to. A
+/// call the client cancels asks the reading to stop and is answered with
+/// nothing, as the protocol has it: a reading stopped before its voices
+/// are placed changes nothing, and one already placing them lands all the
+/// same. One still reading when the wait is up says so, and how to follow
+/// or stop it; its voices land when it ends.
+fn voice(
+    method: &str,
+    arguments: Value,
+    backend: &mut dyn Backend,
+    cancelled: &AtomicBool,
+    progress: Option<&dyn Fn(f64, f64, String)>,
+) -> Result<Outcome, ApiError> {
+    let path = arguments.get("path").cloned().unwrap_or(Value::Null);
+    let started = backend.call(request(method, arguments)?)?;
+    let job = started.get("job").cloned().unwrap_or(Value::Null);
+    let status = request("export.status", json!({ "job": job }))?;
+    let until = Instant::now() + Duration::from_secs_f64(WAIT_LONGEST);
+    let mut reported = -1.0_f64;
+    loop {
+        let mut current = backend.call(status.clone())?;
+        let state = current["state"].as_str().unwrap_or_default().to_owned();
+        if let Some(progress) = progress {
+            let fraction = current["fraction"].as_f64().unwrap_or(0.0).clamp(0.0, 1.0);
+            let overall = if state == "running" {
+                (fraction * 100.0).min(99.9)
+            } else {
+                100.0
+            };
+            if overall > reported {
+                reported = overall;
+                let stage = current["stage"].as_str().unwrap_or("reading");
+                progress(
+                    (overall * 10.0).round() / 10.0,
+                    100.0,
+                    format!("{state} {stage}").trim().to_owned(),
+                );
+            }
+        }
+        match state.as_str() {
+            "running" => {}
+            "done" => {
+                let view = backend.call(request("project.get", json!({ "path": path }))?)?;
+                let mut summary = summary::view(&view);
+                summary["reads"] = current["reads"].take();
+                return Ok(Outcome::json(summary));
+            }
+            _ => {
+                return Err(serde_json::from_value(current["error"].take())
+                    .unwrap_or_else(|_| ApiError::failed("the reading ended without its voices")));
+            }
+        }
+        if cancelled.load(Ordering::Relaxed) {
+            // A reading that has ended meanwhile has nothing left to stop.
+            let _ = backend.call(request("speech.cancel", json!({ "job": job }))?);
+            return Err(ApiError::new(
+                ErrorCode::Cancelled,
+                "stopped: the reading was cancelled",
+            ));
+        }
+        if Instant::now() >= until {
+            current["note"] = json!(
+                "still reading: follow the job with export_wait, or stop it with export_cancel; its voices are placed when it ends"
+            );
+            return Ok(Outcome::json(current));
+        }
+        std::thread::sleep(POLL);
+    }
+}
+
 /// `export_wait`: the job's status once it has ended, or when the time is
 /// up, with progress reported on the way.
 fn export_wait(
@@ -1484,6 +1592,14 @@ mod tests {
                 json!({ "path": "/tmp/Cut", "clipId": "c1", "segments": [{ "start": 0.0, "end": 1.2, "text": "Mua ngay", "words": [{ "start": 0.0, "end": 0.5, "text": "Mua" }, { "start": 0.5, "end": 1.2, "text": "ngay" }] }], "length": "short", "wordEffect": "karaoke", "placement": "bottom" }),
             ),
             (
+                "titles_read_aloud",
+                json!({ "path": "/tmp/Cut", "clipIds": ["c1"], "trackId": "t3", "speed": 1.1 }),
+            ),
+            (
+                "voiceover_add",
+                json!({ "path": "/tmp/Cut", "text": "Giá chỉ 199k, mua ngay!", "start": 2.5, "model": "vits-piper-vi_VN-vais1000-medium-int8", "voice": 3100 }),
+            ),
+            (
                 "keyframe_set",
                 json!({ "path": "/tmp/Cut", "clipId": "c1", "property": "scale", "at": 0.0, "value": 1.0, "ease": [0.42, 0.0, 0.58, 1.0] }),
             ),
@@ -1623,6 +1739,7 @@ mod tests {
                     request("captions.transcribe", sample)
                 }
                 Action::Place => request("captions.place", sample.clone()),
+                Action::Voice { method } => request(method, sample.clone()),
                 Action::ExportWait => {
                     let mut sample = sample.clone();
                     sample
@@ -2082,6 +2199,154 @@ mod tests {
             panic!("a failed hearing answered as heard");
         };
         assert_eq!(failed.message, "the model would not load");
+    }
+
+    /// A backend that answers a reading as the API would: its start, then
+    /// the statuses it is given, in order, the last for ever. Keeps the
+    /// methods it was asked.
+    struct Reader {
+        start: Result<Value, ApiError>,
+        statuses: std::collections::VecDeque<Value>,
+        asked: Vec<String>,
+    }
+
+    impl Reader {
+        fn new(start: Result<Value, ApiError>, statuses: &[Value]) -> Reader {
+            Reader {
+                start,
+                statuses: statuses.iter().cloned().collect(),
+                asked: Vec::new(),
+            }
+        }
+    }
+
+    impl Backend for Reader {
+        fn call(&mut self, request: Request) -> Result<Value, ApiError> {
+            let written = serde_json::to_value(&request).expect("writes");
+            let method = written["method"].as_str().unwrap_or_default().to_owned();
+            self.asked.push(method.clone());
+            match method.as_str() {
+                "speech.readTitles" | "speech.narrate" => self.start.clone(),
+                "export.status" => Ok(if self.statuses.len() > 1 {
+                    self.statuses.pop_front()
+                } else {
+                    self.statuses.front().cloned()
+                }
+                .expect("a status")),
+                "project.get" => Ok(json!({
+                    "project": {
+                        "activeTimelineId": "tl1",
+                        "timelines": [{
+                            "id": "tl1",
+                            "tracks": [{ "id": "t1" }],
+                            "clips": [{ "id": "c9", "kind": "audio", "trackId": "t1", "start": 1.0, "duration": 1.4 }],
+                        }],
+                    },
+                    "settings": { "name": "Cut" },
+                })),
+                _ => Ok(json!({})),
+            }
+        }
+
+        fn describe(&self) -> Value {
+            json!({ "mode": "test" })
+        }
+    }
+
+    fn started() -> Result<Value, ApiError> {
+        Ok(json!({ "job": "j1", "path": "/tmp/Cut", "output": "" }))
+    }
+
+    #[test]
+    fn a_reading_is_waited_on_and_returns_the_project_with_each_read() {
+        let read = json!({ "clipId": "c1", "start": 1.0, "duration": 1.4, "rate": 1.2, "overflow": 0.0, "file": "/tmp/Cut/audio/speech.wav" });
+        let mut backend = Reader::new(
+            started(),
+            &[
+                json!({ "state": "running", "stage": "reading", "fraction": 0.5 }),
+                json!({ "state": "done", "fraction": 1.0, "reads": [read] }),
+            ],
+        );
+        let seen = std::cell::RefCell::new(Vec::new());
+        let report = |progress: f64, _: f64, _: String| seen.borrow_mut().push(progress);
+        let cancelled = AtomicBool::new(false);
+        let outcome = voice(
+            "speech.readTitles",
+            json!({ "path": "/tmp/Cut", "clipIds": ["c1"] }),
+            &mut backend,
+            &cancelled,
+            Some(&report),
+        )
+        .unwrap_or_else(|error| panic!("{error}"));
+        assert!(!outcome.is_error);
+        let structured = outcome.structured.expect("an object");
+        assert_eq!(structured["reads"], json!([read]));
+        assert_eq!(structured["timeline"]["clips"][0]["id"], "c9");
+        assert_eq!(*seen.borrow(), [50.0, 100.0]);
+        assert_eq!(
+            backend.asked,
+            [
+                "speech.readTitles",
+                "export.status",
+                "export.status",
+                "project.get"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_reading_refused_or_failed_comes_back_as_its_error() {
+        let cancelled = AtomicBool::new(false);
+        let script = json!({ "path": "/tmp/Cut", "text": "Xin chào", "start": 0.0 });
+        let mut refused = Reader::new(
+            Err(ApiError::failed("no Vietnamese voice is installed")),
+            &[],
+        );
+        let error = voice(
+            "speech.narrate",
+            script.clone(),
+            &mut refused,
+            &cancelled,
+            None,
+        )
+        .err()
+        .expect("refused");
+        assert!(error.message.contains("no Vietnamese voice"), "{error}");
+        assert_eq!(refused.asked, ["speech.narrate"], "nothing waited on");
+
+        let mut failed = Reader::new(
+            started(),
+            &[
+                json!({ "state": "failed", "error": { "code": "busy", "message": "the window is busy" } }),
+            ],
+        );
+        let error = voice("speech.narrate", script, &mut failed, &cancelled, None)
+            .err()
+            .expect("failed");
+        assert_eq!(
+            (error.code, error.message.as_str()),
+            (ErrorCode::Busy, "the window is busy")
+        );
+    }
+
+    #[test]
+    fn a_cancelled_call_stops_the_reading() {
+        let mut backend = Reader::new(started(), &[json!({ "state": "running", "fraction": 0.2 })]);
+        let cancelled = AtomicBool::new(true);
+        let error = voice(
+            "speech.readTitles",
+            json!({ "path": "/tmp/Cut", "trackId": "t3" }),
+            &mut backend,
+            &cancelled,
+            None,
+        )
+        .err()
+        .expect("stopped");
+        assert_eq!(error.code, ErrorCode::Cancelled);
+        assert_eq!(
+            backend.asked,
+            ["speech.readTitles", "export.status", "speech.cancel"]
+        );
     }
 
     #[test]
