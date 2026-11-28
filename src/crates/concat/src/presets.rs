@@ -56,6 +56,7 @@ use crate::effect_names;
 use crate::i18n::t;
 
 /// One look a title can be given.
+#[derive(Clone)]
 pub struct TextPreset {
     /// Stable for ever; "default" is the plain title.
     pub id: String,

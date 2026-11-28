@@ -46,6 +46,11 @@ pub struct Host {
     /// no speech model or no language, kept up to date with the window's
     /// choices (`crate::panes::captions::share_hearing`).
     pub hearing: concat_api::DefaultHearing,
+    /// What the window's servers place an agent's captions in - the
+    /// Captions sheet's look, and its place and size when their caller
+    /// names neither - kept up to date with the sheet
+    /// (`crate::panes::captions::share_captioning`).
+    pub captioning: concat_api::DefaultCaptioning,
     /// Text to speech, and its model downloads.
     pub speech: Arc<Speech>,
     /// Titles painted to pictures, and the cache of them.
@@ -124,6 +129,7 @@ impl Host {
             exporter: Exporter::new(),
             transcriber: Arc::new(Transcriber::new()),
             hearing: concat_api::DefaultHearing::default(),
+            captioning: concat_api::DefaultCaptioning::default(),
             speech: Arc::new(Speech::new()),
             server: None,
             open_projects: concat_api::OpenProjects::default(),

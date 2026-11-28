@@ -36,6 +36,9 @@ const WAIT_LONGEST: f64 = 600.0;
 /// some ten thousand tokens, well inside what an agent's client takes from
 /// one call, so a long clip's words come in pages rather than not at all.
 const TRANSCRIPT_PAGE: usize = 24_000;
+/// How much of a lane's clips one answer of `timeline_read` holds, on the
+/// same terms: a caption lane of hundreds comes in pages.
+const LANE_PAGE: usize = TRANSCRIPT_PAGE;
 /// How many stages an export has, for one progress figure across them.
 const STAGES: usize = 5;
 
@@ -73,7 +76,7 @@ pub enum Action {
     },
     /// `version`, with how this server reaches Concat added.
     Version,
-    /// `project.get`, summarised.
+    /// `project.get`, summarised; or one lane's clips, a page at a time.
     TimelineRead,
     /// Titles at the given times, as one batch.
     Captions,
@@ -233,7 +236,7 @@ pub fn catalogue() -> Vec<Tool> {
         Tool {
             name: "timeline_read",
             title: "Read the timeline",
-            description: "An open project's active timeline as a compact summary: frame size and fps, the lanes (`tracks`, top to bottom, with their ids), every clip in time order with its id, kind, track, start, duration and end in seconds and whatever is not at its default (speed, volume, opacity, transform, effects, keyframed properties, text), and the media bin with each item's id. Read this to learn the ids other tools need.",
+            description: "An open project's active timeline as a compact summary: frame size and fps, the lanes (`tracks`, top to bottom, with their ids), every clip in time order with its id, kind, track, start, duration and end in seconds and whatever is not at its default (speed, volume, opacity, transform, effects, keyframed properties, text), and the media bin with each item's id. A caption lane says how many `captions` it holds; past 30 they are not among the clips but summed up on the lane - their span, the first and last few with their ids - and `lane` lists a lane's clips a page at a time. Read this to learn the ids other tools need.",
             read_only: true,
             destructive: false,
             idempotent: true,
@@ -773,7 +776,19 @@ fn input_schema(schemas: &Schemas, tool: &Tool) -> Option<Value> {
         Action::Method { method, .. } => schemas.method(method),
         Action::Command { op } => schemas.command(op),
         Action::Version => schemas.method("version"),
-        Action::TimelineRead => schemas.method("project.get"),
+        Action::TimelineRead => {
+            let mut schema = schemas.method("project.get")?;
+            schema["properties"]["lane"] = json!({
+                "type": "string",
+                "description": "A lane's id: its clips one by one in time order, a page at a time, in place of the summary - how a long caption lane is read.",
+            });
+            schema["properties"]["from"] = json!({
+                "type": "integer",
+                "minimum": 0,
+                "description": "With `lane`: where the list goes on, the `next` the last answer gave.",
+            });
+            Some(schema)
+        }
         Action::Transcribe => {
             let mut schema = schemas.method("captions.transcribe")?;
             schema["properties"]["timeoutSeconds"] = wait_property();
@@ -930,10 +945,7 @@ fn run(tool: &Tool, arguments: Value, context: Context<'_>) -> Result<Outcome, A
             result["mcp"] = backend.describe();
             Ok(Outcome::json(result))
         }
-        Action::TimelineRead => {
-            let result = backend.call(request("project.get", arguments)?)?;
-            Ok(Outcome::json(summary::view(&result)))
-        }
+        Action::TimelineRead => timeline_read(arguments, backend),
         Action::Captions => {
             let result = backend.call(captions(arguments)?)?;
             Ok(Outcome::json(summary::view(&result)))
@@ -954,6 +966,84 @@ fn run(tool: &Tool, arguments: Value, context: Context<'_>) -> Result<Outcome, A
             Ok(Outcome::json(summary::view(&result)))
         }
     }
+}
+
+/// `timeline_read`: the project's summary; or with `lane`, that lane's
+/// clips one by one from its clip `from` on - as many as fit in
+/// [`LANE_PAGE`], always one at least - and the one to go on from when
+/// more remain: how a caption lane the summary sums up is read.
+fn timeline_read(mut arguments: Value, backend: &mut dyn Backend) -> Result<Outcome, ApiError> {
+    let invalid = |why: &str| ApiError::invalid(format!("invalid arguments: {why}"));
+    let fields = arguments
+        .as_object_mut()
+        .ok_or_else(|| invalid("the arguments are an object"))?;
+    let lane = match fields.remove("lane") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(lane)) => Some(lane),
+        Some(_) => return Err(invalid("`lane` is a lane's id, such as \"t3\"")),
+    };
+    let from = match fields.remove("from") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(
+            value
+                .as_u64()
+                .and_then(|from| usize::try_from(from).ok())
+                .ok_or_else(|| invalid("`from` is a clip's place on its lane, from 0"))?,
+        ),
+    };
+    let Some(lane) = lane else {
+        if from.is_some() {
+            return Err(invalid(
+                "`from` goes on through one lane's clips: name the lane with `lane`",
+            ));
+        }
+        let view = backend.call(request("project.get", arguments)?)?;
+        return Ok(Outcome::json(summary::view(&view)));
+    };
+    let view = backend.call(request("project.get", arguments)?)?;
+    let clips = summary::lane(&view, &lane).ok_or_else(|| {
+        ApiError::invalid(format!(
+            "no lane {lane} on the active timeline: timeline_read lists the lanes"
+        ))
+    })?;
+    let (count, from) = (clips.len(), from.unwrap_or(0));
+    if count == 0 && from == 0 {
+        return Ok(Outcome::json(
+            json!({ "lane": lane, "clips": [], "note": "nothing is on the lane" }),
+        ));
+    }
+    if from >= count {
+        return Err(ApiError::invalid(format!(
+            "invalid arguments: lane {lane} holds {count} clips, numbered from 0"
+        )));
+    }
+    let page = page_of(clips.into_iter().skip(from), LANE_PAGE);
+    let next = from + page.len();
+    let mut result = json!({ "lane": lane, "clips": page });
+    if next < count {
+        result["next"] = json!(next);
+        result["note"] = json!(format!(
+            "clips {from} to {} of {count}: call timeline_read again with \"lane\": \"{lane}\" and \"from\": {next} for the rest",
+            next - 1
+        ));
+    }
+    Ok(Outcome::compact(result))
+}
+
+/// As many of `items` as fit in `budget` characters of their JSON, in
+/// order, and always the first.
+fn page_of(items: impl Iterator<Item = Value>, budget: usize) -> Vec<Value> {
+    let mut page = Vec::new();
+    let mut size = 0;
+    for item in items {
+        let length = item.to_string().len();
+        if !page.is_empty() && size + length > budget {
+            break;
+        }
+        size += length;
+        page.push(item);
+    }
+    page
 }
 
 /// `clip_masks`: a clip patch with only its masks.
@@ -1185,9 +1275,7 @@ fn transcript(job: &str, clip: &Value, segments: &Value, from: usize) -> Result<
         let seconds = |key: &str| summary::round(part[key].as_f64().unwrap_or(0.0), 3);
         json!({ "start": seconds("start"), "end": seconds("end"), "text": part["text"] })
     };
-    let mut page = Vec::new();
-    let mut size = 0;
-    for (index, segment) in heard.iter().enumerate().skip(from) {
+    let stretches = heard.iter().enumerate().skip(from).map(|(index, segment)| {
         let mut stretch = timed(segment);
         stretch["index"] = json!(index);
         if let Some(words) = segment["words"]
@@ -1196,13 +1284,9 @@ fn transcript(job: &str, clip: &Value, segments: &Value, from: usize) -> Result<
         {
             stretch["words"] = words.iter().map(timed).collect();
         }
-        let length = stretch.to_string().len();
-        if !page.is_empty() && size + length > TRANSCRIPT_PAGE {
-            break;
-        }
-        size += length;
-        page.push(stretch);
-    }
+        stretch
+    });
+    let page = page_of(stretches, TRANSCRIPT_PAGE);
     let next = from + page.len();
     let mut result = json!({ "job": job, "clipId": clip, "segments": page });
     if next < heard.len() {
@@ -1519,7 +1603,10 @@ mod tests {
             ("project_open", json!({ "path": "/tmp/Cut" })),
             ("project_save", json!({ "path": "/tmp/Cut" })),
             ("project_close", json!({ "path": "/tmp/Cut", "save": true })),
-            ("timeline_read", json!({ "path": "/tmp/Cut" })),
+            (
+                "timeline_read",
+                json!({ "path": "/tmp/Cut", "lane": "t3", "from": 120 }),
+            ),
             ("project_get", json!({ "path": "/tmp/Cut" })),
             (
                 "project_set_video",
@@ -1733,7 +1820,14 @@ mod tests {
                 Action::Method { method, .. } => request(method, sample.clone()),
                 Action::Command { op } => edit(op, sample.clone()),
                 Action::Version => request("version", sample.clone()),
-                Action::TimelineRead => request("project.get", sample.clone()),
+                Action::TimelineRead => {
+                    let mut sample = sample.clone();
+                    if let Some(fields) = sample.as_object_mut() {
+                        fields.remove("lane");
+                        fields.remove("from");
+                    }
+                    request("project.get", sample)
+                }
                 Action::Captions => captions(sample.clone()),
                 Action::Transcribe => {
                     let mut sample = sample.clone();
@@ -2138,8 +2232,8 @@ mod tests {
         assert_eq!(
             outcome.structured.expect("an object"),
             json!({ "createdId": "t9", "captions": 2, "canUndo": true,
-                    "first": { "start": 0.0, "end": 0.5, "text": "Son Black Rouge" },
-                    "last": { "start": 1.5, "end": 2.0, "text": "chỉ 199k" } })
+                    "first": { "id": "c10", "start": 0.0, "end": 0.5, "text": "Son Black Rouge" },
+                    "last": { "id": "c11", "start": 1.5, "end": 2.0, "text": "chỉ 199k" } })
         );
 
         let asked = backend.asked.len();
@@ -2193,6 +2287,142 @@ mod tests {
         fn describe(&self) -> Value {
             json!({ "mode": "test" })
         }
+    }
+
+    /// A caption lane of hundreds - a long clip captioned word by word - is
+    /// summed up in the summary every read and every edit answers with: on
+    /// its lane, how many, their span and the first and last few with their
+    /// ids, and none of them among the clips. `lane` reads its captions a
+    /// page at a time, each page well inside what an agent's client takes
+    /// from one call, every caption once and in order. `from` without a
+    /// lane, a lane the timeline has not and a place past its end are
+    /// refused.
+    #[test]
+    fn a_long_caption_lane_is_summed_up_and_read_a_page_at_a_time() {
+        let mut clips = vec![json!({
+            "id": "c1", "kind": "video", "trackId": "T1", "start": 0.0, "duration": 160.0,
+            "mediaId": "m1", "sourceStart": 0.0,
+        })];
+        clips.extend((0..400).map(|index| {
+            json!({ "id": format!("c{}", index + 10), "kind": "text", "trackId": "t9",
+                    "name": "giảm giá", "start": f64::from(index) * 0.4, "duration": 0.4,
+                    "text": { "content": "giảm giá" },
+                    "videoEffects": [{ "id": "concat.word-highlight" }] })
+        }));
+        let mut backend = Recording {
+            asked: Vec::new(),
+            answer: json!({
+                "project": { "activeTimelineId": "tl1", "media": [], "timelines": [{
+                    "id": "tl1", "name": "Main", "clips": clips,
+                    "tracks": [{ "id": "t9", "captions": { "style": {}, "offsetY": 0.35 } },
+                               { "id": "T1" }] }] },
+                "settings": { "name": "Cut", "width": 1080, "height": 1920, "rateNum": 30, "rateDen": 1 },
+                "canUndo": true, "canRedo": false,
+            }),
+        };
+        let toolbox = Toolbox::new();
+        let cancelled = AtomicBool::new(false);
+        let mut call = |name: &str, arguments: Value| {
+            let context = Context {
+                backend: &mut backend,
+                cancelled: &cancelled,
+                progress: None,
+            };
+            toolbox.call(name, arguments, context).expect("a tool")
+        };
+
+        let read = call("timeline_read", json!({ "path": "/p" }));
+        let text = read.content[0]["text"].as_str().expect("text").len();
+        assert!(text < 4_000, "{text} characters");
+        let summary = read.structured.expect("an object");
+        let lane = &summary["timeline"]["tracks"][0];
+        assert_eq!(lane["captions"], 400);
+        assert_eq!((&lane["start"], &lane["end"]), (&json!(0.0), &json!(160.0)));
+        assert_eq!(
+            lane["first"][0],
+            json!({ "id": "c10", "start": 0.0, "end": 0.4, "text": "giảm giá" })
+        );
+        assert_eq!(lane["first"].as_array().map(Vec::len), Some(3));
+        assert_eq!(lane["last"][2]["id"], "c409");
+        assert!(
+            lane["note"]
+                .as_str()
+                .is_some_and(|note| note.contains("\"lane\": \"t9\"")),
+            "{lane}"
+        );
+        let listed = summary["timeline"]["clips"].as_array().expect("clips");
+        assert_eq!(listed.len(), 1, "only the video: {listed:?}");
+        let trimmed = call(
+            "clip_trim",
+            json!({ "path": "/p", "clipId": "c10", "edge": "end", "delta": 0.1 }),
+        );
+        assert_eq!(
+            trimmed.structured.expect("an object")["timeline"],
+            summary["timeline"],
+            "an edit answers in the same short"
+        );
+
+        let (_, schema) = toolbox.find("timeline_read").expect("a tool");
+        let (mut from, mut pages, mut seen) = (0, 0, Vec::new());
+        loop {
+            let arguments = json!({ "path": "/p", "lane": "t9", "from": from });
+            check(schema, &arguments, schema, "timeline_read")
+                .unwrap_or_else(|why| panic!("{why}"));
+            let outcome = call("timeline_read", arguments);
+            assert!(!outcome.is_error, "{:?}", outcome.content);
+            let text = outcome.content[0]["text"].as_str().expect("text");
+            assert!(text.len() < LANE_PAGE + 500, "{} characters", text.len());
+            let page = outcome.structured.expect("an object");
+            assert_eq!(page["lane"], "t9");
+            for clip in page["clips"].as_array().expect("clips") {
+                assert!(clip.get("track").is_none(), "the lane goes without saying");
+                assert_eq!(clip["effects"], json!(["concat.word-highlight"]));
+                seen.push(clip["id"].as_str().expect("an id").to_owned());
+            }
+            pages += 1;
+            match page["next"].as_u64() {
+                Some(next) => {
+                    assert_eq!(next as usize, seen.len(), "it goes on where it stopped");
+                    let again = format!("\"from\": {next}");
+                    assert!(
+                        page["note"]
+                            .as_str()
+                            .is_some_and(|note| note.contains(&again))
+                    );
+                    from = next;
+                }
+                None => break,
+            }
+        }
+        let every: Vec<String> = (10..410).map(|id| format!("c{id}")).collect();
+        assert_eq!(seen, every, "every caption once, in time order");
+        assert!(pages > 1, "a long lane comes in pages");
+
+        for (arguments, why) in [
+            (json!({ "path": "/p", "from": 3 }), "name the lane"),
+            (json!({ "path": "/p", "lane": "t4" }), "no lane t4"),
+            (
+                json!({ "path": "/p", "lane": "t9", "from": 400 }),
+                "400 clips",
+            ),
+        ] {
+            let outcome = call("timeline_read", arguments);
+            assert!(outcome.is_error, "{why}");
+            let said = outcome.content[0]["text"].as_str().unwrap_or_default();
+            assert!(said.contains(why), "{why}: {said}");
+        }
+    }
+
+    /// What an agent is told of `timeline_read` names the number of
+    /// captions past which the summary sums a lane up.
+    #[test]
+    fn timeline_read_says_when_a_caption_lane_is_summed_up() {
+        let toolbox = Toolbox::new();
+        let (tool, schema) = toolbox.find("timeline_read").expect("a tool");
+        let past = format!("past {} ", summary::LISTED_CAPTIONS);
+        assert!(tool.description.contains(&past), "{}", tool.description);
+        assert_eq!(schema["properties"]["lane"]["type"], "string");
+        assert_eq!(schema["properties"]["from"]["type"], "integer");
     }
 
     /// A hearing still going when the wait runs out says how to take it up

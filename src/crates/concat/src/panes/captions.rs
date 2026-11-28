@@ -245,8 +245,12 @@ impl CaptionsPane {
             }
             CaptionsMsg::PlacementChanged(index) => {
                 self.placement = (index.max(0) as usize).min(2);
+                share_captioning(studio, Some(self.look()));
             }
-            CaptionsMsg::SizeChanged(index) => self.size = (index.max(0) as usize).min(2),
+            CaptionsMsg::SizeChanged(index) => {
+                self.size = (index.max(0) as usize).min(2);
+                share_captioning(studio, Some(self.look()));
+            }
             CaptionsMsg::LengthChanged(index) => {
                 self.length = Some((index.max(0) as usize).min(2));
             }
@@ -564,6 +568,8 @@ impl CaptionsPane {
             shown: self.shown,
             ..CaptionsPane::default()
         };
+        // Its rows back to where it opens, for an agent's captions too.
+        share_captioning(studio, Some(self.look()));
     }
 
     /// The clip the panel transcribes, and the one its list shows - the
@@ -895,6 +901,26 @@ pub fn share_hearing(studio: &Studio) {
     });
 }
 
+/// Brings what the window's servers place an agent's captions in up to
+/// date with the sheet: the look it sets captions in ([`caption_base`]),
+/// the font a preset brings installed only once captions are placed in
+/// it; and with `look`, which only the sheet knows and so only the sheet
+/// passes, where it places them and how large. The rest of the window
+/// passes `None` and leaves those as the sheet last said - until it says,
+/// the rows it opens on, which are the API's own. Called as a server
+/// starts and wherever one of the choices changes, so a server started
+/// long before places captions as the sheet would at the moment; a
+/// placement or a size the caller names still wins.
+pub fn share_captioning(studio: &Studio, look: Option<(f64, f64)>) {
+    let mut captioning = studio.host.captioning.get();
+    if let Some((offset_y, font_size)) = look {
+        captioning.offset_y = Some(offset_y);
+        captioning.font_size = Some(font_size);
+    }
+    (captioning.style, captioning.font) = base_look(studio);
+    studio.host.captioning.set(captioning);
+}
+
 /// Length's row for a short run of words: what the sheet opens on the
 /// first time.
 const SHORT_RUNS: usize = 1;
@@ -1097,19 +1123,39 @@ fn source_label(name: &str, start: f64) -> String {
 /// the font it brings registered on the project in the same undo step;
 /// or, for the plain preset or none, the look a title was kept as.
 fn caption_base(studio: &Studio) -> (Option<TextStyle>, Option<Command>) {
+    let (style, font) = base_look(studio);
+    (style, font.and_then(|font| font.install()))
+}
+
+/// [`caption_base`] with its font not yet installed: what an agent's
+/// captions are set in, the font put in place only when they are placed.
+fn base_look(studio: &Studio) -> (Option<TextStyle>, Option<concat_api::CaptionFont>) {
     let picked = studio
         .prefs
         .caption_style
         .as_deref()
         .filter(|id| *id != "default")
         .and_then(|id| studio.text_presets.iter().find(|preset| preset.id == id));
+    look_of(&studio.host.dirs, picked, studio.prefs.title_style.as_ref())
+}
+
+/// The look of the preset `picked` for captions, with the font it brings,
+/// installed under `dirs` once it is asked for; or, with none picked, the
+/// look a title was `kept` as.
+fn look_of(
+    dirs: &concat_host::AppDirs,
+    picked: Option<&crate::presets::TextPreset>,
+    kept: Option<&TextStyle>,
+) -> (Option<TextStyle>, Option<concat_api::CaptionFont>) {
     match picked {
-        Some(preset) => (
-            Some(preset.style.clone()),
-            crate::presets::install_font(&studio.host.dirs, preset)
-                .map(|(family, path)| Command::AddFont { family, path }),
-        ),
-        None => (studio.prefs.title_style.clone(), None),
+        Some(preset) => {
+            let font = preset.font.is_some().then(|| {
+                let (dirs, preset) = (dirs.clone(), preset.clone());
+                concat_api::CaptionFont::new(move || crate::presets::install_font(&dirs, &preset))
+            });
+            (Some(preset.style.clone()), font)
+        }
+        None => (kept.cloned(), None),
     }
 }
 
@@ -1283,6 +1329,70 @@ mod tests {
             concat_project::srt::title_cues(editor.project().active(), None).len(),
             2
         );
+    }
+
+    /// An agent's captions are set in the look the sheet sets its own in:
+    /// the preset picked, else the look a title was kept as, else the plain
+    /// one. The font a preset brings is put where the app keeps fonts only
+    /// once captions are placed in it, never as the look is shared, and is
+    /// registered then; a preset with no font brings none to register.
+    #[test]
+    fn an_agents_captions_take_the_sheets_look_and_its_font_once_placed() {
+        use concat_project::model::TextStyle;
+        let root = std::env::temp_dir().join(format!("concat-captioning-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dirs = concat_host::AppDirs::under(&root);
+        // A preset of the person's own, as it travels: a folder with its
+        // font inside.
+        let folder = crate::presets::dir(&dirs).join("brand");
+        std::fs::create_dir_all(&folder).expect("a preset's folder");
+        std::fs::write(folder.join("Brand.ttf"), b"a font").expect("its font");
+        std::fs::write(
+            folder.join("preset.toml"),
+            "id = \"studio.brand\"\nname = \"Brand\"\nfont = \"Brand.ttf\"\n\n\
+             [style]\nfontFamily = \"Brand Sans\"\ncolor = \"#ffd400\"\n",
+        )
+        .expect("its file");
+        let preset = crate::presets::user(&dirs)
+            .into_iter()
+            .next()
+            .expect("the preset reads");
+        let kept = TextStyle {
+            font_family: "Kept Serif".to_owned(),
+            ..TextStyle::default()
+        };
+
+        let (look, font) = super::look_of(&dirs, Some(&preset), Some(&kept));
+        assert_eq!(look.as_ref(), Some(&preset.style), "the preset's look");
+        assert_eq!(preset.style.font_family, "Brand Sans");
+        let installed = crate::presets::fonts_dir(&dirs).join("Brand.ttf");
+        assert!(!installed.exists(), "not installed as it is shared");
+        let Some(concat_project::Command::AddFont { family, path }) =
+            font.expect("the preset brings a font").install()
+        else {
+            panic!("its font installs");
+        };
+        assert_eq!(family, "Brand Sans");
+        assert_eq!(std::path::Path::new(&path), installed);
+        assert!(installed.is_file(), "installed once captions are placed");
+
+        let fontless = crate::presets::TextPreset {
+            font: None,
+            ..preset.clone()
+        };
+        assert!(
+            super::look_of(&dirs, Some(&fontless), Some(&kept))
+                .1
+                .is_none()
+        );
+        let (look, font) = super::look_of(&dirs, None, Some(&kept));
+        assert_eq!(look, Some(kept), "the look a title was kept as");
+        assert!(font.is_none());
+        assert!(
+            super::look_of(&dirs, None, None).0.is_none(),
+            "the plain look"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// The panel floats over a live editor: a clip with sound selected
