@@ -22,6 +22,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use concat_core::Halt;
@@ -255,6 +256,10 @@ pub struct SpeechPane {
     /// its turn or under way, and never one of a server's sharing the
     /// voice.
     stop: Option<Arc<AtomicBool>>,
+    /// The voice held for the running read until its job starts reading,
+    /// which takes it from here: Cancel lets go of it while the job still
+    /// waits its turn, so the voice is free again at once.
+    held: Option<Arc<Mutex<Option<concat_speech::tts::Lease>>>>,
     /// How far the running read looks.
     pub pace: Pace,
     /// The model and the length of the running read: what its timing is
@@ -553,6 +558,13 @@ impl SpeechPane {
                 if let Some(stop) = self.stop.take() {
                     stop.store(true, Ordering::Release);
                 }
+                // Still waiting its turn: the voice goes back now, not when
+                // the job reaches a worker only to find itself stopped.
+                if let Some(held) = self.held.take()
+                    && let Ok(mut slot) = held.lock()
+                {
+                    slot.take();
+                }
                 self.running = false;
                 self.open = false;
             }
@@ -560,6 +572,7 @@ impl SpeechPane {
             SpeechMsg::Finished(result) => {
                 self.running = false;
                 self.stop = None;
+                self.held = None;
                 if let (Ok(_), Some((model, chars))) = (result.as_ref(), self.reading.take()) {
                     self.timings.keep(&model, self.pace.learned(chars));
                 }
@@ -740,12 +753,19 @@ impl SpeechPane {
         };
         let stop = held.stop();
         self.stop = Some(Arc::clone(&stop));
+        let held = Arc::new(Mutex::new(Some(held)));
+        self.held = Some(Arc::clone(&held));
         let dirs = studio.host.dirs.clone();
         self.running = true;
         self.message.clear();
         let epoch = crate::host::project_epoch();
         spawn_long_in_project(
             move || {
+                // Taken from the sheet as the read begins; gone means it was
+                // cancelled while it waited.
+                let Some(held) = held.lock().ok().and_then(|mut slot| slot.take()) else {
+                    return Err(Halt::Cancelled);
+                };
                 let spoken = held.speak(&dirs, &request, move |stage| {
                     on_ui_in_project(epoch, move |studio, _, _| {
                         studio.handle(Msg::Speech(SpeechMsg::Progress(stage)));
@@ -755,12 +775,12 @@ impl SpeechPane {
                 Ok::<_, Halt>(summary)
             },
             move |studio, _, _, result| {
-                // Cancelled after the voice was read: nothing lands.
-                let result = if stop.load(Ordering::Acquire) {
-                    Err(Halt::Cancelled)
-                } else {
-                    result
-                };
+                // A read Cancel stopped lands nothing, read or not: Cancel
+                // set the sheet back then, and a sheet opened or a read
+                // begun since is left be.
+                if stop.load(Ordering::Acquire) {
+                    return;
+                }
                 studio.handle(Msg::Speech(SpeechMsg::Finished(Box::new(result))))
             },
         );
