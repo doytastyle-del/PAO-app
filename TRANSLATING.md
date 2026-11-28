@@ -92,6 +92,9 @@ belongs, or a stale line.
 A language's words for the effects go in
 `src/crates/concat/locales/effects/<code>.json`, compiled in through `TABLES`
 in `src/crates/concat/src/effect_names.rs`: package names and descriptions
-by package id, and shelves, knob groups, knob labels and choices by the
-English they translate. Vietnamese has one. Its test fails on a package or a
-word a table lacks, and on one no manifest uses any more.
+by package id, and shelves, knob groups, knob labels, choices and units by
+the English they translate. Vietnamese has one. Its test fails on a package or a
+word a table lacks, and on one no manifest uses any more. A unit with a
+letter in it needs a line, written as itself where the language writes it
+the same (`K`, `dB`); one of signs alone (`%`, `°`) needs none. Keep units
+short: the number field beside them is narrow.

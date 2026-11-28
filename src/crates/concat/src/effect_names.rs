@@ -8,8 +8,8 @@
 //! knobs in English, in manifests that are the package format's and the
 //! same in every build. A language's words for them live in
 //! `locales/effects/<code>.json`, beside the interface's own strings:
-//! package names and descriptions by id, and shelf, group, knob and choice
-//! labels by the English they translate. Anything a table lacks -
+//! package names and descriptions by id, and shelf, group, knob, choice
+//! and unit labels by the English they translate. Anything a table lacks -
 //! someone's own package, a word not yet translated - stays as its
 //! manifest says it, so a new package is never nameless.
 //!
@@ -42,6 +42,9 @@ struct Table {
     /// A list knob's choices by their English.
     #[serde(default)]
     choices: HashMap<String, String>,
+    /// The units a knob's number is in, by their English: "words/s".
+    #[serde(default)]
+    units: HashMap<String, String>,
 }
 
 /// The tables this build carries, by language code.
@@ -105,6 +108,13 @@ pub fn choice(english: &str) -> String {
     look_up(|table| &table.choices, english, english)
 }
 
+/// The unit a knob's number is in, as the field beside it shows it, by
+/// its English. How the number is read out goes by the English still
+/// (the inspector's `format_of`).
+pub fn unit(english: &str) -> String {
+    look_up(|table| &table.units, english, english)
+}
+
 /// `text` as a search compares it: in lower case, with the marks
 /// Vietnamese puts on its vowels - the five tones, and the hats, horn and
 /// breve - taken off, and đ read as d. Typing "mo" finds "Làm mờ", and
@@ -149,11 +159,15 @@ mod tests {
 
     /// Every table reads, names and describes every built-in package,
     /// translates every shelf, subhead, knob and choice the catalogue
-    /// shows, and holds nothing that is not there: a package added or
-    /// renamed, or a knob relabelled, upstream shows here, not as English
-    /// in a Vietnamese window. The library's combined shelves are shelves
-    /// too: the phone's pill bar offers them (media-pane.slint's
-    /// `CategoryPillBar`) and `Package::matches_category` gathers them.
+    /// shows and every unit with a letter in it, and holds nothing that is
+    /// not there: a package added or renamed, or a knob relabelled,
+    /// upstream shows here, not as English in a Vietnamese window. The
+    /// library's combined shelves are shelves too: the phone's pill bar
+    /// offers them (media-pane.slint's `CategoryPillBar`) and
+    /// `Package::matches_category` gathers them. A unit that reads the
+    /// same in the language - K, dB, px - is listed as itself, so that a
+    /// new one upstream is not let through unread; one of signs alone, %
+    /// or °, needs no line.
     #[test]
     fn every_table_reads_and_names_the_catalogue_as_it_is() {
         let catalogue = concat_effects::Catalogue::builtin();
@@ -173,6 +187,7 @@ mod tests {
         let mut groups = std::collections::HashSet::new();
         let mut knobs = std::collections::HashSet::new();
         let mut choices = std::collections::HashSet::new();
+        let mut units = std::collections::HashSet::new();
         for package in catalogue.packages() {
             let meta = &package.manifest.effect;
             shelves.insert(meta.category.clone());
@@ -183,6 +198,9 @@ mod tests {
                     groups.insert(param.group.clone());
                 }
                 choices.extend(param.labels.iter().cloned());
+                if param.unit.chars().any(char::is_alphabetic) {
+                    units.insert(param.unit.clone());
+                }
             }
         }
         for (code, text) in TABLES {
@@ -217,6 +235,7 @@ mod tests {
                 ("group", &table.groups, &groups),
                 ("knob", &table.knobs, &knobs),
                 ("choice", &table.choices, &choices),
+                ("unit", &table.units, &units),
             ];
             for (what, words, used) in in_use {
                 for english in used.iter().filter(|word| !word.is_empty()) {
@@ -238,11 +257,12 @@ mod tests {
         assert_eq!(name("someone.own", "Own"), "Own");
         assert_eq!(description("someone.own", "Their own."), "Their own.");
         assert_eq!(knob("No Such Knob"), "No Such Knob");
+        assert_eq!(unit("%"), "%");
     }
 
     /// In a Vietnamese window the catalogue reads in Vietnamese - a package
-    /// by its id, a shelf, subhead, knob or choice by its English - and in
-    /// an English one as its manifests write it.
+    /// by its id, a shelf, subhead, knob, choice or unit by its English -
+    /// and in an English one as its manifests write it.
     #[test]
     fn the_catalogue_reads_in_the_interface_s_language() {
         let _language = crate::i18n::language_lock();
@@ -256,6 +276,9 @@ mod tests {
                 group("Lightness"),
                 knob("Radius"),
                 choice("Heart"),
+                knob("Pace"),
+                unit("words/s"),
+                unit("st"),
             ]
         };
         crate::i18n::select("vi", &dirs);
@@ -269,7 +292,10 @@ mod tests {
                 "Làm mờ",
                 "Ánh sáng",
                 "Bán kính",
-                "Trái tim"
+                "Trái tim",
+                "Nhịp đọc",
+                "chữ/s",
+                "½ cung"
             ]
         );
         assert_eq!(
@@ -280,7 +306,10 @@ mod tests {
                 "Blur",
                 "Lightness",
                 "Radius",
-                "Heart"
+                "Heart",
+                "Pace",
+                "words/s",
+                "st"
             ]
         );
     }

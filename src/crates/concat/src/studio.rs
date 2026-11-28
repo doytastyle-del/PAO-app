@@ -2470,7 +2470,7 @@ fn adjust_rows(chain: &[AppliedFilter], at: Option<f64>) -> Vec<AppliedParamData
                 key: param.key.as_str().into(),
                 label: effect_names::knob(&param.label).into(),
                 group: effect_names::group(&param.group).into(),
-                unit: param.unit.as_str().into(),
+                unit: effect_names::unit(&param.unit).into(),
                 min: param.min as f32,
                 max: param.max as f32,
                 step: if param.step > 0.0 {
@@ -2681,7 +2681,7 @@ fn chain_rows(chain: &[AppliedFilter]) -> (Vec<AppliedEntryData>, Vec<AppliedPar
                 key: param.key.as_str().into(),
                 label: effect_names::knob(&param.label).into(),
                 group: "".into(),
-                unit: param.unit.as_str().into(),
+                unit: effect_names::unit(&param.unit).into(),
                 min: param.min as f32,
                 max: param.max as f32,
                 step: step as f32,

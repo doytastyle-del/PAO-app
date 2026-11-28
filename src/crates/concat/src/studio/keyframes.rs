@@ -1183,7 +1183,7 @@ impl Studio {
                         key: param.key.as_str().into(),
                         label: effect_names::knob(&param.label).into(),
                         group: "".into(),
-                        unit: param.unit.as_str().into(),
+                        unit: effect_names::unit(&param.unit).into(),
                         min: param.min as f32,
                         max: param.max as f32,
                         step: step as f32,

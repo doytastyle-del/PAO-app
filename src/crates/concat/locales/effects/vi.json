@@ -443,7 +443,7 @@
     "Motion Blur": "Mờ chuyển động",
     "Noise": "Nhiễu",
     "Order": "Thứ tự",
-    "Pace": "Nhịp đọc (chữ/giây)",
+    "Pace": "Nhịp đọc",
     "Picture Size": "Cỡ hình",
     "Pitch": "Cao độ",
     "Pop": "Độ nổi",
@@ -551,5 +551,16 @@
     "Warm": "Ấm",
     "White": "Trắng",
     "Whole word": "Cả chữ"
+  },
+  "units": {
+    "/s": "/s",
+    "BPM": "BPM",
+    "EV": "EV",
+    "K": "K",
+    "dB": "dB",
+    "px": "px",
+    "s": "s",
+    "st": "½ cung",
+    "words/s": "chữ/s"
   }
 }
