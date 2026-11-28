@@ -199,11 +199,14 @@ class ConcatApi(val engine: EngineBridge) {
         return (request(request) as JSONObject).getString("job")
     }
 
-    /** Puts [segments] over [clipId] as titles, one undo step. */
+    /**
+     * Puts [segments] over [clipId] as titles, one undo step: each line as
+     * it was reviewed one title, not the short runs the API cuts by default.
+     */
     suspend fun captionsPlace(path: String, clipId: String, segments: List<CaptionSegment>, placement: String, size: String) = view(
         method("captions.place").put("path", path).put("clipId", clipId)
             .put("segments", JSONArray().apply { segments.forEach { put(it.toJson()) } })
-            .put("placement", placement).put("size", size),
+            .put("placement", placement).put("size", size).put("length", "line"),
     )
 
     suspend fun captionsCancel(job: String) = request(method("captions.cancel").put("job", job))
