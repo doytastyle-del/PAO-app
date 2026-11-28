@@ -43,6 +43,15 @@ Hiệu ứng chữ còn nằm trong mục **Hiệu ứng › Chữ**: *Tô sáng
 - **Kệ "Nhãn bán hàng":** SALE, -50%, GIẢM GIÁ, GIÁ SỐC, 199K, giá cũ gạch ngang, FREESHIP, MUA NGAY, CHỈ HÔM NAY và các nhãn khác.
 - **Hiệu ứng, bộ lọc, chuyển cảnh mang tên tiếng Việt.** Ô tìm kiếm gõ không dấu cũng ra: gõ "mo" ra "Làm mờ", gõ tiếng Anh cũng được.
 
+## Xuất video
+
+- **Preset TikTok / Reels / Shorts:** chọn ngay đầu nhóm Output trong bảng Xuất. Video ra cỡ 1080×1920, giữ nhịp khung hình của timeline, nén H.264 khoảng 10 Mbps, tiếng AAC. Như vậy app đăng lên nén lại lần nữa vẫn còn đẹp, mà một phút video chỉ khoảng 75 MB. Có thêm preset YouTube 16:9. Preset không hợp với khung hình của timeline thì hiện mờ, và app ghi rõ lý do.
+- **Nhớ thư mục xuất:** thư mục anh chọn lần trước sẽ là nơi lưu mặc định cho các lần xuất sau, kể cả sau khi mở lại app.
+
+## Vùng an toàn TikTok/Reels
+
+Với timeline 9:16, bấm nút vùng an toàn trên khung xem trước. App tô mờ những chỗ giao diện TikTok/Reels che mất: cột nút bên phải, dải chú thích phía dưới, thanh trên cùng. Chữ và sản phẩm nên đặt trong khung an toàn còn lại.
+
 ## Hoạt ảnh
 
 Trong phần Thuộc tính của clip, mục **Hoạt ảnh** có ba trang: Vào, Ra và Lặp. Một số kiểu có sẵn: Hiện dần, Trượt từ phải, Trượt từ trái, Phóng to, Xoay vào, Nhịp đập, Bồng bềnh, Nhấp nháy.
