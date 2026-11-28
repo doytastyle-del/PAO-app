@@ -774,6 +774,7 @@ impl SpeechPane {
         self.running = true;
         self.message.clear();
         let epoch = crate::host::project_epoch();
+        let halted = Arc::clone(&stop);
         spawn_long_in_project(
             move || {
                 // Taken from the sheet as the read begins; gone means it was
@@ -782,7 +783,13 @@ impl SpeechPane {
                     return Err(Halt::Cancelled);
                 };
                 let spoken = held.speak(&dirs, &request, move |stage| {
+                    let halted = Arc::clone(&halted);
                     on_ui_in_project(epoch, move |studio, _, _| {
+                        // A read Cancel stopped moves no bar: the sheet may
+                        // be on a newer read by now.
+                        if halted.load(Ordering::Acquire) {
+                            return;
+                        }
                         studio.handle(Msg::Speech(SpeechMsg::Progress(stage)));
                     });
                 })?;
