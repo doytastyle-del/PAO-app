@@ -739,6 +739,7 @@ impl Api {
                 size,
                 length,
                 word_effect,
+                keywords,
             } => view(self.place_captions(
                 &path,
                 &clip_id,
@@ -747,6 +748,7 @@ impl Api {
                 size.as_deref(),
                 length.as_deref(),
                 word_effect.as_deref(),
+                keywords,
             )?),
             Request::CaptionsCancel { job } => {
                 self.cancel_transcription(&job)?;
@@ -1575,6 +1577,7 @@ impl Api {
         size: Option<&str>,
         length: Option<&str>,
         word_effect: Option<&str>,
+        keywords: bool,
     ) -> Result<EditorView, ApiError> {
         use concat_host::captions::{
             CAPTION_OFFSETS, CAPTION_SIZES, Heard, Length, Word, WordEffect, caption_look,
@@ -1649,7 +1652,7 @@ impl Api {
             .collect();
         let look = (offset, font_size);
         let style = caption_look(look, None).style;
-        let cues = heard_cues(&heard, start, speed, length, effect, &style, false);
+        let cues = heard_cues(&heard, start, speed, length, effect, &style, keywords);
         let Some(command) = place_captions(cues, look, None) else {
             return Err(ApiError::invalid("there are no words to place"));
         };
@@ -3620,6 +3623,7 @@ mod tests {
             size: None,
             length: None,
             word_effect: None,
+            keywords: false,
         }));
         err(api.dispatch(Request::CaptionsPlace {
             path,
@@ -3634,6 +3638,7 @@ mod tests {
             size: None,
             length: None,
             word_effect: None,
+            keywords: false,
         }));
     }
 
@@ -3733,6 +3738,25 @@ mod tests {
             (keys[1].at - 0.5 / 3.0).abs() < 1e-9,
             "the second word's key where it was said: {keys:?}"
         );
+        ok(api.dispatch(Request::EditUndo { path: path.clone() }));
+
+        let mut asked = place(None, None);
+        if let Request::CaptionsPlace { keywords, .. } = &mut asked {
+            *keywords = true;
+        }
+        let picked = captions(view(ok(api.dispatch(asked))));
+        let runs: Vec<Vec<(usize, usize)>> = picked
+            .iter()
+            .map(|clip| {
+                clip.text
+                    .as_ref()
+                    .map(|text| text.runs.iter().map(|run| (run.start, run.end)).collect())
+                    .unwrap_or_default()
+            })
+            .collect();
+        assert_eq!(runs.len(), 2);
+        assert_eq!(runs[0].first(), Some(&(0, 8)), "\"Mua ngay\" picked out");
+        assert!(runs[1].is_empty(), "nothing to pick out in \"nhé bạn\"");
         ok(api.dispatch(Request::EditUndo { path: path.clone() }));
 
         let wrong = err(api.dispatch(place(Some("paragraph"), None)));
@@ -4813,6 +4837,7 @@ mod tests {
             size: None,
             length: None,
             word_effect: None,
+            keywords: false,
         }));
         assert_eq!(edits(), 3, "captions");
         ok(api.dispatch(Request::ClipsFreeze {
@@ -4901,6 +4926,7 @@ mod tests {
                 size: None,
                 length: None,
                 word_effect: None,
+                keywords: false,
             },
             Request::MediaPeaks {
                 path: Some(path.clone()),

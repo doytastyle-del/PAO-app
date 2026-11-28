@@ -1083,8 +1083,9 @@ pub fn system_prompt(project: &str, exports: &Path, language: &str) -> String {
          each with its time - in Vietnamese by default in a Vietnamese window, or pass language - \
          and captions_place lays them down from that hearing's job, in short runs, whole lines or \
          one word at a time, with a word effect such as karaoke or highlight when the user wants \
-         one. Give it as corrections only the lines it misheard, such as a brand, a price or a \
-         phone number.\n\
+         one, and with keywords on to pick out sales words and prices in a colour of their own. \
+         Give it as corrections only the lines it misheard, such as a brand, a price or a phone \
+         number.\n\
          - When you are done, say in a sentence or two what you changed.\n\
          \n\
          The project is live in the window: each edit appears on the user's screen at once and \

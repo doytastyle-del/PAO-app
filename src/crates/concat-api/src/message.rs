@@ -279,6 +279,12 @@ pub enum Request {
         /// (the words come in as they are said); none when absent.
         #[serde(default)]
         word_effect: Option<String>,
+        /// Whether each caption's sales words and prices ("giảm giá",
+        /// "freeship", "mua ngay", "199k", "50%") are picked out in a
+        /// colour its look suits, as sellers caption their videos; off
+        /// when absent.
+        #[serde(default)]
+        keywords: bool,
     },
     /// Stops the transcription, running or still waiting its turn. Its job
     /// then ends with [`Event::CaptionsFailed`] carrying
