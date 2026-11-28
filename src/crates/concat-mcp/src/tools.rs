@@ -802,16 +802,20 @@ fn input_schema(schemas: &Schemas, tool: &Tool) -> Option<Value> {
             });
             schema["properties"]["after"] = json!({
                 "type": "string",
-                "description": "With `lane`: the id of the last clip the previous page listed; the list goes on from the clip after it, even if the lane changed in between.",
+                "description": "With `lane`: the id of the last clip the previous page listed; the list goes on from the clip after it, or from `nextId` should the lane now have that first, even if the lane changed in between.",
+            });
+            schema["properties"]["nextId"] = json!({
+                "type": "string",
+                "description": "With `after`: the `nextId` the previous page gave, the first clip it did not list; should `after` be gone, or now come after it, the list goes on from it.",
             });
             schema["properties"]["afterStart"] = json!({
                 "type": "number",
-                "description": "With `after`: the `afterStart` the previous page gave, that clip's start; should the clip be gone from the lane, the list goes on from the first clip starting later.",
+                "description": "With `after`: the `afterStart` the previous page gave, that clip's start; should that clip and `nextId` both be gone from the lane, the list goes on from the first clip starting no earlier.",
             });
             schema["properties"]["from"] = json!({
                 "type": "integer",
                 "minimum": 0,
-                "description": "With `lane`: where the list goes on by place, the `next` the last answer gave. Clips added or removed between pages move the places; `after` does not skip.",
+                "description": "With `lane`: where the list goes on by place, the `next` the last answer gave. Clips added or removed between pages move the places; `after` with `nextId` does not skip.",
             });
             Some(schema)
         }
@@ -956,12 +960,15 @@ fn run(tool: &Tool, arguments: Value, context: Context<'_>) -> Result<Outcome, A
 
 /// `timeline_read`: the project's summary; or with `lane`, that lane's
 /// clips one by one - as many as fit in [`LANE_PAGE`], always one at
-/// least - from just `after` the clip the page before ended on, wherever
-/// the lane has it now, or from its clip `from` by place; and when more
-/// remain, the clip this page ends on, to go on after: how a caption lane
-/// the summary sums up is read. Going on after a clip, rather than from a
-/// place, skips nothing when an edit between pages adds or takes away
-/// clips before it.
+/// least - from just `after` the clip the page before ended on or from
+/// `nextId`, the first clip it left out, whichever the lane now has
+/// first, wherever it has them, or from its clip `from` by place; and
+/// when more remain, the clip this page ends on and the first it leaves
+/// out, to go on from: how a caption lane the summary sums up is read.
+/// Going on from those two clips, rather than from a place, skips nothing
+/// when an edit between pages adds or takes away clips before them, nor
+/// when a ripple takes away the clip a page ended on and pulls the clips
+/// after it back onto or before where it was.
 fn timeline_read(mut arguments: Value, backend: &mut dyn Backend) -> Result<Outcome, ApiError> {
     let invalid = |why: &str| ApiError::invalid(format!("invalid arguments: {why}"));
     let fields = arguments
@@ -994,9 +1001,19 @@ fn timeline_read(mut arguments: Value, backend: &mut dyn Backend) -> Result<Outc
                 .ok_or_else(|| invalid("`afterStart` is a start in seconds"))?,
         ),
     };
+    let unlisted = match fields.remove("nextId") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(unlisted)) => Some(unlisted),
+        Some(_) => return Err(invalid("`nextId` is a clip's id, such as \"c13\"")),
+    };
     if since.is_some() && after.is_none() {
         return Err(invalid(
             "`afterStart` goes with `after`: the start of the clip it names",
+        ));
+    }
+    if unlisted.is_some() && after.is_none() {
+        return Err(invalid(
+            "`nextId` goes with `after`: the first clip the page that gave both did not list",
         ));
     }
     let Some(lane) = lane else {
@@ -1025,30 +1042,47 @@ fn timeline_read(mut arguments: Value, backend: &mut dyn Backend) -> Result<Outc
             json!({ "lane": lane, "clips": [], "note": "nothing is on the lane" }),
         ));
     }
-    // Where the page begins: at a place; or just after the clip named,
-    // wherever the lane has it now - or, with that clip gone from the
-    // lane, at the first clip that starts later than it did (`gone`).
-    let (first, gone) = match &after {
-        None => (from.unwrap_or(0), None),
-        Some(after) => match clips
+    // Where the page begins: at a place; or going on from the page before,
+    // at whichever the lane now has first of the clip just after the one
+    // that page ended on and the first it left out (`nextId`), wherever
+    // the lane has them now - a clip listed again is harmless, one skipped
+    // is not - or, with both gone from the lane, at the first clip that
+    // starts no earlier than the one it ended on did (`gone`), which may
+    // miss one a ripple pulled back further, and says so.
+    let place = |id: &str| {
+        clips
             .iter()
-            .position(|clip| clip["id"].as_str() == Some(after.as_str()))
-        {
-            Some(at) => (at + 1, None),
-            None => {
-                let since = since.ok_or_else(|| {
-                    ApiError::invalid(format!(
-                        "invalid arguments: clip {after} is no longer on lane {lane} - removed, or moved to another lane, since the page that listed it - so the list cannot go on after it: give \"afterStart\" too, the start that page gave, to go on from the first clip that starts later, or read the lane again from its first clip"
-                    ))
-                })?;
-                let later = clips
-                    .iter()
-                    .position(|clip| clip["start"].as_f64().is_some_and(|start| start > since))
-                    .unwrap_or(count);
-                (later, Some(since))
-            }
-        },
+            .position(|clip| clip["id"].as_str() == Some(id))
     };
+    let past = after.as_deref().and_then(place).map(|at| at + 1);
+    let resumed = unlisted.as_deref().and_then(place);
+    // `nextId` gone from the lane as well, said after `after` is.
+    let nor = match (&unlisted, resumed) {
+        (Some(unlisted), None) => format!(", nor is clip {unlisted}"),
+        _ => String::new(),
+    };
+    let (first, gone) = match (&after, past.into_iter().chain(resumed).min()) {
+        (None, _) => (from.unwrap_or(0), None),
+        (Some(_), Some(at)) => (at, None),
+        (Some(after), None) => {
+            let since = since.ok_or_else(|| {
+                ApiError::invalid(match &unlisted {
+                    None => format!(
+                        "invalid arguments: clip {after} is no longer on lane {lane} - removed, or moved to another lane, since the page that listed it - so the list cannot go on after it: give \"nextId\" and \"afterStart\" too, as that page gave them, to go on from the first clip it did not list or, with that gone as well, from the first clip that starts no earlier; or read the lane again from its first clip"
+                    ),
+                    Some(unlisted) => format!(
+                        "invalid arguments: clip {after} is no longer on lane {lane} - removed, or moved to another lane, since the page that listed it - nor is clip {unlisted}, the first it did not list, so the list cannot go on after it: give \"afterStart\" too, the start that page gave, to go on from the first clip that starts no earlier, or read the lane again from its first clip"
+                    ),
+                })
+            })?;
+            let later = clips
+                .iter()
+                .position(|clip| clip["start"].as_f64().is_some_and(|start| start >= since))
+                .unwrap_or(count);
+            (later, Some(since))
+        }
+    };
+    let missed = "a clip a ripple pulled back onto or before that start may be missed: read the lane from its first clip to be sure";
     if first >= count {
         let Some(after) = &after else {
             return Err(ApiError::invalid(format!(
@@ -1057,7 +1091,7 @@ fn timeline_read(mut arguments: Value, backend: &mut dyn Backend) -> Result<Outc
         };
         let note = match gone {
             Some(since) => format!(
-                "clip {after} is no longer on lane {lane}, and no clip on it starts after {since} s: the list is done"
+                "clip {after} is no longer on lane {lane}{nor}, and no clip on it starts at or after {since} s: the list is done, though {missed}"
             ),
             None => format!("clip {after} is the last on lane {lane}: the list is done"),
         };
@@ -1065,28 +1099,35 @@ fn timeline_read(mut arguments: Value, backend: &mut dyn Backend) -> Result<Outc
             json!({ "lane": lane, "clips": [], "note": note }),
         ));
     }
-    let page = page_of(clips.into_iter().skip(first), LANE_PAGE);
+    let page = page_of(clips[first..].iter().cloned(), LANE_PAGE);
     let next = first + page.len();
     let end = page
         .last()
         .map(|clip| (clip["id"].clone(), clip["start"].clone()));
     let mut result = json!({ "lane": lane, "clips": page });
     let mut notes = Vec::new();
-    if let (Some(after), Some(since)) = (&after, gone) {
-        notes.push(format!(
-            "clip {after} is no longer on lane {lane}: the list goes on from the first clip that starts after {since} s"
-        ));
+    if let (Some(after), None) = (&after, past) {
+        notes.push(match gone {
+            Some(since) => format!(
+                "clip {after} is no longer on lane {lane}{nor}: the list goes on from the first clip that starts at or after {since} s, and {missed}"
+            ),
+            None => format!(
+                "clip {after} is no longer on lane {lane}: the list goes on from the first clip the page before did not list"
+            ),
+        });
     }
-    if next < count
-        && let Some((id, start)) = end
-    {
-        // `next` still names the place, for an agent going on `from` it.
+    if let (Some((id, start)), Some(left)) = (end, clips.get(next)) {
+        // `next` still names the place, for an agent going on `from` it;
+        // `nextId` the first clip left out, to go on from should a ripple
+        // take the clip this page ends on away.
         result["next"] = json!(next);
         result["after"] = id.clone();
         result["afterStart"] = start.clone();
+        result["nextId"] = left["id"].clone();
         notes.push(format!(
-            "clips {first} to {} of {count}: call timeline_read again with \"lane\": \"{lane}\", \"after\": {id} and \"afterStart\": {start} for the rest",
-            next - 1
+            "clips {first} to {} of {count}: call timeline_read again with \"lane\": \"{lane}\", \"after\": {id}, \"afterStart\": {start} and \"nextId\": {} for the rest",
+            next - 1,
+            left["id"]
         ));
     }
     if !notes.is_empty() {
@@ -1599,7 +1640,7 @@ mod tests {
             ("project_close", json!({ "path": "/tmp/Cut", "save": true })),
             (
                 "timeline_read",
-                json!({ "path": "/tmp/Cut", "lane": "t3", "after": "c120", "afterStart": 48.5 }),
+                json!({ "path": "/tmp/Cut", "lane": "t3", "after": "c120", "afterStart": 48.5, "nextId": "c121" }),
             ),
             ("project_get", json!({ "path": "/tmp/Cut" })),
             (
@@ -1902,7 +1943,7 @@ mod tests {
                 Action::TimelineRead => {
                     let mut sample = sample.clone();
                     if let Some(fields) = sample.as_object_mut() {
-                        for paging in ["lane", "from", "after", "afterStart"] {
+                        for paging in ["lane", "from", "after", "afterStart", "nextId"] {
                             fields.remove(paging);
                         }
                     }
@@ -2463,15 +2504,24 @@ mod tests {
                 Some(next) => {
                     assert_eq!(next as usize, seen.len(), "it goes on where it stopped");
                     assert_eq!(page["after"], json!(seen.last()), "the page's last clip");
-                    let again = format!("\"after\": {}", page["after"]);
-                    assert!(
-                        page["note"]
-                            .as_str()
-                            .is_some_and(|note| note.contains(&again)),
-                        "{page}"
+                    assert_eq!(
+                        page["nextId"],
+                        json!(format!("c{}", 10 + seen.len())),
+                        "the first clip it left out"
                     );
-                    arguments = json!({ "path": "/p", "lane": "t9",
-                                        "after": page["after"], "afterStart": page["afterStart"] });
+                    for again in [
+                        format!("\"after\": {}", page["after"]),
+                        format!("\"nextId\": {}", page["nextId"]),
+                    ] {
+                        assert!(
+                            page["note"]
+                                .as_str()
+                                .is_some_and(|note| note.contains(&again)),
+                            "{page}"
+                        );
+                    }
+                    arguments = json!({ "path": "/p", "lane": "t9", "after": page["after"],
+                                        "afterStart": page["afterStart"], "nextId": page["nextId"] });
                 }
                 None => break,
             }
@@ -2515,6 +2565,10 @@ mod tests {
                 json!({ "path": "/p", "lane": "t9", "afterStart": 1.2 }),
                 "goes with `after`",
             ),
+            (
+                json!({ "path": "/p", "lane": "t9", "nextId": "c13" }),
+                "`nextId` goes with `after`",
+            ),
         ] {
             let outcome = call("timeline_read", arguments);
             assert!(outcome.is_error, "{why}");
@@ -2535,6 +2589,7 @@ mod tests {
         assert_eq!(schema["properties"]["from"]["type"], "integer");
         assert_eq!(schema["properties"]["after"]["type"], "string");
         assert_eq!(schema["properties"]["afterStart"]["type"], "number");
+        assert_eq!(schema["properties"]["nextId"]["type"], "string");
     }
 
     /// A view of a timeline whose one lane, the caption lane `t9`, holds a
@@ -2560,10 +2615,10 @@ mod tests {
     /// `after` goes on from the clip after the one the page before ended
     /// on, wherever the lane has it now: captions taken away before it
     /// between pages move every place `from` counts, and skip nothing
-    /// here. With that clip itself gone, `afterStart` goes on from the
-    /// first caption that starts later and says so, and without it the
-    /// call is refused, saying why; after the lane's last clip the list is
-    /// done.
+    /// here. With that clip itself gone and no `nextId` given, `afterStart`
+    /// goes on from the first caption starting no earlier and says so, and
+    /// without it the call is refused, saying why; after the lane's last
+    /// clip the list is done.
     #[test]
     fn a_lane_changed_between_pages_is_read_on_after_the_last_clip_listed() {
         let lane: Vec<(u32, f64)> = (0..400)
@@ -2585,6 +2640,7 @@ mod tests {
         assert_eq!(first["afterStart"], last["start"]);
         assert_eq!(first["next"], json!(listed), "its place still given");
         let next = json!(format!("c{}", 10 + listed));
+        assert_eq!(first["nextId"], next, "the first caption it left out");
         let on = |backend: &mut Recording, start: bool| {
             let mut arguments = json!({ "path": "/p", "lane": "t9", "after": first["after"] });
             if start {
@@ -2660,7 +2716,181 @@ mod tests {
                 .is_some_and(|note| note.contains("the list is done")),
             "{done}"
         );
-        assert!(done.get("after").is_none());
+        assert!(done.get("after").is_none() && done.get("nextId").is_none());
+    }
+
+    /// `lane` after a ripple that took the seconds `from` to `to` out of its
+    /// time and the captions `gone` with them: a caption that began inside
+    /// that span lands at `from`, and one after it moves back by its
+    /// length, as the ripple of a delete moves the clips on its own lane
+    /// and a ripple on the main lane moves the linked caption lanes.
+    fn rippled(lane: &[(u32, f64)], (from, to): (f64, f64), gone: &[u32]) -> Vec<(u32, f64)> {
+        lane.iter()
+            .filter(|(id, _)| !gone.contains(id))
+            .map(|&(id, start)| {
+                let pulled = if start > from {
+                    to.min(start) - from
+                } else {
+                    0.0
+                };
+                (id, start - pulled)
+            })
+            .collect()
+    }
+
+    /// The ids the pages of lane `t9` list going on from `page` to the
+    /// end, each going on as the one before says: with its `nextId`, or
+    /// with `next` false without it, as an agent leaving it out would.
+    fn read_on(backend: &mut Recording, page: &Value, next: bool) -> Vec<String> {
+        let (mut page, mut seen) = (page.clone(), Vec::new());
+        while page.get("after").is_some() {
+            let mut arguments = json!({ "path": "/p", "lane": "t9", "after": page["after"],
+                                        "afterStart": page["afterStart"] });
+            if next {
+                arguments["nextId"] = page["nextId"].clone();
+            }
+            page = timeline_read(arguments, backend)
+                .expect("the next page")
+                .structured
+                .expect("an object");
+            let clips = page["clips"].as_array().expect("clips");
+            seen.extend(
+                clips
+                    .iter()
+                    .filter_map(|clip| clip["id"].as_str().map(str::to_owned)),
+            );
+        }
+        seen
+    }
+
+    /// A ripple between pages that takes away the caption a page ended on
+    /// pulls the captions after it back: onto where it began, as a ripple
+    /// delete on its own lane does, or further, as a cut on the main lane
+    /// does to a linked caption lane, the caption that began inside the cut
+    /// landing where the cut begins. A caption moved from the page's end to
+    /// the lane's end leaves those after it behind it. Each time the next
+    /// page begins at `nextId`, the first caption the page before left out,
+    /// wherever the lane has it now, and the pages go on to list every
+    /// caption it did not. With `nextId` gone as well, the list goes on from
+    /// the first caption starting no earlier than `afterStart` - one
+    /// starting just there included - and says what that may miss.
+    #[test]
+    fn a_ripple_or_a_move_between_pages_skips_no_caption() {
+        let lane: Vec<(u32, f64)> = (0..400)
+            .map(|index| (index + 10, f64::from(index) * 0.4))
+            .collect();
+        let mut backend = Recording {
+            asked: Vec::new(),
+            answer: caption_lane(&lane),
+        };
+        let read = |backend: &mut Recording, arguments: Value| {
+            timeline_read(arguments, backend).map(|outcome| outcome.structured.expect("an object"))
+        };
+        let first = read(&mut backend, json!({ "path": "/p", "lane": "t9" })).expect("a page");
+        let listed = first["clips"].as_array().expect("clips").len();
+        // The page's last caption, where it began, and the first it left out.
+        let (end, began) = lane[listed - 1];
+        let left = end + 1;
+        assert_eq!(first["after"], json!(format!("c{end}")));
+        assert_eq!(first["nextId"], json!(format!("c{left}")));
+        // Every caption from the first left out on, and then `also`.
+        let unlisted = |also: &[u32]| -> Vec<String> {
+            (left..410)
+                .chain(also.iter().copied())
+                .map(|id| format!("c{id}"))
+                .collect()
+        };
+        let by_time = json!({ "path": "/p", "lane": "t9", "after": first["after"],
+                              "afterStart": first["afterStart"] });
+        let may_miss = |page: &Value| {
+            page["note"].as_str().is_some_and(|note| {
+                note.contains("may be missed") && note.contains("from its first clip")
+            })
+        };
+
+        // A ripple delete of the page's last caption pulls the next one onto
+        // where it began.
+        backend.answer = caption_lane(&rippled(&lane, (began, began + 0.4), &[end]));
+        assert_eq!(read_on(&mut backend, &first, true), unlisted(&[]));
+        assert_eq!(
+            read_on(&mut backend, &first, false),
+            unlisted(&[]),
+            "by time, the one starting just there too"
+        );
+
+        // A cut on the main lane from a fifth of a second before it began
+        // takes it away with the footage under it, and pulls the next one
+        // back to where the cut begins, before it.
+        backend.answer = caption_lane(&rippled(&lane, (began - 0.2, began + 0.6), &[end]));
+        assert_eq!(read_on(&mut backend, &first, true), unlisted(&[]));
+        let page = read(&mut backend, by_time.clone()).expect("a page by time");
+        assert_eq!(
+            page["clips"][0]["id"],
+            json!(format!("c{}", left + 1)),
+            "by time, the one pulled back before it is missed"
+        );
+        assert!(may_miss(&page), "and the note says so: {page}");
+
+        // The page's last caption is moved to the lane's end.
+        let moved: Vec<(u32, f64)> = lane
+            .iter()
+            .map(|&(id, start)| (id, if id == end { 160.0 } else { start }))
+            .collect();
+        backend.answer = caption_lane(&moved);
+        assert_eq!(
+            read_on(&mut backend, &first, true),
+            unlisted(&[end]),
+            "every caption it left out, and it again where it went"
+        );
+
+        // A ripple delete of the page's last caption and the next one pulls
+        // the one after them onto where the first began.
+        backend.answer = caption_lane(&rippled(&lane, (began, began + 0.8), &[end, left]));
+        let mut arguments = by_time;
+        arguments["nextId"] = first["nextId"].clone();
+        let page = read(&mut backend, arguments.clone()).expect("goes on by its start");
+        assert_eq!(
+            page["clips"][0]["id"],
+            json!(format!("c{}", left + 1)),
+            "the first caption starting just where the page's last began"
+        );
+        let gone = format!("c{end} is no longer on lane t9, nor is clip c{left}");
+        assert!(
+            page["note"]
+                .as_str()
+                .is_some_and(|note| note.contains(&gone) && note.contains("at or after")),
+            "{page}"
+        );
+        assert!(may_miss(&page), "{page}");
+        if let Some(fields) = arguments.as_object_mut() {
+            fields.remove("afterStart");
+        }
+        let refused = read(&mut backend, arguments.clone()).expect_err("nothing to go on from");
+        assert!(
+            [
+                format!("clip c{end} "),
+                format!("clip c{left},"),
+                "afterStart".to_owned()
+            ]
+            .iter()
+            .all(|word| refused.message.contains(word)),
+            "{}",
+            refused.message
+        );
+
+        // Both are taken away and every caption after them too: the list is
+        // done, as far as it can tell.
+        backend.answer = caption_lane(&lane[..listed - 1]);
+        arguments["afterStart"] = first["afterStart"].clone();
+        let done = read(&mut backend, arguments).expect("an answer");
+        assert_eq!(done["clips"], json!([]));
+        assert!(
+            done["note"]
+                .as_str()
+                .is_some_and(|note| note.contains("the list is done")),
+            "{done}"
+        );
+        assert!(may_miss(&done), "{done}");
     }
 
     /// A hearing still going when the wait runs out says how to take it up
