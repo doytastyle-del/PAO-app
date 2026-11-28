@@ -350,8 +350,8 @@ pub fn take_adoption_notes() -> Vec<(log::Level, String)> {
 }
 
 /// `from`, a folder, copied whole to `to`, which does not exist yet: by
-/// cloning on a Mac where the volume can, else file by file, links kept as
-/// links.
+/// cloning on a Mac where the volume can, else file by file; see
+/// [`copy_files`] for what becomes of a link.
 fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
     if cfg!(target_os = "macos") {
         let cloned = std::process::Command::new("/bin/cp")
@@ -369,6 +369,12 @@ fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
     copy_files(from, to)
 }
 
+/// `from`'s files copied to `to` one by one, its folders made as they come.
+/// A link is made again as a link on a Mac and on Linux, as `cp -R` makes
+/// it, so it reaches what it reached before. Windows makes a symbolic link
+/// only with a right few accounts have, so there what a link or a junction
+/// reaches is copied in its place: a folder's files, or a file's bytes. A
+/// link that reaches nothing has nothing to copy, and is left out.
 fn copy_files(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(to)?;
     for entry in std::fs::read_dir(from)? {
@@ -376,8 +382,7 @@ fn copy_files(from: &Path, to: &Path) -> std::io::Result<()> {
         let (source, target) = (entry.path(), to.join(entry.file_name()));
         let kind = entry.file_type()?;
         if kind.is_symlink() {
-            #[cfg(unix)]
-            std::os::unix::fs::symlink(std::fs::read_link(&source)?, &target)?;
+            copy_link(&source, &target)?;
         } else if kind.is_dir() {
             copy_files(&source, &target)?;
         } else {
@@ -385,6 +390,24 @@ fn copy_files(from: &Path, to: &Path) -> std::io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// The link at `source` made again at `target`; see [`copy_files`].
+#[cfg(unix)]
+fn copy_link(source: &Path, target: &Path) -> std::io::Result<()> {
+    std::os::unix::fs::symlink(std::fs::read_link(source)?, target)
+}
+
+/// What the link at `source` reaches, copied to `target`; see
+/// [`copy_files`].
+#[cfg(not(unix))]
+fn copy_link(source: &Path, target: &Path) -> std::io::Result<()> {
+    match std::fs::metadata(source) {
+        Ok(reached) if reached.is_dir() => copy_files(source, target),
+        Ok(_) => std::fs::copy(source, target).map(drop),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
 }
 
 /// Which platform's rule names the directories.
