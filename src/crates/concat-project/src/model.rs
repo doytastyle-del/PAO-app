@@ -3405,6 +3405,24 @@ impl Clip {
         self.sort_keys();
     }
 
+    /// Keeps of the clip's moves ([`ClipMotion`]) what a piece cut out of
+    /// it keeps: the entrance only on the first piece, the exit only on
+    /// the last, and the loop on every one. A split, a cut of silences and
+    /// a freeze frame share a clip's moves among its pieces this way, as
+    /// they share its fades and its transition in, so no cut comes on or
+    /// goes off where the whole did not.
+    pub fn keep_moves(&mut self, first: bool, last: bool) {
+        let Some(motion) = self.motion.take() else {
+            return;
+        };
+        self.motion = ClipMotion {
+            enter: motion.enter.filter(|_| first),
+            exit: motion.exit.filter(|_| last),
+            cycle: motion.cycle,
+        }
+        .tidy();
+    }
+
     /// Takes on the keys of `piece`, a clip that sat `offset` seconds
     /// after this one's start and has been merged into it: each of its
     /// keys lands at the same instant of the picture it marked, now

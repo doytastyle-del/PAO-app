@@ -70,6 +70,20 @@ pub enum TrackFlag {
     Muted,
 }
 
+/// Which of a clip's moves a [`Command::SetClipMotion`] sets; see
+/// [`ClipMotion`].
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MotionSlot {
+    /// How it comes on: [`ClipMotion::enter`].
+    In,
+    /// How it goes off: [`ClipMotion::exit`].
+    Out,
+    /// What it does all along: [`ClipMotion::cycle`].
+    Loop,
+}
+
 /// Where one clip is going, in a multi-clip move.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -558,6 +572,38 @@ pub enum Command {
         clip_id: String,
         /// Which property.
         property: KeyProperty,
+    },
+    /// Sets or takes off one of a clip's moves. Its other moves and its
+    /// keys stay as they are, as with a card of the Animate panel; see
+    /// [`ClipMotion`]. Refused for a clip with no picture of its own and
+    /// for a name the slot has no move by.
+    SetClipMotion {
+        /// The clip: a video, a picture, a title or a shape.
+        clip_id: String,
+        /// Which of its moves.
+        slot: MotionSlot,
+        /// The move's name; null takes it off, and absent keeps it to
+        /// change only `seconds` or `amount`. For `in` and `out`: fade,
+        /// slide-left, slide-right, slide-up, slide-down, zoom-in, zoom-out,
+        /// pop, drop, rise, spin, flip, swing, squash. For `loop`: pulse,
+        /// heartbeat, float, wiggle, sway, jitter, spin, flicker, breathe.
+        #[serde(
+            default,
+            with = "double_option",
+            skip_serializing_if = "Option::is_none"
+        )]
+        #[cfg_attr(feature = "schema", schemars(with = "Option<String>"))]
+        kind: Option<Option<String>>,
+        /// Seconds an entrance or an exit takes, or a loop's lap. From 0.05
+        /// to 10 for an entrance or an exit, half a second when new; from
+        /// 0.1 to 20 for a lap, a second when new. Absent keeps the move's
+        /// own.
+        #[serde(default)]
+        seconds: Option<f64>,
+        /// How much a loop moves, 1 as designed. From 0 to 2; absent keeps
+        /// its own. An entrance and an exit have none.
+        #[serde(default)]
+        amount: Option<f64>,
     },
     /// Puts a key on one parameter of one link of a clip's picture chain,
     /// replacing whichever key on it was already within a hair of `at`.
@@ -1144,6 +1190,12 @@ pub enum CommandError {
         /// What was wrong with the spans or the clip.
         reason: String,
     },
+    /// [`Command::SetClipMotion`] was refused: why, in a sentence.
+    #[error("{reason}")]
+    CannotAnimate {
+        /// What was wrong with the clip or the move's name.
+        reason: String,
+    },
     /// [`Command::RemoveTrack`] would have deleted the last track.
     #[error("A timeline needs at least one track.")]
     LastTrack,
@@ -1345,6 +1397,9 @@ impl Command {
             Command::ClearClipKey { at, .. }
             | Command::ClearEffectKey { at, .. }
             | Command::ClearMaskKey { at, .. } => bad([*at]),
+            Command::SetClipMotion {
+                seconds, amount, ..
+            } => bad(*seconds) || bad(*amount),
             Command::SetClipCutout { cutout, .. } => cutout.as_ref().is_some_and(|cutout| {
                 bad([cutout.feather]) || cutout.strokes.iter().any(bad_stroke)
             }),
@@ -1534,6 +1589,7 @@ pub fn apply(
         | Command::SetClipKey { .. }
         | Command::ClearClipKey { .. }
         | Command::ClearClipKeys { .. }
+        | Command::SetClipMotion { .. }
         | Command::SetEffectKey { .. }
         | Command::ClearEffectKey { .. }
         | Command::ClearEffectKeys { .. }

@@ -34,6 +34,8 @@ pub mod speed;
 #[cfg(test)]
 mod keep_spans_tests;
 #[cfg(test)]
+mod motion_tests;
+#[cfg(test)]
 mod speed_curve_tests;
 pub mod srt;
 pub mod unread;
