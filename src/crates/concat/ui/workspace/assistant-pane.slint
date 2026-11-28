@@ -79,6 +79,16 @@ export global Assistant {
     in property <[string]> models;
     in property <[string]> model-notes;
 
+    /// What the person has typed and not sent, and where the conversation
+    /// is scrolled to: kept here rather than in the pane, which is built
+    /// again whenever its seat is - the full-screen preview giving the
+    /// window back, the window widening out of the compact dock - and
+    /// would otherwise come back with an empty field, held to the end.
+    /// The pane's own: Rust neither reads nor sets them.
+    in-out property <string> draft;
+    in-out property <bool> chat-stuck: true;
+    in-out property <length> chat-offset;
+
     callback send(text: string);
     callback stop();
     callback new-chat();
@@ -91,7 +101,11 @@ export global Assistant {
 // to its end while it is there, so new words stay in sight as they come;
 // scrolled up, it stays where it was put until it is brought back down.
 component ChatScroll inherits Rectangle {
-    in-out property <bool> stuck: true;
+    /// Held to the end, and where it was put when it is not. The pane binds
+    /// both to the Assistant global, which keeps them for a pane built
+    /// again and starts the column held; see `Assistant.draft`.
+    in-out property <bool> stuck;
+    in-out property <length> offset;
     /// Where the content really ends, as laid out, when the caller can say:
     /// a column of wrapped words was laid out taller than its
     /// `preferred-height` read here, and its last line was cut off.
@@ -99,7 +113,6 @@ component ChatScroll inherits Rectangle {
 
     property <length> overflow: Math.max(0px,
         Math.max(content.preferred-height, root.end) - root.height);
-    property <length> offset;
     property <length> at: root.stuck ? -root.overflow
         : Math.max(-root.overflow, Math.min(0px, root.offset));
 
@@ -263,7 +276,8 @@ export component AssistantPane inherits Pane {
 
     /// The field's words handed over when a message would be taken. The
     /// field is emptied once the message is taken (`sent` below); one that
-    /// could not be sent stays, to be sent again.
+    /// could not be sent stays, to be sent again. The words are the
+    /// global's `draft`, so a pane built again finds them where they were.
     function send() {
         if (Assistant.data.can-send && input.text != "") {
             Assistant.send(input.text);
@@ -371,6 +385,8 @@ export component AssistantPane inherits Pane {
     list := ChatScroll {
         vertical-stretch: 1;
         end: tail.y;
+        stuck <=> Assistant.chat-stuck;
+        offset <=> Assistant.chat-offset;
 
         VerticalLayout {
             padding-left: Theme.pad;
@@ -505,6 +521,7 @@ export component AssistantPane inherits Pane {
                 y: box.pad-y;
                 width: parent.width;
                 height: Math.max(self.preferred-height, box.view-height);
+                text <=> Assistant.draft;
                 cursor-position-changed(at) => { box.reveal(at.y, self.font-size * 1.4); }
                 color: Theme.fg;
                 font-size: Theme.fs-prose;
