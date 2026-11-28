@@ -9,6 +9,7 @@ Bấm ⌘J để mở khung chat. Trợ lý chạy bằng Claude Code trên máy
 - **Chọn model:** Sonnet, Opus, Haiku, Fable, mặc định theo gói Claude, hoặc gõ ID tuỳ ý.
 - **Việc trợ lý làm được:** cắt, ghép, thêm chữ, thêm hiệu ứng, tự xoá khoảng lặng, tự giảm nhạc khi có giọng, thêm hoạt ảnh vào/ra/lặp, tự canh khung theo người, xuất video.
 - **Làm phụ đề từ giọng nói:** nhờ trợ lý "làm phụ đề karaoke cho clip này". Trợ lý nghe clip bằng Whisper (tiếng Việt trong cửa sổ tiếng Việt), tự sửa những chỗ nghe nhầm như tên hãng, giá, số điện thoại, rồi đặt phụ đề với hiệu ứng chữ anh muốn. Nhờ thêm "tô màu từ khoá" thì giá và từ bán hàng cũng được tô.
+- **Lồng tiếng:** nhờ trợ lý "đọc các phụ đề này thành giọng" hoặc "đọc kịch bản này từ giây thứ 2". Trợ lý đọc bằng giọng tiếng Việt đã tải trong Cài đặt › Lời đọc, đặt mỗi câu đúng chỗ, cả loạt là một bước hoàn tác. Chưa tải giọng tiếng Việt thì trợ lý báo cần tải.
 
 ## Mẫu có sẵn
 
