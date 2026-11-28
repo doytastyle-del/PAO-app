@@ -8,6 +8,7 @@ Bấm ⌘J để mở khung chat. Trợ lý chạy bằng Claude Code trên máy
 
 - **Chọn model:** Sonnet, Opus, Haiku, Fable, mặc định theo gói Claude, hoặc gõ ID tuỳ ý.
 - **Việc trợ lý làm được:** cắt, ghép, thêm chữ, thêm hiệu ứng, tự xoá khoảng lặng, tự giảm nhạc khi có giọng, thêm hoạt ảnh vào/ra/lặp, tự canh khung theo người, xuất video.
+- **Làm phụ đề từ giọng nói:** nhờ trợ lý "làm phụ đề karaoke cho clip này". Trợ lý nghe clip bằng Whisper (tiếng Việt trong cửa sổ tiếng Việt), tự sửa những chỗ nghe nhầm như tên hãng, giá, số điện thoại, rồi đặt phụ đề với hiệu ứng chữ anh muốn. Nhờ thêm "tô màu từ khoá" thì giá và từ bán hàng cũng được tô.
 
 ## Mẫu có sẵn
 
@@ -28,7 +29,8 @@ Mở bảng **Phụ đề** từ thanh công cụ, hoặc chuột phải vào m�
   - *Hiện dần từng chữ:* chữ hiện ra đúng lúc được đọc.
 
   Màu tô được chọn tự động: khác màu chữ, đọc rõ trên nền (plate), và chỉ tô phần ruột chữ, giữ nguyên viền. Đổi kiểu chữ cho cả làn phụ đề thì màu tô cũng tự chọn lại, trừ khi anh đã tự đặt màu riêng. Sửa chính tả trong phụ đề sau khi tạo thì phần tô sáng vẫn đi đúng chữ.
-- **Nguồn phụ đề khác:** gõ kịch bản tay hoặc nhập tệp SRT. Hai cách này cũng có Hiệu ứng chữ, thời gian chia theo độ dài từng chữ.
+- **Tô màu từ khóa bán hàng:** bật công tắc này thì các từ như giảm giá, freeship, mua ngay, chính hãng, cùng giá tiền và phần trăm (199k, 1.290.000đ, 50%, x2) được tô một màu riêng hợp với kiểu chữ. Cụm từ bị cắt sang hai dòng phụ đề vẫn được tô cả hai phần. Số điện thoại không bị tô.
+- **Nguồn phụ đề khác:** gõ kịch bản tay hoặc nhập tệp SRT. Hai cách này cũng có Hiệu ứng chữ và Tô màu từ khóa, thời gian chia theo độ dài từng chữ.
 
 Hiệu ứng chữ còn nằm trong mục **Hiệu ứng › Chữ**: *Tô sáng từng chữ* và *Hiện từng chữ*. Áp tay lên một tiêu đề thì chữ chạy theo nhịp đều, mặc định 3 chữ mỗi giây.
 
