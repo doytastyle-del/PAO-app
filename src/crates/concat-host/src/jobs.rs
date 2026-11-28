@@ -81,6 +81,18 @@ impl SingleFlight {
     ///
     /// `what` is the user-facing job name ("export", "transcription", ...).
     pub fn begin(self: &Arc<Self>, what: &str) -> Result<Job, String> {
+        self.begin_with(what, Arc::new(AtomicBool::new(false)))
+    }
+
+    /// [`SingleFlight::begin`], the job stopped by `cancel`: a flag its
+    /// caller made for this one run and keeps - a job's own, which stopping
+    /// that job raises, waiting its turn or running - rather than one made
+    /// here. [`SingleFlight::cancel`] raises it as it would its own.
+    pub fn begin_with(
+        self: &Arc<Self>,
+        what: &str,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<Job, String> {
         let mut slot = self
             .slot
             .lock()
@@ -90,7 +102,6 @@ impl SingleFlight {
                 "a {what} is already running - wait for it or cancel it first"
             ));
         }
-        let cancel = Arc::new(AtomicBool::new(false));
         *slot = Some(Arc::clone(&cancel));
         Ok(Job {
             owner: Arc::clone(self),
@@ -317,6 +328,33 @@ mod tests {
         // cannot leak forward, and starting fresh cannot un-cancel anyone.
         let second = flight.begin("export").expect("begin again");
         assert!(!second.cancelled());
+    }
+
+    /// A job begun on its caller's flag is stopped by that flag, even one
+    /// raised before the job began, and the slot's own cancel raises that
+    /// very flag; the slot frees as ever when the job ends.
+    #[test]
+    fn a_job_begun_on_its_callers_flag_is_stopped_by_it() {
+        let flight = Arc::new(SingleFlight::new());
+        let stop = Arc::new(AtomicBool::new(true));
+        let raised = flight
+            .begin_with("transcription", Arc::clone(&stop))
+            .expect("begin");
+        assert!(raised.cancelled(), "stopped before it began");
+        drop(raised);
+        assert!(!flight.is_busy(), "the slot frees on drop");
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let job = flight
+            .begin_with("transcription", Arc::clone(&stop))
+            .expect("begin again");
+        assert!(!job.cancelled());
+        flight.cancel();
+        assert!(
+            stop.load(Ordering::Relaxed),
+            "the slot's cancel is the caller's"
+        );
+        assert!(job.cancelled());
     }
 
     #[test]

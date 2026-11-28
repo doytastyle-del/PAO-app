@@ -197,6 +197,17 @@ impl Book {
         self.inner().running.len()
     }
 
+    /// Raises `job`'s stop flag while it runs, and no other's. Whether it
+    /// was running.
+    pub(crate) fn cancel(&self, job: &str) -> bool {
+        let inner = self.inner();
+        let flag = inner.running.get(job);
+        if let Some(flag) = flag {
+            flag.store(true, Ordering::Relaxed);
+        }
+        flag.is_some()
+    }
+
     /// Raises every running job's stop flag. How many there were.
     pub(crate) fn cancel_all(&self) -> usize {
         let inner = self.inner();
@@ -322,6 +333,17 @@ mod tests {
         });
         assert_eq!(book.running(), 0);
         assert_eq!(book.status("j1").expect("known").state, JobState::Cancelled);
+    }
+
+    #[test]
+    fn a_cancel_of_one_job_raises_its_flag_alone() {
+        let book = Book::default();
+        let first = begun(&book, "j1");
+        let second = begun(&book, "j2");
+        assert!(book.cancel("j2"));
+        assert!(second.load(Ordering::Relaxed));
+        assert!(!first.load(Ordering::Relaxed), "the other job runs on");
+        assert!(!book.cancel("j3"), "no such job");
     }
 
     #[test]

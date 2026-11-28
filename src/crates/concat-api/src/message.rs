@@ -243,10 +243,9 @@ pub enum Request {
         #[serde(default)]
         model: Option<String>,
         /// The language spoken, as a code ("vi", "en", "pt"); "auto" is
-        /// found by ear. When absent: the language the window's Captions
-        /// sheet would ask for - Vietnamese in a Vietnamese window until
-        /// another is picked - or found by ear. An English-only model
-        /// ignores it.
+        /// found by ear. When absent: the window's - Vietnamese in a
+        /// Vietnamese window, else the one its Captions sheet would ask
+        /// for - or found by ear. An English-only model ignores it.
         #[serde(default)]
         language: Option<String>,
     },
@@ -279,8 +278,9 @@ pub enum Request {
         #[serde(default)]
         word_effect: Option<String>,
     },
-    /// Stops the running transcription. Its job then ends with
-    /// [`Event::CaptionsFailed`] carrying [`ErrorCode::Cancelled`].
+    /// Stops the transcription, running or still waiting its turn. Its job
+    /// then ends with [`Event::CaptionsFailed`] carrying
+    /// [`ErrorCode::Cancelled`].
     #[serde(rename = "captions.cancel")]
     CaptionsCancel {
         /// The job [`Started`] named.

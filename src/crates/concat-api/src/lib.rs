@@ -299,19 +299,43 @@ impl std::ops::Deref for Held<'_> {
 }
 
 /// What a transcription that names no speech model, or no language, is
-/// heard with: the choices of the window this API is embedded in, as they
-/// stood when it was made, so an agent's captions are heard as the
-/// window's Captions sheet would hear them.
+/// heard with: the choices of the window this API is embedded in, so an
+/// agent's captions are heard as the window would hear them.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Hearing {
     /// The speech model the window's Settings chose, by id. Taken while
     /// it is installed and hears the language; otherwise the most accurate
     /// installed model that does.
     pub model: Option<String>,
-    /// The language the window's Captions sheet would ask for, by
-    /// whisper's code: Vietnamese in a Vietnamese window until another is
-    /// picked. `None` is whisper's to hear.
+    /// The language the window would have a clip heard in, by whisper's
+    /// code: Vietnamese in a Vietnamese window. `None` is whisper's to
+    /// hear.
     pub language: Option<String>,
+}
+
+/// [`Hearing`] as an embedder keeps it: set there whenever a choice it is
+/// made of changes, and read at each transcription, so a server started
+/// before a model or a language was picked hears with the one picked.
+/// Cheap to clone; every clone is the same.
+#[derive(Clone, Debug, Default)]
+pub struct DefaultHearing(Arc<Mutex<Hearing>>);
+
+impl DefaultHearing {
+    /// The choices from now on.
+    pub fn set(&self, hearing: Hearing) {
+        *self.held() = hearing;
+    }
+
+    /// The choices as they stand.
+    pub fn get(&self) -> Hearing {
+        self.held().clone()
+    }
+
+    fn held(&self) -> std::sync::MutexGuard<'_, Hearing> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
 }
 
 /// The dispatcher: the open sessions and the services behind them.
@@ -341,8 +365,8 @@ pub struct Api {
     /// The speech model, kept loaded between transcriptions.
     transcriber: Arc<concat_speech::Transcriber>,
     /// What a transcription that names no model or language is heard
-    /// with; see [`Api::hear_by_default`].
-    hearing: Hearing,
+    /// with, as the embedder keeps it; see [`Api::hear_by_default`].
+    hearing: DefaultHearing,
     /// The reading-aloud model, kept loaded between readings.
     speech: Arc<concat_speech::Speech>,
     /// The one-at-a-time slot reversed copies are written through.
@@ -421,7 +445,7 @@ impl Api {
             dirs,
             capabilities: CAPABILITIES.iter().map(|name| (*name).to_owned()).collect(),
             transcriber: Arc::new(concat_speech::Transcriber::new()),
-            hearing: Hearing::default(),
+            hearing: DefaultHearing::default(),
             speech: Arc::new(concat_speech::Speech::new()),
             reversers: Arc::new(concat_host::Reversers::new()),
             reverse_stops: ReverseStops::default(),
@@ -483,10 +507,11 @@ impl Api {
     }
 
     /// Takes an embedder's choices for a transcription that names no
-    /// speech model or no language: a window's, so its callers' captions
-    /// are heard as its own sheet's are. Without them such a transcription
-    /// is heard by the most accurate installed model, its language by ear.
-    pub fn hear_by_default(&mut self, hearing: Hearing) {
+    /// speech model or no language, as it keeps them: a window's, so its
+    /// callers' captions are heard as the window would hear them at the
+    /// time. Without them such a transcription is heard by the most
+    /// accurate installed model, its language by ear.
+    pub fn hear_by_default(&mut self, hearing: DefaultHearing) {
         self.hearing = hearing;
     }
 
@@ -1403,7 +1428,9 @@ impl Api {
     /// [`Request::CaptionsTranscribe`]: the clip's sound heard on the
     /// scheduler's background lane, its words coming back as an event. A
     /// request that names no model or no language is heard as
-    /// [`Api::hear_by_default`] says.
+    /// [`Api::hear_by_default`] says. The run is stopped by its job's own
+    /// flag, so a cancel of the job and a server stopping end it, and
+    /// never a run that is not this API's.
     fn transcribe(
         &mut self,
         path: &str,
@@ -1421,10 +1448,11 @@ impl Api {
             let media = project
                 .media_by_id(&clip.media_id)
                 .ok_or_else(|| ApiError::invalid(format!("clip {clip_id} has no file to hear")))?;
-            let language = language.or_else(|| self.hearing.language.clone());
+            let hearing = self.hearing.get();
+            let language = language.or(hearing.language);
             let model = match model {
                 Some(model) => model,
-                None => self.default_transcriber(language.as_deref())?,
+                None => self.default_transcriber(hearing.model.as_deref(), language.as_deref())?,
             };
             let request = concat_speech::transcribe::TranscribeRequest {
                 path: media.path.clone(),
@@ -1448,7 +1476,8 @@ impl Api {
         let transcriber = Arc::clone(&self.transcriber);
         let dirs = self.dirs.clone();
         let events = Arc::clone(&self.events);
-        self.background(started, "transcription", move || {
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.background_stopped_by(started, "transcription", Arc::clone(&stop), move || {
             let said = {
                 let (job, path, events) = (job.clone(), project_path.clone(), Arc::clone(&events));
                 move |stage: concat_speech::JobStage| {
@@ -1465,7 +1494,7 @@ impl Api {
                     });
                 }
             };
-            match transcriber.transcribe(&dirs, &request, said) {
+            match transcriber.transcribe_stopped_by(&dirs, &request, stop, said) {
                 Ok(segments) => Event::CaptionsDone {
                     job,
                     path: project_path,
@@ -1498,8 +1527,13 @@ impl Api {
     }
 
     /// The speech model a transcription of `language` that names none is
-    /// heard with, of those on this machine; see [`pick_transcriber`].
-    fn default_transcriber(&self, language: Option<&str>) -> Result<String, ApiError> {
+    /// heard with, of those on this machine, the embedder having `chosen`
+    /// one; see [`pick_transcriber`].
+    fn default_transcriber(
+        &self,
+        chosen: Option<&str>,
+        language: Option<&str>,
+    ) -> Result<String, ApiError> {
         let status = concat_speech::Transcriber::status(&self.dirs).map_err(ApiError::failed)?;
         let installed: Vec<(&str, bool)> = status
             .models
@@ -1507,7 +1541,7 @@ impl Api {
             .filter(|model| model.downloaded)
             .map(|model| (model.id.as_str(), model.english_only))
             .collect();
-        pick_transcriber(&installed, self.hearing.model.as_deref(), language).ok_or_else(|| {
+        pick_transcriber(&installed, chosen, language).ok_or_else(|| {
             let message = if installed.is_empty() {
                 "no speech model is downloaded - see Settings > Transcriber".to_owned()
             } else {
@@ -1671,8 +1705,21 @@ impl Api {
         work: impl FnOnce() -> Event + Send + 'static,
     ) -> Result<Started, ApiError> {
         let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.background_stopped_by(started, label, cancel, work)
+    }
+
+    /// [`Api::background`], the job stopped by `stop`: the flag `work`
+    /// looks at, which a cancel of this job and [`Stopper::cancel_all`] -
+    /// a server stopping - raise.
+    fn background_stopped_by(
+        &mut self,
+        started: Started,
+        label: &'static str,
+        stop: Arc<std::sync::atomic::AtomicBool>,
+        work: impl FnOnce() -> Event + Send + 'static,
+    ) -> Result<Started, ApiError> {
         self.book
-            .start(JobStatus::running(&started.job, &started.path, ""), cancel);
+            .start(JobStatus::running(&started.job, &started.path, ""), stop);
         let events = Arc::clone(&self.events);
         use concat_host::jobs::sched::{End, Job, Lane};
         let ticket = concat_host::jobs::scheduler().submit_then(
@@ -2136,12 +2183,13 @@ impl Api {
         Ok(())
     }
 
-    /// [`Request::CaptionsCancel`]: this API's transcription, run in this
-    /// process through the slot - never the window's captions, which run
-    /// in a worker of their own.
+    /// [`Request::CaptionsCancel`]: this API's transcription, by its job's
+    /// own flag, whether it runs or still waits its turn - never another
+    /// server's holding the transcriber this API shares, nor the window's
+    /// captions.
     fn cancel_transcription(&mut self, job: &str) -> Result<(), ApiError> {
         self.no_such_job(job, "transcription")?;
-        self.transcriber.cancel_in_process();
+        self.book.cancel(job);
         Ok(())
     }
 
@@ -3314,9 +3362,11 @@ mod tests {
         assert_eq!(pick_transcriber(&[], None, None), None);
     }
 
-    /// The window's language reaches a transcription that names none: with
-    /// only an English model installed, Vietnamese - the window's - finds
-    /// nothing to hear it with, and says where models are downloaded.
+    /// The window's language reaches a transcription that names none, as
+    /// the window has it at the time: with only an English model
+    /// installed, Vietnamese - the window's - finds nothing to hear it
+    /// with and says where models are downloaded, and a language the
+    /// window picks after its server began is the one asked for next.
     #[test]
     fn a_transcription_naming_no_language_is_heard_in_the_windows() {
         let (mut api, scratch, _) = api();
@@ -3348,13 +3398,115 @@ mod tests {
         let models = scratch.path().join("data").join("whisper-models");
         std::fs::create_dir_all(&models).expect("a models folder");
         std::fs::write(models.join("ggml-base.en.bin"), b"").expect("an English model");
-        api.hear_by_default(Hearing {
+        let hearing = DefaultHearing::default();
+        api.hear_by_default(hearing.clone());
+        let window = |language: &str| Hearing {
             model: Some("base.en".to_owned()),
-            language: Some("vi".to_owned()),
-        });
+            language: Some(language.to_owned()),
+        };
+        hearing.set(window("vi"));
         let english = err(api.dispatch(transcribe()));
         assert_eq!(english.code, ErrorCode::NotFound);
         assert!(english.message.contains("hears vi"), "{english}");
+        hearing.set(window("fr"));
+        let later = err(api.dispatch(transcribe()));
+        assert!(later.message.contains("hears fr"), "{later}");
+    }
+
+    /// A hearing this API began stops when its job is cancelled, and when
+    /// the server around it stops - as one does when the assistant's
+    /// conversation ends - wherever the run had got to: here, reading the
+    /// clip's sound. Each ends as cancelled, not heard to its end.
+    #[test]
+    fn a_hearing_ends_when_its_job_is_cancelled_or_its_server_stops() {
+        let scratch = tempfile::tempdir().expect("scratch");
+        let dirs = AppDirs {
+            config: scratch.path().join("config"),
+            data: scratch.path().join("data"),
+        };
+        // Each hearing waits as it begins to read, until the test has
+        // stopped it.
+        let (reading, read) = std::sync::mpsc::channel::<String>();
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let wait = Mutex::new(wait);
+        let patience = std::time::Duration::from_secs(60);
+        let mut api = Api::with_dirs(
+            dirs,
+            Arc::new(move |event| {
+                if let Event::CaptionsProgress { job, stage, .. } = &event
+                    && stage == "reading"
+                {
+                    let _ = reading.send(job.clone());
+                    let _ = wait.lock().expect("the wait").recv_timeout(patience);
+                }
+            }),
+        );
+        let path = project(&mut api, &scratch, "Stopped");
+        // A second of silence, 16 kHz mono.
+        let take = scratch.path().join("take.wav");
+        let data: u32 = 16_000 * 2;
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&(36 + data).to_le_bytes());
+        bytes.extend_from_slice(b"WAVEfmt ");
+        for field in [16u32.to_le_bytes(), [1, 0, 1, 0], 16_000u32.to_le_bytes()] {
+            bytes.extend_from_slice(&field);
+        }
+        bytes.extend_from_slice(&32_000u32.to_le_bytes());
+        bytes.extend_from_slice(&[2, 0, 16, 0]);
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&data.to_le_bytes());
+        bytes.resize(44 + data as usize, 0);
+        std::fs::write(&take, bytes).expect("writes the take");
+        let mut sound = still(&take.to_string_lossy());
+        sound.kind = MediaKind::Audio;
+        sound.duration = Some(1.0);
+        sound.has_audio = true;
+        let added = view(ok(api.dispatch(Request::EditApply {
+            path: path.clone(),
+            command: Box::new(Command::AddMedia { item: sound }),
+        })));
+        let placed = view(ok(api.dispatch(Request::EditApply {
+            path: path.clone(),
+            command: Box::new(Command::AddClipAtFirstFree {
+                media_id: added.created_id.expect("minted"),
+                start: 0.0,
+            }),
+        })));
+        let clip_id = placed.project.active().clips[0].id.clone();
+        // Never loaded: each hearing is stopped before it would be.
+        let models = scratch.path().join("data").join("whisper-models");
+        std::fs::create_dir_all(&models).expect("a models folder");
+        std::fs::write(models.join("ggml-base.en.bin"), b"stand-in").expect("a model");
+        let hear = |api: &mut Api| match ok(api.dispatch(Request::CaptionsTranscribe {
+            path: path.clone(),
+            clip_id: clip_id.clone(),
+            model: Some("base.en".to_owned()),
+            language: None,
+        })) {
+            Reply::Started(started) => started.job,
+            _ => panic!("not a job"),
+        };
+        let ended = |api: &mut Api, job: &str| match ok(api.dispatch(Request::ExportStatus {
+            job: job.to_owned(),
+        })) {
+            Reply::Job(status) => status.state,
+            _ => panic!("not a job's status"),
+        };
+
+        let first = hear(&mut api);
+        assert_eq!(read.recv_timeout(patience).as_deref(), Ok(first.as_str()));
+        ok(api.dispatch(Request::CaptionsCancel { job: first.clone() }));
+        go.send(()).expect("reads on");
+        api.finish();
+        assert_eq!(ended(&mut api, &first), JobState::Cancelled);
+
+        let second = hear(&mut api);
+        assert_eq!(read.recv_timeout(patience).as_deref(), Ok(second.as_str()));
+        assert_eq!(api.stopper().cancel_all(), 1);
+        go.send(()).expect("reads on");
+        api.finish();
+        assert_eq!(ended(&mut api, &second), JobState::Cancelled);
     }
 
     /// Freeze splits a picture and holds it in one undo step; reverse and

@@ -232,6 +232,7 @@ impl CaptionsPane {
                 studio.prefs.caption_language = self.language.clone();
                 studio.prefs.caption_language_chosen = true;
                 studio.prefs.save(&studio.host.dirs);
+                share_hearing(studio);
             }
             CaptionsMsg::PlacementChanged(index) => {
                 self.placement = (index.max(0) as usize).min(2);
@@ -819,27 +820,44 @@ fn opening_language(remembered: Option<&str>, chosen: bool, interface: &str) -> 
     if let Some(code) = remembered {
         return (language_row(Some(code)) > 0).then(|| code.to_owned());
     }
-    let vietnamese = interface
-        .split(['-', '_'])
-        .next()
-        .is_some_and(|language| language.eq_ignore_ascii_case("vi"));
-    (!chosen && vietnamese).then(|| "vi".to_owned())
+    (!chosen && vietnamese(interface)).then(|| "vi".to_owned())
 }
 
-/// What the window's servers hear a clip with when their caller names no
-/// speech model or no language: the transcriber chosen in Settings, and
-/// the language this sheet would open on - Vietnamese in a Vietnamese
-/// window until another is picked - so an agent's captions are heard as
-/// the sheet's would be.
-pub fn hearing(studio: &Studio) -> concat_api::Hearing {
-    concat_api::Hearing {
+/// Whether the `interface`'s locale code is Vietnamese.
+fn vietnamese(interface: &str) -> bool {
+    interface
+        .split(['-', '_'])
+        .next()
+        .is_some_and(|language| language.eq_ignore_ascii_case("vi"))
+}
+
+/// The language an agent's clip is heard in when its caller names none,
+/// given what the sheet `remembered`, whether a pick was ever made and the
+/// `interface`'s locale code: Vietnamese in a Vietnamese window whatever
+/// the sheet last asked for - a clip there is Vietnamese unless the person
+/// says otherwise, and an agent told so names the language - and in any
+/// other window the language the sheet would open on.
+fn agents_language(remembered: Option<&str>, chosen: bool, interface: &str) -> Option<String> {
+    if vietnamese(interface) {
+        return Some("vi".to_owned());
+    }
+    opening_language(remembered, chosen, interface)
+}
+
+/// Brings what the window's servers hear a clip with, when their caller
+/// names no speech model or no language, up to date: the transcriber
+/// chosen in Settings, and [`agents_language`]. Called as a server starts
+/// and wherever one of the choices it is made of changes, so a server
+/// started long before hears with the window's choices of the moment.
+pub fn share_hearing(studio: &Studio) {
+    studio.host.hearing.set(concat_api::Hearing {
         model: studio.prefs.transcriber_model.clone(),
-        language: opening_language(
+        language: agents_language(
             studio.prefs.caption_language.as_deref(),
             studio.prefs.caption_language_chosen,
             &crate::i18n::current(),
         ),
-    }
+    });
 }
 
 /// Length's row for a short run of words: what the sheet opens on the
@@ -1247,6 +1265,27 @@ mod tests {
             opening_language(Some("id"), true, "en").as_deref(),
             Some("id")
         );
+    }
+
+    /// An agent's clip is heard in Vietnamese in a Vietnamese window
+    /// whatever the sheet last asked for, Auto-detect included; any other
+    /// window hears it in the language the sheet would open on.
+    #[test]
+    fn an_agents_clip_is_heard_in_vietnamese_in_a_vietnamese_window() {
+        use super::agents_language;
+        for (remembered, chosen) in [(None, false), (Some("en"), true), (None, true)] {
+            assert_eq!(
+                agents_language(remembered, chosen, "vi").as_deref(),
+                Some("vi"),
+                "{remembered:?}"
+            );
+        }
+        assert_eq!(agents_language(None, false, "vi_VN").as_deref(), Some("vi"));
+        assert_eq!(
+            agents_language(Some("id"), true, "en").as_deref(),
+            Some("id")
+        );
+        assert_eq!(agents_language(None, false, "en"), None);
     }
 
     /// A subtitle file read in with a word effect chosen gives each caption

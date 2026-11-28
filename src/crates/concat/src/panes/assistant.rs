@@ -781,7 +781,8 @@ fn start_server(
     let exporter = studio.host.exporter.clone();
     let open_projects = studio.host.open_projects.clone();
     let transcriber = Arc::clone(&studio.host.transcriber);
-    let hearing = crate::panes::captions::hearing(studio);
+    crate::panes::captions::share_hearing(studio);
+    let hearing = studio.host.hearing.clone();
     let speech = Arc::clone(&studio.host.speech);
     let reversers = Arc::clone(&studio.host.reversers);
     let config = concat_server::Config {
