@@ -1177,7 +1177,7 @@ pub fn render_on(
     // WebM's sound is Opus, the one a WebM takes besides Vorbis. A .mov
     // takes the AAC an MP4 does.
     let container = request.codec.container();
-    let sound_container = if container == "webm" { "webm" } else { "m4a" };
+    let sound_container = sound_container(container);
     let silent = directory.join(format!(".{stem}.pao-video.{container}"));
     // Written in parts when whoever flattened the edit can say what it
     // is, so an export that stops is taken up where it stopped.
@@ -1321,6 +1321,9 @@ pub fn render_on(
     let _ = std::fs::remove_file(&silent);
     let _ = std::fs::remove_file(&mixed);
     let _ = std::fs::remove_file(&muxed);
+    for former in former_working_files(&output) {
+        let _ = std::fs::remove_file(former);
+    }
     // The parts are kept only for an export that failed, which the next
     // export of the same edit takes up; one that finished or was stopped
     // on purpose leaves nothing behind.
@@ -1337,6 +1340,40 @@ pub fn render_on(
     }
 
     result.map(|()| output.to_string_lossy().into_owned())
+}
+
+/// The container an export's sound is mixed into beside a picture in
+/// `container`: Opus in a WebM, AAC in an M4A for an MP4 or a .mov.
+fn sound_container(container: &str) -> &'static str {
+    if container == "webm" { "webm" } else { "m4a" }
+}
+
+/// The working files the builds before PAO's names kept beside `output` -
+/// `.{stem}.concat-video`, `-audio` and `-muxed`, the stem "concat" for an
+/// output with none - in every container an export is written in. An
+/// export such a build was running when it died left them behind, the
+/// picture often gigabytes, and the next export to the same file, whose
+/// own are `.{stem}.pao-*` now, clears them up besides its own.
+fn former_working_files(output: &Path) -> Vec<PathBuf> {
+    let stem = output
+        .file_stem()
+        .map_or_else(|| "concat".into(), |stem| stem.to_string_lossy());
+    let directory = output.parent().unwrap_or(Path::new("."));
+    let mut files = Vec::new();
+    for codec in VideoCodec::ALL {
+        let container = codec.container();
+        for (what, extension) in [
+            ("video", container),
+            ("audio", sound_container(container)),
+            ("muxed", container),
+        ] {
+            let file = directory.join(format!(".{stem}.concat-{what}.{extension}"));
+            if !files.contains(&file) {
+                files.push(file);
+            }
+        }
+    }
+    files
 }
 
 /// The timeline's end and how many frames it runs for, on the frame grid the
@@ -4022,6 +4059,31 @@ mod tests {
             source_start,
             ..ExportClip::blank(kind_of, start, duration, track)
         }
+    }
+
+    /// The working files an export by a build before PAO's names left are
+    /// named as that build named them, in each container an export is
+    /// written in, each once, the stem "concat" for an output with none.
+    #[test]
+    fn the_former_working_files_are_named_as_the_builds_before_named_them() {
+        let files = former_working_files(Path::new("/films/Shop.mp4"));
+        for name in [
+            ".Shop.concat-video.mp4",
+            ".Shop.concat-audio.m4a",
+            ".Shop.concat-muxed.mp4",
+            ".Shop.concat-video.mov",
+            ".Shop.concat-muxed.mov",
+            ".Shop.concat-video.webm",
+            ".Shop.concat-audio.webm",
+            ".Shop.concat-muxed.webm",
+        ] {
+            let file = Path::new("/films").join(name);
+            assert!(files.contains(&file), "{name}: {files:?}");
+        }
+        assert_eq!(files.len(), 8, "{files:?}");
+        let nameless = former_working_files(Path::new("/films/.."));
+        let file = Path::new("/films").join(".concat.concat-video.mp4");
+        assert!(nameless.contains(&file), "{nameless:?}");
     }
 
     /// A still - a picture, a title - is read once and held, not paced: its

@@ -187,7 +187,9 @@ fn an_export_that_stopped_is_taken_up_at_the_part_it_stopped_in() {
 
 /// An export that stopped under a build that named the parts folder
 /// `.{stem}.concat-parts` is taken up at the part it stopped in: the
-/// folder is moved to its new name before the parts are counted.
+/// folder is moved to its new name before the parts are counted. The
+/// working files that build named `.{stem}.concat-*`, which it left when
+/// it died, are cleared up with the export's own.
 #[test]
 fn an_export_stopped_with_its_parts_under_the_former_name_is_taken_up() {
     let scratch = Scratch::new("resume-former-name");
@@ -199,6 +201,18 @@ fn an_export_stopped_with_its_parts_under_the_former_name_is_taken_up() {
     let folder = output.with_file_name(".Renamed.pao-parts");
     let former = output.with_file_name(".Renamed.concat-parts");
     std::fs::rename(&folder, &former).expect("the parts under the former name");
+    let left: Vec<PathBuf> = [
+        ".Renamed.concat-video.mp4",
+        ".Renamed.concat-audio.m4a",
+        ".Renamed.concat-muxed.mp4",
+        ".Renamed.concat-video.mov",
+    ]
+    .iter()
+    .map(|name| output.with_file_name(name))
+    .collect();
+    for file in &left {
+        std::fs::write(file, b"left by a build that died").expect("a working file");
+    }
 
     let first = first_rendered(&in_parts(&request, None)).expect("taken up");
     assert_eq!(first, 20, "taken up at the third part, not the first frame");
@@ -207,6 +221,8 @@ fn an_export_stopped_with_its_parts_under_the_former_name_is_taken_up() {
         !former.exists() && !folder.exists(),
         "a finished export leaves no parts behind under either name"
     );
+    let still: Vec<&PathBuf> = left.iter().filter(|file| file.exists()).collect();
+    assert!(still.is_empty(), "cleared up: {still:?}");
 }
 
 /// An edit with no titles or shapes is keyed as it always was, so an
