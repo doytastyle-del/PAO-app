@@ -461,11 +461,12 @@ pub fn catalogue() -> Vec<Tool> {
             "Cuts the pauses out of a video or sound clip of someone speaking - a take spoken to camera - as one undo step: a voice detector finds the speech, each stretch is kept with `pad` seconds of air either side (0.1 by default), pauses shorter than `minSilence` seconds stay in (0.4 by default), and the lane closes up behind each cut unless `ripple` is false. A clip with no speech is left whole. Refused for a clip with no sound, one whose sound is detached, or one whose speed is a curve. Read the timeline again afterwards: the clip is now several.",
             "clips.cutSilences",
             Summary,
-        ),
+        )
+        .destroying(),
         method(
             "clip_auto_duck",
             "Duck music under speech",
-            "Lowers a music or other sound clip wherever someone speaks over it - voice-overs, videos with their sound - as one undo step: a voice detector finds the speech, and the clip's volume keyframes dip to `level` under it and come back up between. They replace the clip's volume keyframes; with no speech heard nothing changes. To take the dips off, `edit_apply` with `{\"op\":\"clearClipKeys\",\"clipId\":...,\"property\":\"volume\"}`. Refused for a clip that is not a sound clip, one already no louder than `level`, or one nothing with sound plays with.",
+            "Lowers a music or other sound clip wherever someone speaks over it - voice-overs, videos with their sound - as one undo step: a voice detector finds the speech, and the clip's volume keyframes dip to `level` under it and come back up between. Where the clip's volume already has keyframes (a fade, a ride), the dips are laid over them, the lower of the two at every moment, and the result replaces them; with no speech heard nothing changes. To take every volume keyframe off, `edit_apply` with `{\"op\":\"clearClipKeys\",\"clipId\":...,\"property\":\"volume\"}`. Refused for a clip that is not a sound clip, one no louder than `level` even at its loudest, or one nothing with sound plays with.",
             "clips.autoDuck",
             Summary,
         )
