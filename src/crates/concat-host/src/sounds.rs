@@ -378,7 +378,7 @@ pub fn cache_dir(dirs: &AppDirs) -> PathBuf {
 pub const ONLINE: bool = false;
 
 /// Why a sound was not fetched, when [`ONLINE`] is off.
-pub const OFFLINE: &str = "PAO does not download Concat's sounds";
+pub const OFFLINE: &str = "PAO does not download online sounds";
 
 /// The manifest as last fetched, when it has been.
 pub fn cached_catalogue(dirs: &AppDirs) -> Option<Catalogue> {

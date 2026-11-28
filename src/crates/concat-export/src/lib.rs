@@ -1905,7 +1905,7 @@ fn drawn_on<T>(
     if strict && left_out {
         return Err(
             "this frame has effects or HDR that cannot be drawn now: the graphics \
-             device was lost, and previews are drawn on the CPU without them until Concat \
+             device was lost, and previews are drawn on the CPU without them until PAO \
              restarts"
                 .to_owned(),
         );

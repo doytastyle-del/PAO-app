@@ -96,7 +96,7 @@ pub enum CapcutError {
 impl std::fmt::Display for CapcutError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            CapcutError::Empty => write!(f, "the CapCut draft has no clip Concat can read"),
+            CapcutError::Empty => write!(f, "the CapCut draft has no clip PAO can read"),
         }
     }
 }
