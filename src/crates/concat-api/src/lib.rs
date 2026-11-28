@@ -142,9 +142,9 @@ impl std::fmt::Display for Refusal {
             Refusal::Here(holder) => write!(f, "open in {holder}"),
             Refusal::Elsewhere(owner) => {
                 let what = if owner.role == "window" {
-                    "a Concat window"
+                    "an editor window"
                 } else {
-                    "another Concat process"
+                    "another editor process"
                 };
                 match owner.pid {
                     Some(pid) => write!(f, "open in {what} (process {pid})"),
@@ -1051,7 +1051,7 @@ impl Api {
             // go through that window instead of around it.
             let how = match &refusal {
                 Refusal::Elsewhere(owner) if owner.role == "window" => {
-                    ". To work on it from an agent, turn on Settings > Automation in that window, with \"Let scripts edit the project that's open\", and run the agent with `concat --mcp window`"
+                    ". To work on it from an agent, turn on Settings > Automation in that window, with \"Let scripts edit the project that's open\", and start the agent's MCP server with `--mcp window`"
                 }
                 Refusal::Elsewhere(_) => ". Close it there first",
                 Refusal::Here(Holder::Window) if self.window.is_some() => {
@@ -6110,12 +6110,14 @@ mod tests {
         let refused = err(api.dispatch(Request::ProjectOpen { path: path.clone() }));
         assert_eq!(refused.code, ErrorCode::Refused);
         assert!(
-            refused.message.contains("a Concat window (process"),
+            refused.message.contains("an editor window (process"),
             "{}",
             refused.message
         );
         assert!(
-            refused.message.contains("concat --mcp window"),
+            refused
+                .message
+                .contains("start the agent's MCP server with `--mcp window`"),
             "{}",
             refused.message
         );
@@ -6124,7 +6126,7 @@ mod tests {
 
         let refused = err(other.dispatch(Request::ProjectOpen { path: path.clone() }));
         assert!(
-            refused.message.contains("another Concat process"),
+            refused.message.contains("another editor process"),
             "{}",
             refused.message
         );

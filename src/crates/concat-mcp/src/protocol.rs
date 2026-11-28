@@ -56,13 +56,13 @@ mod code {
 }
 
 /// What the agent is told about this server, once, when it connects.
-const INSTRUCTIONS: &str = "Concat is a video editor; these tools edit its projects. A project is a folder: open one (project_open) or make one (project_create), then pass its folder as `path` to every other tool. Read timeline_read for the ids of lanes (tracks), clips and media. Times and durations are seconds on the timeline; positions within a clip (keyframes) are fractions from 0 to 1; sizes and offsets of titles and pictures are fractions of the frame. Every edit is one undoable step (edit_undo); edit_apply with a batch command makes several into one. Edits live in memory until project_save, except on the project open in the Concat window (live mode): every call naming it runs in the window, with or without project_open, project_close only saves it (save: true) and lets nothing go, and the window saves it by itself a moment after each edit; there, edit_undo takes back only edits made through the same Concat server as yours, and the person can undo any of them. To render, export_start then export_wait. preview_frame shows the frame at a time. A refused edit says why in the window's words and changes nothing.";
+const INSTRUCTIONS: &str = "PAO is a video editor; these tools edit its projects. A project is a folder: open one (project_open) or make one (project_create), then pass its folder as `path` to every other tool. Read timeline_read for the ids of lanes (tracks), clips and media. Times and durations are seconds on the timeline; positions within a clip (keyframes) are fractions from 0 to 1; sizes and offsets of titles and pictures are fractions of the frame. Every edit is one undoable step (edit_undo); edit_apply with a batch command makes several into one. Edits live in memory until project_save, except on the project open in the PAO window (live mode): every call naming it runs in the window, with or without project_open, project_close only saves it (save: true) and lets nothing go, and the window saves it by itself a moment after each edit; there, edit_undo takes back only edits made through the same PAO server as yours, and the person can undo any of them. To render, export_start then export_wait. preview_frame shows the frame at a time. A refused edit says why in the window's words and changes nothing.";
 
 /// The server's name and version, as `serverInfo`.
 fn server_info() -> Value {
     json!({
-        "name": "concat",
-        "title": "Concat",
+        "name": "pao",
+        "title": "PAO",
         "version": env!("CARGO_PKG_VERSION"),
     })
 }
@@ -127,7 +127,7 @@ pub fn serve(
             .spawn(move || read(input, &output, &cancels, &requests))
     };
     if reader.is_err() {
-        eprintln!("concat mcp: could not start the reader");
+        eprintln!("pao mcp: could not start the reader");
         return;
     }
     let toolbox = Toolbox::new();

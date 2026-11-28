@@ -74,7 +74,7 @@ pub enum Action {
         /// The command's `op`.
         op: &'static str,
     },
-    /// `version`, with how this server reaches Concat added.
+    /// `version`, with the app's name and how this server reaches it added.
     Version,
     /// `project.get`, summarised; or one lane's clips, a page at a time.
     TimelineRead,
@@ -187,8 +187,8 @@ pub fn catalogue() -> Vec<Tool> {
     vec![
         Tool {
             name: "concat_version",
-            title: "Concat version",
-            description: "What this Concat speaks: the API version, the build, its capabilities, and how this MCP server reaches it (`mcp.mode`: \"window\" when it goes through the open Concat window's server, \"headless\" when it runs the editor engine itself). Call it first if unsure what is available.",
+            title: "PAO version",
+            description: "What this PAO build speaks: the API version, the build, its capabilities, and how this MCP server reaches it (`mcp.mode`: \"window\" when it goes through the open PAO window's server, \"headless\" when it runs the editor engine itself). Call it first if unsure what is available.",
             read_only: true,
             destructive: false,
             idempotent: true,
@@ -212,7 +212,7 @@ pub fn catalogue() -> Vec<Tool> {
         method(
             "project_open",
             "Open a project",
-            "Opens a project folder so it can be read and edited. Opening one already open returns it as it stands, unsaved edits included. The project open in the Concat window is refused, unless the window lets scripts edit it (Settings > Automation, and `project.live` among `version`'s capabilities): then this returns it as the window has it, unsaved edits included. Opening it is not needed: every call naming it runs in the window, where the person watches each edit land and can undo it. A call that arrives while the person is dragging something waits for the drag to end; one the window cannot get to within seconds is refused as busy, with nothing changed, and is safe to send again. Returns the project summary.",
+            "Opens a project folder so it can be read and edited. Opening one already open returns it as it stands, unsaved edits included. The project open in the PAO window is refused, unless the window lets scripts edit it (Settings > Automation, and `project.live` among `version`'s capabilities): then this returns it as the window has it, unsaved edits included. Opening it is not needed: every call naming it runs in the window, where the person watches each edit land and can undo it. A call that arrives while the person is dragging something waits for the drag to end; one the window cannot get to within seconds is refused as busy, with nothing changed, and is safe to send again. Returns the project summary.",
             "project.open",
             Summary,
         )
@@ -283,14 +283,14 @@ pub fn catalogue() -> Vec<Tool> {
         method(
             "edit_undo",
             "Undo",
-            "Steps an open project's history back one edit (a batch is one edit). On the project open in the window, it takes back only the newest edit made through the same Concat server as this call (every caller of that server shares them): once the person, or a caller of another server, has edited since, it is refused, and the person undoes their own steps in the window.",
+            "Steps an open project's history back one edit (a batch is one edit). On the project open in the window, it takes back only the newest edit made through the same PAO server as this call (every caller of that server shares them): once the person, or a caller of another server, has edited since, it is refused, and the person undoes their own steps in the window.",
             "edit.undo",
             Summary,
         ),
         method(
             "edit_redo",
             "Redo",
-            "Steps an open project's history forward one edit; on the project open in the window, only an edit made through the same Concat server that was undone through it.",
+            "Steps an open project's history forward one edit; on the project open in the window, only an edit made through the same PAO server that was undone through it.",
             "edit.redo",
             Summary,
         ),
@@ -942,6 +942,9 @@ fn run(tool: &Tool, arguments: Value, context: Context<'_>) -> Result<Outcome, A
         }
         Action::Version => {
             let mut result = backend.call(request("version", arguments)?)?;
+            // The app's name, beside the build's version under `concat`,
+            // which clients already read and which stays.
+            result["app"] = json!("PAO");
             result["mcp"] = backend.describe();
             Ok(Outcome::json(result))
         }
@@ -1806,6 +1809,58 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    /// Every string in `value`, keys included, that holds `word`.
+    fn saying(value: &Value, word: &str) -> Vec<String> {
+        match value {
+            Value::String(text) if text.contains(word) => vec![text.clone()],
+            Value::Array(items) => items.iter().flat_map(|item| saying(item, word)).collect(),
+            Value::Object(fields) => fields
+                .iter()
+                .flat_map(|(key, item)| {
+                    let key = key.contains(word).then(|| key.clone());
+                    key.into_iter().chain(saying(item, word))
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// What an agent, and the person its client shows the tools to, reads
+    /// of them - titles, descriptions, every word of their schemas - calls
+    /// the app PAO. `concat` stays only in names an agent passes back:
+    /// `concat_version`, effect ids, `concat.json`.
+    #[test]
+    fn the_tools_call_the_app_pao() {
+        for tool in Toolbox::new().list() {
+            let said = saying(&tool, "Concat");
+            assert!(said.is_empty(), "{}: {said:#?}", tool["name"]);
+        }
+    }
+
+    /// The version names the app beside the build, which stays under
+    /// `concat` for the clients that read it there.
+    #[test]
+    fn the_version_names_the_app_and_keeps_the_build() {
+        let mut backend = Recording {
+            asked: Vec::new(),
+            answer: json!({ "apiVersion": "0.2", "concat": "0.2.13", "capabilities": ["events"] }),
+        };
+        let cancelled = AtomicBool::new(false);
+        let context = Context {
+            backend: &mut backend,
+            cancelled: &cancelled,
+            progress: None,
+        };
+        let outcome = Toolbox::new()
+            .call("concat_version", json!({}), context)
+            .expect("a tool");
+        let version = outcome.structured.expect("an object");
+        assert_eq!(version["app"], "PAO");
+        assert_eq!(version["concat"], "0.2.13");
+        assert_eq!(version["mcp"]["mode"], "test");
+        assert!(matches!(backend.asked[..], [Request::Version]));
     }
 
     /// The round trip: what each tool's schema accepts is what its Rust

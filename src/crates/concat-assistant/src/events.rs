@@ -22,7 +22,7 @@ use std::fmt;
 
 use serde_json::Value;
 
-use crate::MCP_SERVER;
+use crate::{MCP_SERVER, TOOL_PREFIX};
 
 /// What the CLI said, or what became of its process.
 #[derive(Debug, Clone, PartialEq)]
@@ -41,7 +41,7 @@ pub enum Event {
         /// is the one place to find out.
         mcp_connected: bool,
         /// Every tool the model has, by its full name
-        /// (`mcp__concat__clips_split`).
+        /// (`mcp__pao__clips_split`).
         tools: Vec<String>,
     },
     /// A piece of the reply as it streams, to append to the reply so far.
@@ -50,7 +50,7 @@ pub enum Event {
     ToolUse {
         /// The call's id, which its [`Event::ToolResult`] names.
         id: String,
-        /// The tool's full name, `mcp__concat__<tool>`.
+        /// The tool's full name, `mcp__pao__<tool>`.
         name: String,
         /// Its arguments.
         input: Value,
@@ -267,8 +267,7 @@ fn init(value: &Value) -> Result<Event, ParseError> {
                     && server.get("status").and_then(Value::as_str) == Some("connected")
             })
         });
-    let prefix = format!("mcp__{MCP_SERVER}__");
-    let has_tools = tools.iter().any(|tool| tool.starts_with(&prefix));
+    let has_tools = tools.iter().any(|tool| tool.starts_with(TOOL_PREFIX));
     Ok(Event::Init {
         session_id: required(value, "session_id", "system/init", "session_id")?,
         model: text(value, "model"),
@@ -550,7 +549,7 @@ mod tests {
 
     #[test]
     fn init_says_whether_concat_is_connected_and_which_tools_there_are() {
-        let line = r#"{"type":"system","subtype":"init","cwd":"/data/assistant","session_id":"13b71357-d694-43b4-8bd6-0ed96ff7ffa4","tools":["mcp__concat__concat_version","mcp__concat__clips_split"],"mcp_servers":[{"name":"concat","status":"connected","source":"dynamic"}],"model":"claude-haiku-5-5","permissionMode":"dontAsk","apiKeySource":"none","claude_code_version":"2.1.332","uuid":"4fbb5875-7a24-41a7-9b10-09ff03ae4cc1"}"#;
+        let line = r#"{"type":"system","subtype":"init","cwd":"/data/assistant","session_id":"13b71357-d694-43b4-8bd6-0ed96ff7ffa4","tools":["mcp__pao__concat_version","mcp__pao__clips_split"],"mcp_servers":[{"name":"pao","status":"connected","source":"dynamic"}],"model":"claude-haiku-5-5","permissionMode":"dontAsk","apiKeySource":"none","claude_code_version":"2.1.332","uuid":"4fbb5875-7a24-41a7-9b10-09ff03ae4cc1"}"#;
         assert_eq!(
             one(line),
             Event::Init {
@@ -558,8 +557,8 @@ mod tests {
                 model: "claude-haiku-5-5".into(),
                 mcp_connected: true,
                 tools: vec![
-                    "mcp__concat__concat_version".into(),
-                    "mcp__concat__clips_split".into()
+                    "mcp__pao__concat_version".into(),
+                    "mcp__pao__clips_split".into()
                 ],
             }
         );
@@ -567,12 +566,12 @@ mod tests {
 
     #[test]
     fn init_without_concat_connected_says_so() {
-        let concat_tools = json!(["mcp__concat__concat_version"]);
+        let concat_tools = json!(["mcp__pao__concat_version"]);
         for (servers, tools) in [
             (json!([]), json!([])),
-            (json!([{"name": "concat", "status": "failed"}]), json!([])),
+            (json!([{"name": "pao", "status": "failed"}]), json!([])),
             (
-                json!([{"name": "concat", "status": "pending"}]),
+                json!([{"name": "pao", "status": "pending"}]),
                 concat_tools.clone(),
             ),
             (
@@ -580,12 +579,9 @@ mod tests {
                 concat_tools.clone(),
             ),
             // Connected, but it gave the model no tools.
+            (json!([{"name": "pao", "status": "connected"}]), json!([])),
             (
-                json!([{"name": "concat", "status": "connected"}]),
-                json!([]),
-            ),
-            (
-                json!([{"name": "concat", "status": "connected"}]),
+                json!([{"name": "pao", "status": "connected"}]),
                 json!(["mcp__other__thing"]),
             ),
         ] {
@@ -653,16 +649,16 @@ mod tests {
 
     #[test]
     fn a_tool_call_is_named_and_carries_its_arguments() {
-        let line = r#"{"type":"assistant","message":{"model":"claude-haiku-5-5","id":"msg_01","type":"message","role":"assistant","content":[{"type":"tool_use","id":"toolu_01AbC","name":"mcp__concat__concat_version","input":{}}],"stop_reason":null},"parent_tool_use_id":null,"session_id":"s","uuid":"u"}"#;
+        let line = r#"{"type":"assistant","message":{"model":"claude-haiku-5-5","id":"msg_01","type":"message","role":"assistant","content":[{"type":"tool_use","id":"toolu_01AbC","name":"mcp__pao__concat_version","input":{}}],"stop_reason":null},"parent_tool_use_id":null,"session_id":"s","uuid":"u"}"#;
         assert_eq!(
             one(line),
             Event::ToolUse {
                 id: "toolu_01AbC".into(),
-                name: "mcp__concat__concat_version".into(),
+                name: "mcp__pao__concat_version".into(),
                 input: json!({}),
             }
         );
-        let split = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_02","name":"mcp__concat__clips_split","input":{"path":"/edits/Reel","clip":"c3","at":4.5}}]}}"#;
+        let split = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_02","name":"mcp__pao__clips_split","input":{"path":"/edits/Reel","clip":"c3","at":4.5}}]}}"#;
         match one(split) {
             Event::ToolUse { input, .. } => assert_eq!(input["at"], 4.5),
             other => panic!("{other:?}"),
@@ -732,7 +728,7 @@ mod tests {
     fn a_failure_without_a_code_keeps_its_text() {
         for (content, is_error) in [
             (
-                "Permission to use mcp__concat__concat_version has been denied.",
+                "Permission to use mcp__pao__concat_version has been denied.",
                 true,
             ),
             ("ends in a bracket (os error 2)", true),
@@ -757,13 +753,13 @@ mod tests {
 
     #[test]
     fn a_refused_tool_is_a_permission_denied() {
-        let line = r#"{"type":"system","subtype":"permission_denied","tool_name":"mcp__concat__concat_version","tool_use_id":"toolu_01J4","decision_reason_type":"mode","message":"Permission to use mcp__concat__concat_version has been denied because Claude Code is running in don't ask mode.","session_id":"s","uuid":"u"}"#;
+        let line = r#"{"type":"system","subtype":"permission_denied","tool_name":"mcp__pao__concat_version","tool_use_id":"toolu_01J4","decision_reason_type":"mode","message":"Permission to use mcp__pao__concat_version has been denied because Claude Code is running in don't ask mode.","session_id":"s","uuid":"u"}"#;
         assert_eq!(
             one(line),
             Event::PermissionDenied {
-                tool_name: "mcp__concat__concat_version".into(),
+                tool_name: "mcp__pao__concat_version".into(),
                 tool_use_id: "toolu_01J4".into(),
-                message: "Permission to use mcp__concat__concat_version has been denied because Claude Code is running in don't ask mode.".into(),
+                message: "Permission to use mcp__pao__concat_version has been denied because Claude Code is running in don't ask mode.".into(),
             }
         );
     }
@@ -784,14 +780,14 @@ mod tests {
 
     #[test]
     fn a_message_with_text_and_a_tool_call_is_both() {
-        let line = r#"{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"..."},{"type":"text","text":"Splitting it now."},{"type":"tool_use","id":"t","name":"mcp__concat__clips_split","input":{}}]}}"#;
+        let line = r#"{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"..."},{"type":"text","text":"Splitting it now."},{"type":"tool_use","id":"t","name":"mcp__pao__clips_split","input":{}}]}}"#;
         assert_eq!(
             parse_line(line).unwrap(),
             vec![
                 Event::AssistantText("Splitting it now.".into()),
                 Event::ToolUse {
                     id: "t".into(),
-                    name: "mcp__concat__clips_split".into(),
+                    name: "mcp__pao__clips_split".into(),
                     input: json!({}),
                 },
             ]
@@ -1038,7 +1034,7 @@ mod tests {
             }]
         );
         // A tool call without its id, between text that is fine.
-        let message = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"One."},{"type":"tool_use","name":"mcp__concat__clips_split","input":{}},{"type":"text","text":"Two."}]}}"#;
+        let message = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"One."},{"type":"tool_use","name":"mcp__pao__clips_split","input":{}},{"type":"text","text":"Two."}]}}"#;
         assert_eq!(
             parse_line(message).unwrap(),
             vec![

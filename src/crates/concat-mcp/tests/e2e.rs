@@ -139,13 +139,16 @@ fn an_agent_edits_previews_and_exports_a_project_headless() {
     );
     let welcome = &welcome["result"];
     assert_eq!(welcome["protocolVersion"], "2025-06-18");
-    assert_eq!(welcome["serverInfo"]["name"], "concat");
+    assert_eq!(welcome["serverInfo"]["name"], "pao");
+    assert_eq!(welcome["serverInfo"]["title"], "PAO");
     assert!(welcome["capabilities"]["tools"].is_object());
+    let instructions = welcome["instructions"].as_str().expect("instructions");
+    assert!(instructions.contains("project"));
     assert!(
-        welcome["instructions"]
-            .as_str()
-            .is_some_and(|text| text.contains("project"))
+        instructions.starts_with("PAO is a video editor;"),
+        "{instructions}"
     );
+    assert!(!instructions.contains("Concat"), "{instructions}");
     agent.send(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
 
     let (_, listed) = agent.ask("tools/list", json!({}));
@@ -166,6 +169,8 @@ fn an_agent_edits_previews_and_exports_a_project_headless() {
 
     let version = agent.tool("concat_version", json!({}));
     assert_eq!(version["structuredContent"]["mcp"]["mode"], "headless");
+    assert_eq!(version["structuredContent"]["app"], "PAO");
+    assert!(version["structuredContent"]["concat"].is_string());
 
     let created = agent.tool(
         "project_create",
@@ -357,7 +362,7 @@ fn a_modern_client_discovers_and_is_told_which_versions_are_spoken() {
     );
     assert_eq!(
         result["_meta"]["io.modelcontextprotocol/serverInfo"]["name"],
-        "concat"
+        "pao"
     );
 
     let (_, listed) = agent.ask("tools/list", json!({ "_meta": meta("2026-07-28") }));
@@ -501,4 +506,62 @@ fn through_a_running_server_the_agent_shares_its_api() {
     agent.end();
     drop(other);
     server.stop();
+}
+
+/// The window restarting its server hangs up on the agent; the next call
+/// connects again, to the server that is there now, and is answered by
+/// it rather than failing, as is every call after.
+#[test]
+fn a_dropped_connection_to_the_server_is_made_again() {
+    use concat_api::{Api, AppDirs};
+    let scratch = tempfile::tempdir().expect("scratch");
+    let home = scratch.path().to_path_buf();
+    let token = concat_server::mint_token().expect("a token");
+    let start = |address: &str, config: &str| {
+        let dirs = AppDirs {
+            config: home.join(config),
+            data: home.join("server-data"),
+        };
+        concat_server::Server::start(
+            concat_server::Config {
+                json: Some(address.parse().expect("an address")),
+                token: Some(token.clone()),
+                roots: vec![home.clone()],
+                ..concat_server::Config::default()
+            },
+            move |events| Ok(Api::with_dirs(dirs, events)),
+        )
+        .expect("a server")
+    };
+    // Which server answered, by the config folder its version names.
+    let answered_by = |version: &Value| {
+        let config = version["structuredContent"]["dirs"]["config"]
+            .as_str()
+            .expect("a config folder");
+        Path::new(config)
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+    };
+    let first = start("127.0.0.1:0", "first");
+    let address = first.json_addr().expect("listening").to_string();
+    let mut agent = Agent::spawn(
+        &home,
+        "window",
+        &[
+            ("CONCAT_API_ADDRESS", address.clone()),
+            ("CONCAT_API_TOKEN", token.clone()),
+        ],
+    );
+    let version = agent.tool("concat_version", json!({}));
+    assert_eq!(answered_by(&version).as_deref(), Some("first"));
+
+    first.stop();
+    let second = start(&address, "second");
+    let version = agent.tool("concat_version", json!({}));
+    assert_eq!(answered_by(&version).as_deref(), Some("second"));
+    assert_eq!(version["structuredContent"]["mcp"]["address"], address);
+    let version = agent.tool("concat_version", json!({}));
+    assert_eq!(answered_by(&version).as_deref(), Some("second"));
+    agent.end();
+    second.stop();
 }

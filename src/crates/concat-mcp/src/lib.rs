@@ -31,7 +31,7 @@ pub use backend::{Backend, Headless, Mode, Window};
 /// but protocol.
 pub fn run(mode: Mode) -> Result<(), String> {
     let backend = backend::open(mode)?;
-    eprintln!("concat mcp: serving through {}", backend.describe());
+    eprintln!("pao mcp: serving through {}", backend.describe());
     protocol::serve(
         std::io::BufReader::new(std::io::stdin()),
         std::io::stdout(),

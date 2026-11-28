@@ -28,7 +28,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use concat_api::{Api, ApiError, AppDirs, Request, Response, Stopper};
-use concat_server::client::Client;
+use concat_server::client::{self, Client};
 use concat_server::discovery;
 use serde_json::Value;
 
@@ -82,7 +82,7 @@ pub fn open(mode: Mode) -> Result<Box<dyn Backend>, String> {
         Mode::Auto => match Window::find() {
             Ok(window) => Ok(Box::new(window)),
             Err(why) => {
-                eprintln!("concat mcp: working headless: {why}");
+                eprintln!("pao mcp: working headless: {why}");
                 Ok(Box::new(Headless::start()?))
             }
         },
@@ -112,7 +112,7 @@ fn locate() -> Result<(SocketAddr, String), String> {
     match discovery::read(&path)? {
         Some(listing) => Ok((listing.address, listing.token)),
         None => Err(
-            "the Concat window is not serving the API: open Concat, then Settings > Automation, and turn on Scripts and apps"
+            "the PAO window is not serving the API: open PAO, then Settings > Automation, and turn on Scripts and apps"
                 .to_owned(),
         ),
     }
@@ -144,11 +144,7 @@ impl Window {
 impl Backend for Window {
     fn call(&mut self, request: Request) -> Result<Value, ApiError> {
         match self.client.call(&request) {
-            Err(error)
-                if error
-                    .message
-                    .starts_with("the connection to the Concat server") =>
-            {
+            Err(error) if error.message.starts_with(client::CONNECTION_FAILED) => {
                 let again = Window::find().map_err(|why| {
                     ApiError::failed(format!(
                         "{} - and reconnecting failed: {why}",

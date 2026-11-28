@@ -34,7 +34,7 @@ use std::time::{Duration, Instant};
 use std::{fmt, io};
 
 use crate::events::{Event, interrupt_request, parse_line, user_message};
-use crate::{Error, MCP_SERVER};
+use crate::{Error, MCP_SERVER, TOOL_PREFIX};
 
 /// How long [`Session::shutdown`] gives the process to exit once its input
 /// is closed. It takes under a second.
@@ -310,7 +310,7 @@ pub fn args(config: &Config, mcp_config: Option<&Path>) -> Vec<String> {
     }
     args.extend([
         "--allowedTools".to_owned(),
-        format!("mcp__{MCP_SERVER}__*"),
+        format!("{TOOL_PREFIX}*"),
         // Anything not allowed above is refused, not asked about: there is
         // no one at a terminal to ask.
         "--permission-mode".to_owned(),
@@ -731,7 +731,7 @@ mod tests {
                 "--no-session-persistence",
                 "--strict-mcp-config",
                 "--allowedTools",
-                "mcp__concat__*",
+                "mcp__pao__*",
                 "--permission-mode",
                 "dontAsk",
             ]
@@ -760,7 +760,7 @@ mod tests {
             "{args:?}"
         );
         assert!(args.iter().any(|arg| arg == "--strict-mcp-config"));
-        assert_eq!(after(&args, "--allowedTools"), Some("mcp__concat__*"));
+        assert_eq!(after(&args, "--allowedTools"), Some("mcp__pao__*"));
         assert_eq!(after(&args, "--permission-mode"), Some("dontAsk"));
     }
 
@@ -774,7 +774,7 @@ mod tests {
         let mcp: Value = serde_json::from_str(&server.config_json()).unwrap();
         assert_eq!(
             mcp,
-            json!({"mcpServers": {"concat": {
+            json!({"mcpServers": {"pao": {
                 "type": "stdio",
                 "command": "/Applications/Concat.app/Contents/MacOS/concat",
                 "args": ["--mcp", "window"],
@@ -792,7 +792,7 @@ mod tests {
         let mcp: Value = serde_json::from_str(&server.config_json()).unwrap();
         assert_eq!(
             mcp,
-            json!({"mcpServers": {"concat": {
+            json!({"mcpServers": {"pao": {
                 "type": "stdio",
                 "command": "/opt/concat/concat",
                 "args": ["--mcp", "headless"],
@@ -1152,7 +1152,7 @@ exit 0
         assert_eq!(mode & 0o777, 0o600, "{mode:o}");
         let mcp: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
         assert_eq!(
-            mcp["mcpServers"]["concat"]["env"]["CONCAT_API_TOKEN"],
+            mcp["mcpServers"]["pao"]["env"]["CONCAT_API_TOKEN"],
             "s3cret-token"
         );
 

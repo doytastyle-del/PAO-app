@@ -341,7 +341,7 @@ impl AssistantPane {
                             // The turn would run on without a single tool
                             // and answer as if it could edit; it is stopped,
                             // and nothing more is taken.
-                            log::warn!("assistant: Concat's tools did not connect");
+                            log::warn!("assistant: PAO's tools did not connect");
                             self.phase = Phase::Problem(Problem::ToolsMissing);
                             if let Some(session) = &self.session {
                                 let _ = session.interrupt();
@@ -1077,11 +1077,13 @@ pub fn system_prompt(project: &str, exports: &Path, language: &str) -> String {
         ""
     };
     format!(
-        "You are the editing assistant inside PAO, a video editor built on Concat (its tools \
-         still say Concat; it is the same app). The user's project is open in the window at \
-         the path {project}. Work on that project only: wherever a tool asks for a project, \
-         pass exactly this JSON string as the path, and never create or open another project \
-         unless the user asks.\n\
+        "You are the editing assistant inside PAO, a video editor. Always call the app PAO. \
+         Some names inside the tools start with concat (the concat_version tool, effect ids \
+         such as concat.warm, the project file concat.json); they are internal: never show \
+         them to the user, and name an effect by its name, not its id. The user's project is \
+         open in the window at the path {project}. Work on that project only: wherever a tool \
+         asks for a project, pass exactly this JSON string as the path, and never create or \
+         open another project unless the user asks.\n\
          \n\
          Reply in {language}, briefly, in plain sentences. No headings, no tables, no heavy \
          markdown.\n\
@@ -1306,7 +1308,13 @@ mod tests {
             Path::new("/films/Reel/exports"),
             "Vietnamese",
         );
-        assert!(prompt.contains("inside PAO, a video editor built on Concat"));
+        assert!(prompt.contains("inside PAO, a video editor. Always call the app PAO."));
+        // The tools' own names start with concat; the prompt says so, and
+        // that they are not for the user's eyes, without naming Concat.
+        assert!(prompt.contains("the concat_version tool, effect ids such as concat.warm"));
+        assert!(prompt.contains("never show them to the user"));
+        assert!(prompt.contains("name an effect by its name, not its id"));
+        assert!(!prompt.contains("Concat"));
         assert!(prompt.contains(r#"open in the window at the path "/films/Reel"."#));
         assert!(prompt.contains("pass exactly this JSON string as the path"));
         assert!(prompt.contains("Reply in Vietnamese"));
