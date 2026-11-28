@@ -380,7 +380,7 @@ impl Studio {
         match self.try_apply(command)? {
             Ok(view) => view.created_id,
             Err(error) => {
-                self.notify(&error, true);
+                self.notify(&refusal(&error), true);
                 None
             }
         }
@@ -597,7 +597,7 @@ impl Studio {
             }
             Err(error) => {
                 log::warn!("edit: {words} was asked for and refused: {error}; nothing changed");
-                self.notify(&error, true);
+                self.notify(&refusal(&error), true);
                 None
             }
         }
@@ -777,6 +777,27 @@ impl Studio {
     }
 }
 
+/// An edit's refusal as the notice says it. The edit layer words its
+/// refusals in English, one sentence per [`CommandError`]; those a person
+/// can run into are matched here, by the error they are the words of, to
+/// the window's own, and any other reads as the layer wrote it.
+///
+/// [`CommandError`]: concat_project::CommandError
+pub(super) fn refusal(error: &str) -> String {
+    use concat_project::CommandError;
+    [
+        (CommandError::MediaGone, t("studio.mediaGone")),
+        (CommandError::TrackGone, t("studio.trackGone")),
+        (CommandError::NoTracks, t("studio.noTracks")),
+        (CommandError::LastTrack, t("studio.lastTrack")),
+        (CommandError::LastTimeline, t("studio.lastTimeline")),
+        (CommandError::NotANumber, t("studio.notANumber")),
+    ]
+    .into_iter()
+    .find_map(|(known, said)| (known.to_string() == error).then_some(said))
+    .unwrap_or_else(|| error.to_owned())
+}
+
 /// Why a script's undo or redo was refused: the step on top is not its own.
 fn not_the_script_s(what: &str) -> String {
     format!(
@@ -789,4 +810,48 @@ fn nothing_to(what: &str) -> String {
     format!(
         "There is nothing to {what}: the window's history no longer holds that step. Read the project again."
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use concat_project::CommandError;
+
+    /// The refusals a person can run into, every one of them, read in a
+    /// Vietnamese window's words, where they were English whatever the
+    /// language; one the window has no words for reads as the edit layer
+    /// wrote it; and in English each reads as the layer writes it, so an
+    /// English window says what it always said.
+    #[test]
+    fn an_edit_s_refusal_reads_in_the_interface_s_language() {
+        let _language = crate::i18n::language_lock();
+        let root = std::env::temp_dir().join(format!("concat-refusal-{}", std::process::id()));
+        let dirs = concat_host::AppDirs::under(&root);
+        let known = [
+            CommandError::MediaGone,
+            CommandError::TrackGone,
+            CommandError::NoTracks,
+            CommandError::LastTrack,
+            CommandError::LastTimeline,
+            CommandError::NotANumber,
+        ]
+        .map(|refused| refused.to_string());
+        let unknown = CommandError::CannotMerge {
+            reason: "Overlapping clips cannot be merged.".to_owned(),
+        }
+        .to_string();
+        crate::i18n::select("vi", &dirs);
+        let vietnamese = known.clone().map(|said| super::refusal(&said));
+        let passed_on = super::refusal(&unknown);
+        crate::i18n::select(crate::i18n::ENGLISH, &dirs);
+        assert_eq!(vietnamese[0], "Tệp đó không còn trong kho phương tiện.");
+        assert_eq!(
+            vietnamese[5],
+            "Một giá trị số trong thao tác này không hợp lệ."
+        );
+        for (said, read) in known.iter().zip(&vietnamese) {
+            assert_ne!(read, said, "{said:?} has Vietnamese");
+            assert_eq!(&super::refusal(said), said, "{said:?} in English");
+        }
+        assert_eq!(passed_on, unknown);
+    }
 }
