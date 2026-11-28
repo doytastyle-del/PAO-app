@@ -2075,18 +2075,12 @@ impl Studio {
         let captions = self.captions.data(self);
         // The captions' style picker: the presets its search lets through,
         // by name or by the writing they are for - as its row names it or
-        // as the file does - and the one picked.
-        let query = self.captions.style_query.trim().to_lowercase();
+        // as the file does, with or without marks - and the one picked.
         sync(
             &models.caption_styles,
             self.text_presets
                 .iter()
-                .filter(|preset| {
-                    query.is_empty()
-                        || preset.name.to_lowercase().contains(&query)
-                        || preset.language.to_lowercase().contains(&query)
-                        || preset.writing().to_lowercase().contains(&query)
-                })
+                .filter(|preset| preset.matches_search(&self.captions.style_query))
                 .map(preset_card)
                 .collect(),
         );
