@@ -19,6 +19,7 @@
 //! build - unpack it on a stick, make the folder, and the settings, recents
 //! and models travel with it and leave with it.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 /// The app identifier, which is also the folder name everywhere.
@@ -61,54 +62,20 @@ pub struct AppDirs {
 impl AppDirs {
     /// The platform's directories for this app, created lazily by whoever
     /// writes into them - or the `portable` folder beside the executable,
-    /// when there is one.
+    /// when there is one. On the first run under PAO's own identifier, the
+    /// folders of the builds before it are copied in first; see `adopt`.
     pub fn locate() -> Result<AppDirs, String> {
         if let Some(portable) = portable_root() {
             return Ok(AppDirs::under(&portable));
         }
-        let convention = convention(std::env::consts::OS);
-        if convention == Convention::Apple {
-            let dirs = apple(&home()?, cfg!(target_os = "ios"));
-            adopt(&dirs.config);
-            adopt(&dirs.data);
-            Ok(dirs)
-        } else if convention == Convention::Windows {
-            let config = std::env::var_os("APPDATA")
-                .map(PathBuf::from)
-                .ok_or_else(|| "APPDATA is not set".to_owned())?
-                .join(IDENTIFIER);
-            let data = std::env::var_os("LOCALAPPDATA")
-                .map(PathBuf::from)
-                .map_or_else(|| config.clone(), |base| base.join(IDENTIFIER));
-            adopt(&config);
-            adopt(&data);
-            move_data(&config, &data);
-            Ok(AppDirs { config, data })
-        } else {
-            // Linux follows the XDG split. Android arrives here too: the
-            // activity names both bases before the window starts, since an
-            // app process there has no home directory to derive them from.
-            let base = |variable: &str| {
-                std::env::var_os(variable)
-                    .map(PathBuf::from)
-                    .filter(|path| path.is_absolute())
-            };
-            let config_base = match base("XDG_CONFIG_HOME") {
-                Some(path) => path,
-                None => home()?.join(".config"),
-            };
-            let data_base = match base("XDG_DATA_HOME") {
-                Some(path) => path,
-                None => home()?.join(".local").join("share"),
-            };
-            let dirs = AppDirs {
-                config: config_base.join(IDENTIFIER),
-                data: data_base.join(IDENTIFIER),
-            };
-            adopt(&dirs.config);
-            adopt(&dirs.data);
-            Ok(dirs)
+        let os = std::env::consts::OS;
+        let dirs = conventional(os, &|name| std::env::var_os(name))?;
+        adopt(&dirs.config);
+        adopt(&dirs.data);
+        if convention(os) == Convention::Windows {
+            move_data(&dirs.config, &dirs.data);
         }
+        Ok(dirs)
     }
 
     /// Both directories under one root. For tests, and for anyone running
@@ -318,23 +285,87 @@ fn portable_root() -> Option<PathBuf> {
     folder.is_dir().then_some(folder)
 }
 
-fn home() -> Result<PathBuf, String> {
-    std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .map(PathBuf::from)
-        .ok_or_else(|| "could not locate the home directory".to_owned())
+/// The directories `os`'s convention names, under the folders the
+/// environment names for it, read through `var`: where [`AppDirs::locate`]
+/// looks, before anything is copied in.
+fn conventional(os: &str, var: &dyn Fn(&str) -> Option<OsString>) -> Result<AppDirs, String> {
+    let home = || {
+        var("HOME")
+            .or_else(|| var("USERPROFILE"))
+            .map(PathBuf::from)
+            .ok_or_else(|| "could not locate the home directory".to_owned())
+    };
+    match convention(os) {
+        Convention::Apple => Ok(apple(&home()?, os == "ios")),
+        Convention::Windows => {
+            let config = var("APPDATA")
+                .map(PathBuf::from)
+                .ok_or_else(|| "APPDATA is not set".to_owned())?
+                .join(IDENTIFIER);
+            let data = var("LOCALAPPDATA")
+                .map(PathBuf::from)
+                .map_or_else(|| config.clone(), |base| base.join(IDENTIFIER));
+            Ok(AppDirs { config, data })
+        }
+        // Linux follows the XDG split. Android arrives here too: the
+        // activity names both bases before the window starts, since an
+        // app process there has no home directory to derive them from.
+        Convention::Xdg => {
+            let base = |variable: &str| {
+                var(variable)
+                    .map(PathBuf::from)
+                    .filter(|path| path.is_absolute())
+            };
+            let config_base = match base("XDG_CONFIG_HOME") {
+                Some(path) => path,
+                None => home()?.join(".config"),
+            };
+            let data_base = match base("XDG_DATA_HOME") {
+                Some(path) => path,
+                None => home()?.join(".local").join("share"),
+            };
+            Ok(AppDirs {
+                config: config_base.join(IDENTIFIER),
+                data: data_base.join(IDENTIFIER),
+            })
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Every platform's convention names both directories by the
+    /// identifier, under the folders its environment names. Read from an
+    /// environment of the test's own, never this machine's: `locate` would
+    /// look in the real home, and on a machine Concat has run on, copy
+    /// Concat's folder in there.
     #[test]
     fn the_directories_are_named_by_the_identifier() {
-        let dirs = AppDirs::locate().expect("locates");
-        assert!(dirs.config.ends_with(IDENTIFIER));
-        assert!(dirs.data.ends_with(IDENTIFIER));
-        assert!(dirs.config.is_absolute());
+        let base = std::env::temp_dir().join("concat-dirs-environment");
+        let everything = |name: &str| Some(base.join(name).into_os_string());
+        for os in ["macos", "ios", "windows", "linux", "android"] {
+            let dirs = conventional(os, &everything).expect("locates");
+            for dir in [&dirs.config, &dirs.data] {
+                assert!(dir.ends_with(IDENTIFIER), "{os}: {}", dir.display());
+                assert!(dir.starts_with(&base), "{os}: {}", dir.display());
+                assert!(dir.is_absolute(), "{os}: {}", dir.display());
+            }
+        }
+        // Windows: the settings roam, and the models stay on the machine.
+        let windows = conventional("windows", &everything).expect("locates");
+        assert_eq!(windows.config, base.join("APPDATA").join(IDENTIFIER));
+        assert_eq!(windows.data, base.join("LOCALAPPDATA").join(IDENTIFIER));
+        // Linux with no XDG bases set: their defaults, under the home.
+        let home = base.join("HOME");
+        let home_alone = |name: &str| (name == "HOME").then(|| home.clone().into_os_string());
+        let linux = conventional("linux", &home_alone).expect("locates");
+        assert_eq!(linux.config, home.join(".config").join(IDENTIFIER));
+        assert_eq!(
+            linux.data,
+            home.join(".local").join("share").join(IDENTIFIER)
+        );
     }
 
     /// A Mac and an iPhone keep their directories where Apple says to;
