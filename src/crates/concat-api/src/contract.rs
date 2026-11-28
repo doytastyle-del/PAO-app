@@ -177,4 +177,58 @@ mod tests {
         let mut generator = SchemaSettings::draft2020_12().into_generator();
         assert!(reply_schema("project.delete", &mut generator).is_none());
     }
+
+    /// Heard words cross with each word's time, are placed in the lengths
+    /// and word effects the window's sheet offers, a transcription needs
+    /// no model named, and its status keeps what it heard.
+    #[test]
+    fn captions_carry_their_words_and_the_sheets_lengths_and_effects() {
+        let contract = contract_schema();
+        let defs = &contract["$defs"];
+        assert_eq!(
+            defs["CaptionSegment"]["properties"]["words"]["type"],
+            "array"
+        );
+        for field in ["start", "end", "text"] {
+            assert!(
+                defs["CaptionWord"]["properties"][field].is_object(),
+                "{field}"
+            );
+        }
+        assert!(defs["JobStatus"]["properties"]["segments"].is_object());
+        let method = |name: &str| {
+            let request = &defs["Request"];
+            request
+                .get("oneOf")
+                .or_else(|| request.get("anyOf"))
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .find(|variant| {
+                    variant.pointer("/properties/method/const") == Some(&json!(name))
+                        || variant.pointer("/properties/method/enum/0") == Some(&json!(name))
+                })
+                .cloned()
+                .unwrap_or_else(|| panic!("no {name}"))
+        };
+        let required = |variant: &Value| -> Vec<String> {
+            variant["required"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        };
+        let place = method("captions.place");
+        for field in ["length", "wordEffect"] {
+            let description = place["properties"][field]["description"]
+                .as_str()
+                .unwrap_or_default();
+            assert!(description.contains("absent"), "{field}: {description}");
+            assert!(!required(&place).contains(&field.to_owned()), "{field}");
+        }
+        let transcribe = method("captions.transcribe");
+        assert!(!required(&transcribe).contains(&"model".to_owned()));
+    }
 }

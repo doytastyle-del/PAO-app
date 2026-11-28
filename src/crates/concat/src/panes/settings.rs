@@ -1020,6 +1020,7 @@ impl SettingsPane {
         live.store(studio.prefs.server.live, Ordering::Relaxed);
         let lease = studio.host.server_lease.clone();
         let transcriber = Arc::clone(&studio.host.transcriber);
+        let hearing = crate::panes::captions::hearing(studio);
         let speech = Arc::clone(&studio.host.speech);
         let reversers = Arc::clone(&studio.host.reversers);
         let prefs = &studio.prefs.server;
@@ -1059,6 +1060,7 @@ impl SettingsPane {
                     // The models and the reverse slot the window has, not
                     // a second copy of each.
                     api.share_transcriber(transcriber);
+                    api.hear_by_default(hearing);
                     api.share_speech(speech);
                     api.share_reversers(reversers);
                     api.share_window(Arc::new(crate::live::Live::new(live, lease)));
