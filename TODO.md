@@ -24,9 +24,9 @@
 | 8 | Tự cắt khoảng lặng | xong: lệnh `keepSpans`, dò tiếng nói bằng Silero, `clips.cutSilences` cho API và Trợ lý, nút trong Thuộc tính › Âm thanh |
 | 9 | Tên hiệu ứng, bộ lọc, chuyển cảnh bằng tiếng Việt | xong: bảng `locales/effects/vi.json` (156 tên và mô tả, 40 kệ, 130 nhãn núm, 54 lựa chọn), tìm kiếm không dấu ("mo" ra "Làm mờ", gõ tiếng Anh cũng ra) |
 | 10 | Trợ lý Claude tự làm phụ đề từ giọng nói (kèm karaoke) | đang làm (nhánh `pao/assistant-captions`) |
-| 11 | Tự giảm nhạc khi có giọng | xong: menu chuột phải trên clip âm thanh "Tự giảm nhạc khi có giọng" / "Bỏ tự giảm nhạc" (dò giọng bằng Silero, giảm còn 0,25 ≈ -12 dB, vào 0,15 s, ra 0,4 s, một lần hoàn tác); API `clips.autoDuck`, MCP `clip_auto_duck`; giảm chồng lên keyframe âm lượng có sẵn (lấy mức thấp hơn), xuất được cả bài nhạc dài (biểu thức FFmpeg dạng cây cân bằng) |
+| 11 | Tự giảm nhạc khi có giọng | xong: menu chuột phải trên clip âm thanh (giảm âm lượng clip này khi có giọng nói / xoá keyframe âm lượng; mờ đi trên clip giọng đọc) (dò giọng bằng Silero, giảm còn 0,25 ≈ -12 dB, vào 0,15 s, ra 0,4 s, một lần hoàn tác); API `clips.autoDuck`, MCP `clip_auto_duck`; giảm chồng lên keyframe âm lượng có sẵn (lấy mức thấp hơn), xuất được cả bài nhạc dài (biểu thức FFmpeg dạng cây cân bằng) |
 | 12 | Hoạt ảnh vào/ra/lặp | xong: upstream đã có (#369, vẽ giống nhau ở xem trước và xuất); PAO thêm lệnh `setClipMotion` và MCP `clip_animate` cho Trợ lý, cắt/gộp clip giữ đúng hoạt ảnh vào ở mảnh đầu, ra ở mảnh cuối |
-| 13 | Preset xuất TikTok/Reels/Shorts, nhớ thư mục xuất, vùng an toàn TikTok | đang làm: preset và nhớ thư mục xong (nhánh `pao/export-presets`), còn vùng an toàn |
+| 13 | Preset xuất TikTok/Reels/Shorts, nhớ thư mục xuất, vùng an toàn TikTok | xong: preset TikTok / Reels / Shorts (1080×1920, H.264 10 Mbps) và YouTube 16:9, nhớ thư mục xuất (#627), nút vùng an toàn trên khung xem trước 9:16 |
 | 14 | Tô màu từ khoá bán hàng trong phụ đề | đang làm (nhánh `pao/caption-keywords`) |
 | 15 | Kệ "Nhãn bán hàng" (SALE, FREESHIP, -50%…) | xong: 15 nhãn, kệ riêng trong trang Chữ |
 | 16 | Trợ lý Claude lồng tiếng (đọc tiêu đề, đọc kịch bản) | đang làm (nhánh `pao/assistant-voice`) |
