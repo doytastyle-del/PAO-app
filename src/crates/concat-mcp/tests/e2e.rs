@@ -507,3 +507,61 @@ fn through_a_running_server_the_agent_shares_its_api() {
     drop(other);
     server.stop();
 }
+
+/// The window restarting its server hangs up on the agent; the next call
+/// connects again, to the server that is there now, and is answered by
+/// it rather than failing, as is every call after.
+#[test]
+fn a_dropped_connection_to_the_server_is_made_again() {
+    use concat_api::{Api, AppDirs};
+    let scratch = tempfile::tempdir().expect("scratch");
+    let home = scratch.path().to_path_buf();
+    let token = concat_server::mint_token().expect("a token");
+    let start = |address: &str, config: &str| {
+        let dirs = AppDirs {
+            config: home.join(config),
+            data: home.join("server-data"),
+        };
+        concat_server::Server::start(
+            concat_server::Config {
+                json: Some(address.parse().expect("an address")),
+                token: Some(token.clone()),
+                roots: vec![home.clone()],
+                ..concat_server::Config::default()
+            },
+            move |events| Ok(Api::with_dirs(dirs, events)),
+        )
+        .expect("a server")
+    };
+    // Which server answered, by the config folder its version names.
+    let answered_by = |version: &Value| {
+        let config = version["structuredContent"]["dirs"]["config"]
+            .as_str()
+            .expect("a config folder");
+        Path::new(config)
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+    };
+    let first = start("127.0.0.1:0", "first");
+    let address = first.json_addr().expect("listening").to_string();
+    let mut agent = Agent::spawn(
+        &home,
+        "window",
+        &[
+            ("CONCAT_API_ADDRESS", address.clone()),
+            ("CONCAT_API_TOKEN", token.clone()),
+        ],
+    );
+    let version = agent.tool("concat_version", json!({}));
+    assert_eq!(answered_by(&version).as_deref(), Some("first"));
+
+    first.stop();
+    let second = start(&address, "second");
+    let version = agent.tool("concat_version", json!({}));
+    assert_eq!(answered_by(&version).as_deref(), Some("second"));
+    assert_eq!(version["structuredContent"]["mcp"]["address"], address);
+    let version = agent.tool("concat_version", json!({}));
+    assert_eq!(answered_by(&version).as_deref(), Some("second"));
+    agent.end();
+    second.stop();
+}

@@ -20,6 +20,12 @@ use serde_json::{Value, json};
 /// inline 8K frame.
 const MAX_REPLY: u64 = 256 * 1024 * 1024;
 
+/// How a call's error begins when the connection under it failed - a
+/// write or a read did, or the server hung up - rather than the server
+/// refusing the call: what a caller tests for before it connects again,
+/// as the MCP adapter does when the window restarts its server.
+pub const CONNECTION_FAILED: &str = "the connection to the PAO server failed";
+
 /// A connection to a server, its token presented.
 pub struct Client {
     reader: BufReader<TcpStream>,
@@ -34,7 +40,7 @@ impl Client {
     /// long as their method does.
     pub fn connect(address: SocketAddr, token: &str, patience: Duration) -> Result<Client, String> {
         let could_not = |error: &dyn std::fmt::Display| {
-            format!("could not reach the Concat server at {address}: {error}")
+            format!("could not reach the PAO server at {address}: {error}")
         };
         let stream =
             TcpStream::connect_timeout(&address, patience).map_err(|error| could_not(&error))?;
@@ -86,9 +92,7 @@ impl Client {
         self.next_id += 1;
         let line = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
         let gone = |error: &dyn std::fmt::Display| {
-            ApiError::failed(format!(
-                "the connection to the Concat server failed: {error}"
-            ))
+            ApiError::failed(format!("{CONNECTION_FAILED}: {error}"))
         };
         writeln!(self.writer, "{line}").map_err(|error| gone(&error))?;
         self.writer.flush().map_err(|error| gone(&error))?;
@@ -161,7 +165,25 @@ mod tests {
             })
             .expect_err("not open");
         assert_eq!(refused.code, ErrorCode::NotOpen);
+        assert!(!refused.message.starts_with(CONNECTION_FAILED));
         drop(client);
         server.stop();
+    }
+
+    /// A server gone from under a connection fails the next call with an
+    /// error that begins [`CONNECTION_FAILED`], where a refusal does not.
+    #[test]
+    fn a_call_on_a_dropped_connection_says_the_connection_failed() {
+        let (server, _scratch) = server(None);
+        let address = server.json_addr().expect("listening");
+        let mut client =
+            Client::connect(address, &server.token(), Duration::from_secs(5)).expect("in");
+        server.stop();
+        let gone = client.call(&Request::Version).expect_err("hung up on");
+        assert!(
+            gone.message.starts_with(CONNECTION_FAILED),
+            "{}",
+            gone.message
+        );
     }
 }

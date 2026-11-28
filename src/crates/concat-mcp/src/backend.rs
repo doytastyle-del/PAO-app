@@ -28,7 +28,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use concat_api::{Api, ApiError, AppDirs, Request, Response, Stopper};
-use concat_server::client::Client;
+use concat_server::client::{self, Client};
 use concat_server::discovery;
 use serde_json::Value;
 
@@ -144,11 +144,7 @@ impl Window {
 impl Backend for Window {
     fn call(&mut self, request: Request) -> Result<Value, ApiError> {
         match self.client.call(&request) {
-            Err(error)
-                if error
-                    .message
-                    .starts_with("the connection to the Concat server") =>
-            {
+            Err(error) if error.message.starts_with(client::CONNECTION_FAILED) => {
                 let again = Window::find().map_err(|why| {
                     ApiError::failed(format!(
                         "{} - and reconnecting failed: {why}",
