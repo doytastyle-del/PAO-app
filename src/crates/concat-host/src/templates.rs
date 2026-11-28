@@ -44,6 +44,11 @@ mod shipped {
     include!(concat!(env!("OUT_DIR"), "/builtin_templates.rs"));
 }
 
+/// How the built-in templates are made; test-only, since what ships is
+/// what it wrote.
+#[cfg(test)]
+mod design;
+
 /// One template, as the gallery sees it.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Serialize, Clone, Debug)]
@@ -794,5 +799,230 @@ mod tests {
         assert_eq!(c1["sourceStart"], 0.0);
 
         let _ = std::fs::remove_dir_all(&scratch);
+    }
+
+    /// The names the built-in templates ship under, in the language of
+    /// their words.
+    const SHIPPED: [&str; 4] = [
+        "Giới thiệu sản phẩm",
+        "Flash sale",
+        "Review nhanh",
+        "Đập hộp",
+    ];
+
+    /// An empty library lists every built-in template, each marked so, in
+    /// name order: upright 1080p at 30, three to six slots, a poster, and
+    /// an id for a path.
+    #[test]
+    fn the_built_in_templates_are_listed_and_marked() {
+        let scratch = tempfile::tempdir().expect("a scratch folder");
+        let library = list(scratch.path());
+        let mut names: Vec<&str> = library
+            .iter()
+            .map(|template| template.name.as_str())
+            .collect();
+        assert!(names.is_sorted(), "in name order: {names:?}");
+        names.sort_unstable();
+        let mut shipped = SHIPPED.to_vec();
+        shipped.sort_unstable();
+        assert_eq!(names, shipped);
+        for template in &library {
+            let id = template.path.as_str();
+            assert!(template.built_in, "{id}");
+            assert!(
+                id.starts_with("pao.template-") && built_in(id).is_some(),
+                "{id}"
+            );
+            assert_eq!((template.width, template.height), (1080, 1920), "{id}");
+            assert_eq!((template.rate_num, template.rate_den), (30, 1), "{id}");
+            assert!(
+                (3..=6).contains(&template.slots.len()),
+                "{id}: {} slots",
+                template.slots.len()
+            );
+            for slot in &template.slots {
+                assert!(
+                    slot.seconds > 0.0 && !slot.name.is_empty(),
+                    "{id}: {slot:?}"
+                );
+            }
+            assert!(
+                (8.0..=20.0).contains(&template.seconds),
+                "{id}: {} s",
+                template.seconds
+            );
+            assert!(template.has_poster, "{id}");
+            let poster = poster(id).expect("a poster");
+            assert!(poster.starts_with(&[0xff, 0xd8]), "{id}: a JPEG");
+        }
+    }
+
+    /// A built-in template is part of the app: deleting one is refused by
+    /// its name, and it is still there after.
+    #[test]
+    fn a_built_in_template_is_not_deleted() {
+        let scratch = tempfile::tempdir().expect("a scratch folder");
+        for template in list(scratch.path()) {
+            let refused = delete(scratch.path(), &template.path).unwrap_err();
+            assert!(
+                refused.contains(&template.name) && refused.contains("built-in"),
+                "{refused}"
+            );
+        }
+        assert_eq!(list(scratch.path()).len(), SHIPPED.len());
+    }
+
+    /// Every built-in template makes a project like any other: refused
+    /// with a slot unfilled, and otherwise an upright 1080p project at 30
+    /// with each slot's clips playing its file for as long as the template
+    /// says, which opens as the window opens a project with nothing to
+    /// upgrade, take off or hold back.
+    #[test]
+    fn every_built_in_template_makes_an_upright_project_with_its_slots_filled() {
+        let scratch = tempfile::tempdir().expect("a scratch folder");
+        let location = scratch.path().join("projects");
+        std::fs::create_dir_all(&location).expect("a projects folder");
+        let location = location.to_string_lossy().into_owned();
+        for template in list(&scratch.path().join("config")) {
+            let file = |index: usize| format!("/mine/{}-{index}.mp4", template.path);
+            let short: Vec<SlotFill> = template
+                .slots
+                .iter()
+                .enumerate()
+                .skip(1)
+                .map(|(index, slot)| fill(&slot.media_id, &file(index), 30.0))
+                .collect();
+            let refused = instantiate(&template.path, &location, "Short", short).unwrap_err();
+            assert!(refused.contains("slot"), "{refused}");
+            assert!(!Path::new(&location).join("Short").exists());
+
+            let fills = template
+                .slots
+                .iter()
+                .enumerate()
+                .map(|(index, slot)| fill(&slot.media_id, &file(index), 30.0))
+                .collect();
+            let made =
+                instantiate(&template.path, &location, &template.name, fills).expect("makes it");
+            assert_eq!(
+                (made.width, made.height, made.rate_num, made.rate_den),
+                (1080, 1920, 30, 1)
+            );
+            let document = projects::read_document(&made.path)
+                .expect("reads back")
+                .expect("a document");
+            assert_eq!(document["name"], template.name.as_str());
+            let project = concat_project::from_document(&document).expect("a project");
+            let timeline = project.active();
+            assert_eq!((timeline.video.width, timeline.video.height), (1080, 1920));
+            assert_eq!((timeline.video.rate_num, timeline.video.rate_den), (30, 1));
+            assert!(project.media.iter().all(|item| !item.placeholder));
+            for (index, slot) in template.slots.iter().enumerate() {
+                let item = project
+                    .media
+                    .iter()
+                    .find(|item| item.id == slot.media_id)
+                    .expect("the slot's media");
+                assert_eq!(item.path, file(index), "{}", template.path);
+                let seconds: f64 = timeline
+                    .clips
+                    .iter()
+                    .filter(|clip| clip.media_id == slot.media_id)
+                    .map(|clip| clip.duration)
+                    .sum();
+                assert!((seconds - slot.seconds).abs() < 1e-9, "{}", template.path);
+            }
+
+            let session = crate::Session::open_info(&made).expect("opens");
+            assert!(session.upgraded().is_empty(), "{}", template.path);
+            let retired = session.retired();
+            assert!(
+                retired.reversed.is_empty() && retired.animated.is_empty(),
+                "{}",
+                template.path
+            );
+            assert!(session.unread().is_empty(), "{}", template.path);
+        }
+    }
+
+    /// Each built-in document reads whole and writes back exactly as it
+    /// is: nothing held back, upgraded or taken off, no number pulled back
+    /// into range. It names only packages this build has, carries no file
+    /// but its slots and no font file, and sets every title in a bundled
+    /// face that spells every Vietnamese letter and every letter of its
+    /// words. A change to the document format fails here: write the
+    /// templates again (see `design.rs`).
+    #[test]
+    fn the_built_in_documents_read_without_repairs() {
+        let catalogue = concat_effects::Catalogue::builtin();
+        let fonts = concat_text::Fonts::bundled();
+        for template in built_ins() {
+            let id = template.id;
+            let document: Value = serde_json::from_str(template.document).expect("JSON");
+            assert_eq!(
+                concat_project::document_version(&document),
+                concat_project::DOCUMENT_VERSION,
+                "{id}"
+            );
+            let mut editor = Editor::from_document(&document).expect("reads");
+            assert!(editor.project().unread_summary().is_empty(), "{id}");
+            assert!(
+                !editor.upgrade_links(|link| catalogue.upgrade(link)),
+                "{id}: a retired effect"
+            );
+            let retired = editor.drop_retired_fields();
+            assert!(
+                retired.reversed.is_empty() && retired.animated.is_empty(),
+                "{id}"
+            );
+            let info = Source::BuiltIn(template).info(&document).expect("info");
+            let settings = DocumentSettings {
+                name: info.name.clone(),
+                width: info.width,
+                height: info.height,
+                rate_num: info.rate_num,
+                rate_den: info.rate_den,
+                canvas: editor.project().active().video.canvas,
+            };
+            assert!(
+                editor.to_document(&settings) == document,
+                "{id}: it does not write back as it reads"
+            );
+
+            let project = editor.project();
+            assert!(project.fonts.is_empty(), "{id}");
+            for item in &project.media {
+                assert!(
+                    item.placeholder && item.path.is_empty(),
+                    "{id}: {}",
+                    item.name
+                );
+            }
+            for clip in &project.active().clips {
+                for link in &clip.video_effects {
+                    assert!(catalogue.get(&link.id).is_some(), "{id}: {}", link.id);
+                }
+                let Some(text) = &clip.text else {
+                    continue;
+                };
+                let weights = std::iter::once(text.font_weight)
+                    .chain(text.runs.iter().filter_map(|run| run.style.font_weight));
+                for weight in weights {
+                    let weight = weight.round() as u16;
+                    for (what, letters) in [
+                        ("a Vietnamese letter", concat_text::VIETNAMESE_LETTERS),
+                        ("a letter of its words", text.content.as_str()),
+                    ] {
+                        let lacking = fonts.missing(&text.font_family, weight, letters);
+                        assert!(
+                            lacking.is_empty(),
+                            "{id}: {} {weight} lacks {what}, {lacking:?}, for {:?}",
+                            text.font_family,
+                            text.content
+                        );
+                    }
+                }
+            }
+        }
     }
 }
