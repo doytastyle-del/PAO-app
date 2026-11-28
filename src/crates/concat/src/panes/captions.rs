@@ -70,6 +70,8 @@ pub enum CaptionsMsg {
     LengthChanged(i32),
     /// Row in Word effect, as [`WordEffect::ALL`] lists them.
     EffectChanged(i32),
+    /// The switch that picks out each caption's sales words and prices.
+    KeywordsToggled(bool),
     /// Run the pass the sheet describes.
     Begin,
     Cancel,
@@ -146,6 +148,11 @@ pub struct CaptionsPane {
     /// effect's row: see [`WordEffect::ALL`]. Kept from one opening of
     /// the sheet to the next.
     pub effect: usize,
+    /// Each caption's sales words and prices picked out in a colour of
+    /// their own, as sellers caption their videos: see
+    /// [`concat_host::captions::sales_word_runs`]. Kept from one opening of
+    /// the sheet to the next.
+    pub keywords: bool,
     pub running: bool,
     /// Where the running transcription runs: raised while it is in a
     /// worker of its own, down while it is in this process, through the
@@ -242,6 +249,7 @@ impl CaptionsPane {
             CaptionsMsg::EffectChanged(index) => {
                 self.effect = (index.max(0) as usize).min(WordEffect::ALL.len() - 1);
             }
+            CaptionsMsg::KeywordsToggled(on) => self.keywords = on,
             CaptionsMsg::Begin => {
                 if self.from_voice {
                     self.run_sound(studio);
@@ -298,15 +306,15 @@ impl CaptionsPane {
                                         text: word.text,
                                     })
                                     .collect();
+                                let effects: Vec<AppliedFilter> =
+                                    word_effect(effect, &style, &run.text, &said, start, duration)
+                                        .into_iter()
+                                        .collect();
                                 CaptionCue {
                                     start,
                                     duration,
-                                    effects: word_effect(
-                                        effect, &style, &run.text, &said, start, duration,
-                                    )
-                                    .into_iter()
-                                    .collect(),
-                                    runs: Vec::new(),
+                                    runs: keyword_runs(self.keywords, &style, &effects, &run.text),
+                                    effects,
                                     text: run.text,
                                 }
                             })
@@ -387,7 +395,7 @@ impl CaptionsPane {
             .filter(|cue| !cue.text.trim().is_empty())
             .count();
         let effect = WordEffect::from_row(self.effect);
-        let commands = srt_commands(cues, look, base.as_ref(), effect);
+        let commands = srt_commands(cues, look, base.as_ref(), effect, self.keywords);
         if commands.is_empty() {
             self.message = t("captions.noSubtitlesInFile");
             return;
@@ -563,6 +571,7 @@ impl CaptionsPane {
             size: 1,
             length: self.length,
             effect: self.effect,
+            keywords: self.keywords,
             timings: std::mem::take(&mut self.timings),
             shown: self.shown,
             ..CaptionsPane::default()
@@ -607,11 +616,12 @@ impl CaptionsPane {
         let cues: Vec<CaptionCue> = lines
             .into_iter()
             .map(|(text, seconds)| {
+                let effects = effects_shared_by_length(effect, &style, &text, at, seconds);
                 let cue = CaptionCue {
                     start: at,
                     duration: seconds,
-                    effects: effects_shared_by_length(effect, &style, &text, at, seconds),
-                    runs: Vec::new(),
+                    runs: keyword_runs(self.keywords, &style, &effects, &text),
+                    effects,
                     text,
                 };
                 at += seconds;
@@ -791,6 +801,7 @@ impl CaptionsPane {
             size: self.size as i32,
             length: self.length.unwrap_or(SHORT_RUNS) as i32,
             effect: self.effect as i32,
+            keywords: self.keywords,
             running: self.running,
             progress: self.pace.floor,
             ceiling: self.pace.ceiling,
@@ -920,6 +931,22 @@ fn effects_shared_by_length(
         .collect()
 }
 
+/// The runs the sheet's switch for sales words puts on a caption in
+/// `style` carrying `effects` and saying `text`: its sales words and
+/// prices picked out while the switch is `on`, none while it is off.
+fn keyword_runs(
+    on: bool,
+    style: &TextStyle,
+    effects: &[AppliedFilter],
+    text: &str,
+) -> Vec<concat_project::model::TextRun> {
+    if on {
+        concat_host::captions::sales_word_runs(style, effects, text)
+    } else {
+        Vec::new()
+    }
+}
+
 /// The language at row `index` of the list; `None` for "Auto-detect" and
 /// for a row past its end.
 fn language_at(index: i32) -> Option<String> {
@@ -932,12 +959,14 @@ fn language_at(index: i32) -> Option<String> {
 
 /// Imported cues keep the file's timing, including captions shorter than
 /// generated speech segments. The title command applies the engine's minimum
-/// clip duration where needed.
+/// clip duration where needed. `keywords` picks out each caption's sales
+/// words and prices, as the sheet's switch says.
 fn srt_commands(
     cues: Vec<srt::Cue>,
     look: (f64, f64),
     base: Option<&TextStyle>,
     effect: WordEffect,
+    keywords: bool,
 ) -> Vec<Command> {
     let style = caption_look(look, base).style;
     let cues = cues
@@ -946,11 +975,12 @@ fn srt_commands(
         .map(|cue| {
             let text = cue.text.trim().to_owned();
             let duration = cue.end - cue.start;
+            let effects = effects_shared_by_length(effect, &style, &text, cue.start, duration);
             CaptionCue {
                 start: cue.start,
                 duration,
-                effects: effects_shared_by_length(effect, &style, &text, cue.start, duration),
-                runs: Vec::new(),
+                runs: keyword_runs(keywords, &style, &effects, &text),
+                effects,
                 text,
             }
         })
@@ -1224,8 +1254,13 @@ mod tests {
         let cues = concat_project::srt::parse(
             "1\n00:00:01,000 --> 00:00:01,100\nOlá\nAção\n\n2\n00:00:02,000 --> 00:00:03,000\nFim\n",
         ).unwrap();
-        let commands =
-            super::srt_commands(cues.clone(), (0.35, 0.04), None, super::WordEffect::None);
+        let commands = super::srt_commands(
+            cues.clone(),
+            (0.35, 0.04),
+            None,
+            super::WordEffect::None,
+            false,
+        );
         let mut editor = concat_project::Editor::new();
         editor
             .apply(concat_project::Command::Batch { commands })
@@ -1389,7 +1424,7 @@ mod tests {
             text: "Mua ngay hôm nay".to_owned(),
         }];
         let placed = |effect| {
-            let commands = super::srt_commands(cues.clone(), (0.35, 0.04), None, effect);
+            let commands = super::srt_commands(cues.clone(), (0.35, 0.04), None, effect, false);
             match commands.first() {
                 Some(Command::PlaceCaptions { cues, .. }) => cues[0].effects.clone(),
                 other => panic!("captions placed: {other:?}"),
@@ -1402,6 +1437,42 @@ mod tests {
         assert!(placed(super::WordEffect::None).is_empty());
     }
 
+    /// A subtitle file read in with the sales words switch on picks out
+    /// each caption's sales words and prices, in a colour apart from the
+    /// one its word effect lights words in; with the switch off, none.
+    #[test]
+    fn imported_subtitles_pick_out_sales_words_when_asked() {
+        use concat_project::Command;
+        use concat_project::word_look::accent;
+        let cues = vec![concat_project::srt::Cue {
+            start: 2.0,
+            end: 4.0,
+            text: " Giảm giá 50% hôm nay ".to_owned(),
+        }];
+        let placed = |effect, keywords| {
+            let commands = super::srt_commands(cues.clone(), (0.35, 0.04), None, effect, keywords);
+            match commands.first() {
+                Some(Command::PlaceCaptions { cues, .. }) => cues[0].clone(),
+                other => panic!("captions placed: {other:?}"),
+            }
+        };
+        let plain = placed(super::WordEffect::None, true);
+        let spans: Vec<(usize, usize)> =
+            plain.runs.iter().map(|run| (run.start, run.end)).collect();
+        assert_eq!(spans, [(0, 8), (9, 12), (13, 20)], "over the trimmed words");
+        let style = super::caption_look((0.35, 0.04), None).style;
+        assert!(
+            plain
+                .runs
+                .iter()
+                .all(|run| run.style == accent(&style, &[]))
+        );
+        let lit = placed(super::WordEffect::Karaoke, true);
+        assert_eq!(lit.runs[0].style, accent(&style, &lit.effects));
+        assert_ne!(lit.runs[0].style.color, plain.runs[0].style.color);
+        assert!(placed(super::WordEffect::None, false).runs.is_empty());
+    }
+
     #[test]
     fn imported_srt_ignores_empty_captions() {
         let cues = vec![concat_project::srt::Cue {
@@ -1409,7 +1480,10 @@ mod tests {
             end: 1.0,
             text: "  ".into(),
         }];
-        assert!(super::srt_commands(cues, (0.35, 0.04), None, super::WordEffect::None).is_empty());
+        assert!(
+            super::srt_commands(cues, (0.35, 0.04), None, super::WordEffect::None, false)
+                .is_empty()
+        );
     }
 
     /// A clip in the voice list is its file and where it starts, in
