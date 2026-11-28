@@ -34,6 +34,16 @@ pub const HEAD: u64 = 2 * 1024 * 1024;
 /// How much of the end of a long run is kept when the middle is dropped.
 pub const TAIL: u64 = 6 * 1024 * 1024;
 
+/// What a run's file is named for: `pao-<when>.log`, and
+/// `pao-<when>-<n>.log` for another run opened in the same second.
+const PREFIX: &str = "pao-";
+
+/// What a run's file was named for before PAO named it, as a folder an
+/// earlier build wrote in still holds them: pruned with the rest, and the
+/// newest of them read as the run before until a run has a file under
+/// [`PREFIX`].
+const FORMER_PREFIX: &str = "concat-";
+
 /// What the last line of a run that ended in order says.
 pub(crate) const ENDED: &str = "run ended cleanly";
 
@@ -89,8 +99,8 @@ impl RunFile {
         let mut last = None;
         for attempt in 1..=9 {
             let name = match attempt {
-                1 => format!("concat-{stamp}.log"),
-                _ => format!("concat-{stamp}-{attempt}.log"),
+                1 => format!("{PREFIX}{stamp}.log"),
+                _ => format!("{PREFIX}{stamp}-{attempt}.log"),
             };
             let path = folder.join(name);
             match std::fs::OpenOptions::new()
@@ -190,33 +200,56 @@ impl RunFile {
 
 /// Deletes all but the newest [`KEEP`] runs, less the one about to open.
 ///
-/// By name, which for this name is by time: nothing depends on a file system
-/// that reports modification times, and a file copied out and back keeps its
-/// place in the order.
+/// By the time in the name, which sorts as it reads: nothing depends on a
+/// file system that reports modification times, and a file copied out and
+/// back keeps its place in the order. Not by the whole name, under which
+/// every file of the former name would come before every file of this one,
+/// whenever each was written.
 fn prune(folder: &Path) {
     let mut ours = runs(folder);
     if ours.len() < KEEP {
         return;
     }
-    ours.sort();
+    ours.sort_by(|a, b| a.stamp.cmp(&b.stamp));
     let doomed = ours.len().saturating_sub(KEEP.saturating_sub(1));
-    for path in ours.into_iter().take(doomed) {
-        let _ = std::fs::remove_file(path);
+    for run in ours.into_iter().take(doomed) {
+        let _ = std::fs::remove_file(run.path);
     }
 }
 
-/// Every run's file in the folder, in no order.
-fn runs(folder: &Path) -> Vec<PathBuf> {
+/// A run's file in the folder.
+struct Run {
+    path: PathBuf,
+    /// Its name less the prefix: the time it opened, `20260914-123456`,
+    /// first, so it sorts by time whichever name the file has.
+    stamp: String,
+    /// Whether it has the name a run's file had before PAO named it.
+    former: bool,
+}
+
+/// Every run's file in the folder, under either name, in no order.
+fn runs(folder: &Path) -> Vec<Run> {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return Vec::new();
     };
     entries
         .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with("concat-") && name.ends_with(".log"))
+        .filter_map(|entry| {
+            let path = entry.path();
+            let name = path.file_name()?.to_str()?;
+            if !name.ends_with(".log") {
+                return None;
+            }
+            let (stamp, former) = match name.strip_prefix(PREFIX) {
+                Some(stamp) => (stamp, false),
+                None => (name.strip_prefix(FORMER_PREFIX)?, true),
+            };
+            let stamp = stamp.to_owned();
+            Some(Run {
+                path,
+                stamp,
+                former,
+            })
         })
         .collect()
 }
@@ -248,9 +281,17 @@ impl PreviousRun {
     }
 }
 
-/// The newest run in `folder`, read before this run's own file is made.
+/// The newest run in `folder`, read before this run's own file is made:
+/// the newest under this name, or while there is none, the newest under
+/// the former one, the last run of a build from before PAO named them.
 pub(crate) fn previous(folder: &Path) -> Option<PreviousRun> {
-    let path = runs(folder).into_iter().max()?;
+    let runs = runs(folder);
+    let newest = |former: bool| {
+        runs.iter()
+            .filter(|run| run.former == former)
+            .max_by(|a, b| a.stamp.cmp(&b.stamp))
+    };
+    let path = newest(false).or_else(|| newest(true))?.path.clone();
     let mut file = std::fs::File::open(&path).ok()?;
     let length = file.metadata().ok()?.len();
     // The end of the file is where both answers are.
@@ -358,7 +399,7 @@ mod tests {
         let folder = scratch("prune");
         for index in 0..KEEP + 5 {
             std::fs::write(
-                folder.join(format!("concat-2026091{index:02}-000000.log")),
+                folder.join(format!("pao-2026091{index:02}-000000.log")),
                 "x",
             )
             .expect("a log");
@@ -376,11 +417,42 @@ mod tests {
         assert!(left.contains(&"notes.txt".to_owned()));
         let ours: Vec<&String> = left
             .iter()
-            .filter(|name| name.starts_with("concat-"))
+            .filter(|name| name.starts_with("pao-"))
             .collect();
         assert_eq!(ours.len(), KEEP - 1, "{ours:?}");
         // The ones kept are the last ones written.
-        assert!(ours.iter().all(|name| name.as_str() >= "concat-20260906"));
+        assert!(ours.iter().all(|name| name.as_str() >= "pao-202609106"));
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// A build from before PAO named the files wrote `concat-` ones, which
+    /// sort before `pao-` whatever their date: runs are pruned by when they
+    /// opened, so a run of the former name newer than one of this name
+    /// outlives it.
+    #[test]
+    fn pruning_goes_by_when_a_run_opened_whatever_its_file_is_named() {
+        let folder = scratch("prune-names");
+        let name = |prefix: &str, day: u32| format!("{prefix}202609{day:02}-000000.log");
+        for day in 1..=7 {
+            std::fs::write(folder.join(name("pao-", day)), "x").expect("a log");
+        }
+        for day in 8..=14 {
+            std::fs::write(folder.join(name("concat-", day)), "x").expect("a log");
+        }
+        prune(&folder);
+
+        let mut left: Vec<String> = std::fs::read_dir(&folder)
+            .expect("reads")
+            .flatten()
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .collect();
+        left.sort();
+        let mut newest: Vec<String> = (6..=7)
+            .map(|day| name("pao-", day))
+            .chain((8..=14).map(|day| name("concat-", day)))
+            .collect();
+        newest.sort();
+        assert_eq!(left, newest);
         let _ = std::fs::remove_dir_all(&folder);
     }
 
@@ -391,8 +463,8 @@ mod tests {
         let first = RunFile::create(&folder, at, Limits::default()).expect("a file");
         let second = RunFile::create(&folder, at, Limits::default()).expect("another");
         assert_ne!(first.path(), second.path());
-        assert!(first.path().ends_with("concat-20240914-121456.log"));
-        assert!(second.path().ends_with("concat-20240914-121456-2.log"));
+        assert!(first.path().ends_with("pao-20240914-121456.log"));
+        assert!(second.path().ends_with("pao-20240914-121456-2.log"));
         let _ = std::fs::remove_dir_all(&folder);
     }
 
@@ -439,7 +511,7 @@ mod tests {
         let folder = scratch("previous");
         assert_eq!(previous(&folder), None);
         std::fs::write(
-            folder.join("concat-20260101-000000.log"),
+            folder.join("pao-20260101-000000.log"),
             "12:00:00.000 INFO  [main] concat: hello\n12:00:01.000 INFO  [main] concat_log: run ended cleanly after 1.00 s\n",
         )
         .expect("a log");
@@ -449,12 +521,12 @@ mod tests {
 
         // A newer one that stopped mid-sentence, with an error and a crash.
         std::fs::write(
-            folder.join("concat-20260102-000000.log"),
+            folder.join("pao-20260102-000000.log"),
             "12:00:00.000 ERROR [worker] concat_render::gpu: device lost\nFATAL [main] crash: SIGSEGV at 0x10\n",
         )
         .expect("a log");
         let run = previous(&folder).expect("a run");
-        assert!(run.path.ends_with("concat-20260102-000000.log"));
+        assert!(run.path.ends_with("pao-20260102-000000.log"));
         assert!(!run.ended_cleanly);
         assert_eq!(
             run.last_error.as_deref(),
@@ -479,7 +551,7 @@ mod tests {
                 false,
             ),
         ] {
-            std::fs::write(folder.join("concat-20260103-000000.log"), text).expect("a log");
+            std::fs::write(folder.join("pao-20260103-000000.log"), text).expect("a log");
             assert_eq!(previous(&folder).expect("a run").died(), died, "{text}");
         }
 
@@ -488,7 +560,7 @@ mod tests {
         // not a crash - while the same sign-off reporting a failure is not
         // one.
         std::fs::write(
-            folder.join("concat-20260104-000000.log"),
+            folder.join("pao-20260104-000000.log"),
             "08:07:24.151 INFO  [main] concat: close: event loop exited (ok=true)\n",
         )
         .expect("a log");
@@ -498,12 +570,45 @@ mod tests {
         assert!(!run.died());
 
         std::fs::write(
-            folder.join("concat-20260105-000000.log"),
+            folder.join("pao-20260105-000000.log"),
             "08:07:24.151 ERROR [main] concat: close: event loop exited (ok=false)\n",
         )
         .expect("a log");
         let run = previous(&folder).expect("a run");
         assert!(!run.ended_cleanly);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// A folder an earlier build wrote in holds `concat-` files, 0.2.8's
+    /// closing with the event loop signing off. The first run under this
+    /// name reads how the newest of them ended; once a run has a file of
+    /// this name, that is the one read, though a `concat-` file beside it
+    /// be newer: another build's run, not this one's.
+    #[test]
+    fn the_run_before_is_read_under_the_former_name_until_one_has_this_name() {
+        let folder = scratch("previous-names");
+        std::fs::write(
+            folder.join("concat-20260101-000000.log"),
+            "08:07:24.151 ERROR [main] concat: close: event loop exited (ok=false)\n",
+        )
+        .expect("a log");
+        std::fs::write(
+            folder.join("concat-20260102-000000.log"),
+            "08:07:24.151 INFO  [main] concat: close: event loop exited (ok=true)\n",
+        )
+        .expect("a log");
+        let run = previous(&folder).expect("a run");
+        assert!(run.path.ends_with("concat-20260102-000000.log"));
+        assert!(run.ended_cleanly);
+
+        std::fs::write(
+            folder.join("pao-20260101-120000.log"),
+            "FATAL [main] crash: SIGSEGV at 0x10\n",
+        )
+        .expect("a log");
+        let run = previous(&folder).expect("a run");
+        assert!(run.path.ends_with("pao-20260101-120000.log"));
+        assert!(run.died());
         let _ = std::fs::remove_dir_all(&folder);
     }
 }

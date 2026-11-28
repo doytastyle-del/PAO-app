@@ -1182,7 +1182,7 @@ impl Runner<'_> {
         media::read_png(&png)
     }
 
-    /// No export leaves its working files behind: the `.{stem}.concat-*`
+    /// No export leaves its working files behind: the `.{stem}.pao-*`
     /// siblings it writes the picture, the sound and the mux to.
     fn check_leftovers(&mut self, report: &mut Report) {
         let mut found = Vec::new();
@@ -1196,7 +1196,7 @@ impl Runner<'_> {
                 let name = entry.file_name().to_string_lossy().into_owned();
                 if path.is_dir() {
                     folders.push(path);
-                } else if name.starts_with('.') && name.contains(".concat-") {
+                } else if name.starts_with('.') && name.contains(".pao-") {
                     found.push(path.display().to_string());
                 }
             }

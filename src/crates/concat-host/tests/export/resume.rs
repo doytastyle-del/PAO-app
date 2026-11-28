@@ -82,7 +82,7 @@ fn an_export_that_stopped_is_taken_up_at_the_part_it_stopped_in() {
     let reference = Exported::read("whole", Path::new(&whole.output), (30, 1));
     assert_eq!(reference.frames.len(), 48, "the counting clip's 48 frames");
 
-    let folder = output.with_file_name(".Resumed.concat-parts");
+    let folder = output.with_file_name(".Resumed.pao-parts");
     match first_rendered(&in_parts(&request, Some(2))) {
         Err(Halt::Failed(why)) => assert!(why.contains("after 2 parts"), "{why}"),
         other => panic!("the export should have stopped after two parts: {other:?}"),
@@ -98,6 +98,30 @@ fn an_export_that_stopped_is_taken_up_at_the_part_it_stopped_in() {
         numbers(&resumed),
         numbers(&reference),
         "the taken-up file shows every frame once, in order, as the whole one does"
+    );
+}
+
+/// An export that stopped under a build that named the parts folder
+/// `.{stem}.concat-parts` is taken up at the part it stopped in: the
+/// folder is moved to its new name before the parts are counted.
+#[test]
+fn an_export_stopped_with_its_parts_under_the_former_name_is_taken_up() {
+    let scratch = Scratch::new("resume-former-name");
+    let (_studio, request, output) = counted(&scratch, "Renamed");
+    assert!(matches!(
+        first_rendered(&in_parts(&request, Some(2))),
+        Err(Halt::Failed(_))
+    ));
+    let folder = output.with_file_name(".Renamed.pao-parts");
+    let former = output.with_file_name(".Renamed.concat-parts");
+    std::fs::rename(&folder, &former).expect("the parts under the former name");
+
+    let first = first_rendered(&in_parts(&request, None)).expect("taken up");
+    assert_eq!(first, 20, "taken up at the third part, not the first frame");
+    assert!(output.is_file(), "the export is written");
+    assert!(
+        !former.exists() && !folder.exists(),
+        "a finished export leaves no parts behind under either name"
     );
 }
 

@@ -321,7 +321,7 @@ fn run(
             cpal::SampleFormat::U16 => input::<u16>(&device, &config, events, shared),
             cpal::SampleFormat::I32 => input::<i32>(&device, &config, events, shared),
             other => Err(format!(
-                "the microphone records {other:?} samples, which Concat does not read"
+                "the microphone records {other:?} samples, which PAO does not read"
             )),
         }?;
         stream
@@ -677,10 +677,7 @@ pub fn repair(path: &Path) -> Result<bool, String> {
         || u16_at(20) != 1
         || &head[36..40] != b"data"
     {
-        return Err(format!(
-            "{} is not a recording Concat wrote",
-            path.display()
-        ));
+        return Err(format!("{} is not a recording PAO wrote", path.display()));
     }
     // Whole samples only: a crash can leave half of the last one.
     let align = u64::from(u16_at(32).max(1));

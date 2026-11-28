@@ -69,15 +69,40 @@ pub(crate) fn ranges(total: i64, rate: FrameRate, part_frames: Option<i64>) -> V
         .collect()
 }
 
-/// The folder an export to `output` keeps its parts in.
+/// The folder an export to `output` keeps its parts in, `.{stem}.pao-parts`
+/// beside it. The parts an earlier build kept for the same file, under the
+/// name it gave the folder (`.{stem}.concat-parts`), are moved into it
+/// first, before anything counts them: an export that stopped then is
+/// taken up where it stopped all the same.
 pub(crate) fn folder_for(output: &Path) -> PathBuf {
+    let folder = beside(output, "pao", "pao-parts");
+    let former = beside(output, "concat", "concat-parts");
+    if former.is_dir() && !folder.exists() {
+        match std::fs::rename(&former, &folder) {
+            Ok(()) => log::info!(
+                "export: the parts an earlier build kept in {} are now in {}",
+                former.display(),
+                folder.display()
+            ),
+            Err(error) => log::warn!(
+                "export: could not move the parts in {} to {}: {error}; the export starts afresh",
+                former.display(),
+                folder.display()
+            ),
+        }
+    }
+    folder
+}
+
+/// `.{stem}.{suffix}` beside `output`, the stem `fallback` when it has none.
+fn beside(output: &Path, fallback: &str, suffix: &str) -> PathBuf {
     let stem = output
         .file_stem()
-        .map_or_else(|| "concat".into(), |stem| stem.to_string_lossy());
+        .map_or_else(|| fallback.into(), |stem| stem.to_string_lossy());
     output
         .parent()
         .unwrap_or(Path::new("."))
-        .join(format!(".{stem}.concat-parts"))
+        .join(format!(".{stem}.{suffix}"))
 }
 
 /// A stable digest of `text`: two 64-bit SipHashes under different
@@ -460,6 +485,32 @@ mod tests {
         // Another export's manifest counts for nothing.
         assert_eq!(finished(&folder, "mp4", "that", 5), 0);
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// Parts an earlier build kept under the folder's former name are moved
+    /// to the new one, where their manifest still counts them; a folder
+    /// already under the new name is this build's, and the former one
+    /// beside it is left as it is.
+    #[test]
+    fn parts_kept_under_the_former_name_are_moved_to_the_new_one() {
+        let dir = std::env::temp_dir().join(format!("concat-parts-former-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let former = dir.join(".Shop.concat-parts");
+        std::fs::create_dir_all(&former).expect("a folder");
+        std::fs::write(former.join(part_name(0, "mp4")), b"x").expect("a part");
+        record(&former, "this", 1).expect("a manifest");
+
+        let output = dir.join("Shop.mp4");
+        let folder = folder_for(&output);
+        assert_eq!(folder, dir.join(".Shop.pao-parts"));
+        assert!(!former.exists(), "moved, not copied");
+        assert_eq!(finished(&folder, "mp4", "this", 3), 1);
+
+        std::fs::create_dir_all(&former).expect("the former name again");
+        assert_eq!(folder_for(&output), folder);
+        assert!(former.is_dir(), "left beside this build's folder");
+        assert_eq!(finished(&folder, "mp4", "this", 3), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

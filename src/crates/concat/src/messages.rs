@@ -570,16 +570,32 @@ mod tests {
         }
     }
 
+    /// What concat-effects says of a picture package written for `format`
+    /// that it will not load: the package's id, then why.
+    fn refusal(format: u32) -> String {
+        let manifest = format!(
+            "format = {format}\n[effect]\nid = \"someone.glow\"\nname = \"Glow\"\n\
+             kind = \"effect\"\n[wgsl]\nentry = \"effect.wgsl\"\n"
+        );
+        let shader = "fn effect(uv: vec2<f32>) -> vec4<f32> { return sample(uv); }";
+        match concat_effects::Package::from_sources(&manifest, None, Some(shader)) {
+            Ok(_) => panic!("a package for format {format} loaded"),
+            Err(error) => error.to_string(),
+        }
+    }
+
     /// In a Vietnamese window, messages the crates under it word come out
     /// in Vietnamese, inside the window's own words, after a file's path
-    /// and as a sentence of their own, and one behind words the table does
-    /// not know as it came; in an English one, as the crates wrote them.
+    /// or a package's id and as a sentence of their own, and one behind
+    /// words the table does not know as it came; in an English one, as the
+    /// crates wrote them.
     #[test]
     fn the_engine_s_messages_read_in_the_interface_s_language() {
         let _language = crate::i18n::language_lock();
         let root = std::env::temp_dir().join(format!("concat-messages-{}", std::process::id()));
         let dirs = concat_host::AppDirs::under(&root);
-        let messages = [
+        let format = concat_effects::FORMAT;
+        let mut messages: Vec<String> = [
             "could not listen to /Users/an/Movies/clip.mp4: /Users/an/Movies/clip.mp4 has no audio stream",
             "Không thể gộp clip: The selected clips changed while merging. Please try again.",
             "a template named \"Shop template\" already exists",
@@ -593,29 +609,46 @@ mod tests {
             "Chống rung: /Users/an/Movies/clip.mov: open failed for /Users/an/Movies/clip.mov: No such file or directory",
             "Xuất thất bại: filter failed for /Users/an/Movies/out.mp4: Invalid argument",
             "Could not import: open failed for /Users/an/Movies/clip.mov: Invalid data found when processing input",
-        ];
+        ]
+        .map(str::to_owned)
+        .into();
+        // The toasts for custom packages that did not load, one and several.
+        messages.extend([
+            format!("Không tải được gói tùy chỉnh: {}", refusal(format + 1)),
+            format!(
+                "Không tải được 2 gói tùy chỉnh; gói đầu tiên: {}",
+                refusal(1)
+            ),
+        ]);
         crate::i18n::select("vi", &dirs);
         let vietnamese: Vec<String> = messages.iter().map(|message| localize(message)).collect();
         crate::i18n::select(crate::i18n::ENGLISH, &dirs);
         let english: Vec<String> = messages.iter().map(|message| localize(message)).collect();
-        assert_eq!(
-            vietnamese,
-            [
-                "Không nghe được giọng trong /Users/an/Movies/clip.mp4: /Users/an/Movies/clip.mp4 không có âm thanh",
-                "Không thể gộp clip: Các clip đã chọn đã thay đổi trong lúc gộp. Hãy thử lại.",
-                "Đã có mẫu tên “Shop template”",
-                "Chọn từ hai clip video khác nhau trở lên để gộp.",
-                "Không mở được /Users/an/Movies/clip.mov: dữ liệu không hợp lệ: tệp có thể bị hỏng hoặc có định dạng PAO không đọc được",
-                "Không thể nhập /Users/an/look.cube: dòng 3: đây là bảng 1D; PAO chỉ đọc bảng 3D",
-                "Không thể ghi /Volumes/USB/Shop/concat.json: ổ đĩa đã hết chỗ trống (lỗi hệ thống 28)",
-                "Đang có một lượt xuất hoặc gộp clip khác chạy: hãy đợi xong hoặc hủy nó trước",
-                "Tiny (tiếng Anh)",
-                "Xem trước thất bại: không giải mã được lớp nào cho khung hình xem trước: /Users/an/Movies/clip.mov: không giải mã được /Users/an/Movies/clip.mov: đã đến cuối tệp",
-                "Chống rung: /Users/an/Movies/clip.mov: không mở được /Users/an/Movies/clip.mov: không có tệp hoặc thư mục đó",
-                "Xuất thất bại: bộ lọc không xử lý được /Users/an/Movies/out.mp4: tham số không hợp lệ",
-                "Could not import: open failed for /Users/an/Movies/clip.mov: Invalid data found when processing input",
-            ]
-        );
+        let mut expected: Vec<String> = [
+            "Không nghe được giọng trong /Users/an/Movies/clip.mp4: /Users/an/Movies/clip.mp4 không có âm thanh",
+            "Không thể gộp clip: Các clip đã chọn đã thay đổi trong lúc gộp. Hãy thử lại.",
+            "Đã có mẫu tên “Shop template”",
+            "Chọn từ hai clip video khác nhau trở lên để gộp.",
+            "Không mở được /Users/an/Movies/clip.mov: dữ liệu không hợp lệ: tệp có thể bị hỏng hoặc có định dạng PAO không đọc được",
+            "Không thể nhập /Users/an/look.cube: dòng 3: đây là bảng 1D; PAO chỉ đọc bảng 3D",
+            "Không thể ghi /Volumes/USB/Shop/concat.json: ổ đĩa đã hết chỗ trống (lỗi hệ thống 28)",
+            "Đang có một lượt xuất hoặc gộp clip khác chạy: hãy đợi xong hoặc hủy nó trước",
+            "Tiny (tiếng Anh)",
+            "Xem trước thất bại: không giải mã được lớp nào cho khung hình xem trước: /Users/an/Movies/clip.mov: không giải mã được /Users/an/Movies/clip.mov: đã đến cuối tệp",
+            "Chống rung: /Users/an/Movies/clip.mov: không mở được /Users/an/Movies/clip.mov: không có tệp hoặc thư mục đó",
+            "Xuất thất bại: bộ lọc không xử lý được /Users/an/Movies/out.mp4: tham số không hợp lệ",
+            "Could not import: open failed for /Users/an/Movies/clip.mov: Invalid data found when processing input",
+        ]
+        .map(str::to_owned)
+        .into();
+        expected.extend([
+            format!(
+                "Không tải được gói tùy chỉnh: someone.glow: gói viết theo định dạng gói {}, còn bản PAO này chỉ đọc được đến định dạng {format}: cần một phiên bản mới hơn",
+                format + 1
+            ),
+            "Không tải được 2 gói tùy chỉnh; gói đầu tiên: someone.glow: gói hình ảnh này viết theo định dạng 1, bản PAO này không còn vẽ được nữa: gói cần `format = 2` và một shader (xem hướng dẫn viết gói)".to_owned(),
+        ]);
+        assert_eq!(vietnamese, expected);
         assert_eq!(english, messages);
     }
 }

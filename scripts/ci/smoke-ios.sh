@@ -190,7 +190,7 @@ fatal='panicked at|Terminating app due to uncaught exception|Preview failed|(ERR
 app_log() {
   local since=$1 to=$2 data newest
   data=$(xcrun simctl get_app_container "$device" "$bundle_id" data 2>/dev/null) || return 1
-  newest=$(find "$data/Library" -name 'concat-*.log' -newer "$since" -print0 2>/dev/null \
+  newest=$(find "$data/Library" -name 'pao-*.log' -newer "$since" -print0 2>/dev/null \
     | xargs -0 ls -t 2>/dev/null | head -n 1)
   [ -n "$newest" ] || return 1
   cp "$newest" "$to"

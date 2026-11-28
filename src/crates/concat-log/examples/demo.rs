@@ -27,12 +27,12 @@ fn main() {
     .expect("the only logger in this process");
     concat_log::catch_panics();
 
-    log::info!("build: Concat 0.2.10 · macos-aarch64 · commit 784021e7d9d7 · optimised build");
+    log::info!("build: PAO 0.2.10 · macos-aarch64 · commit 784021e7d9d7 · optimised build");
     log::info!("system: macOS 26.1");
     log::info!("cpu: Apple M5 · 10 threads");
     log::info!("memory: {}", concat_log::bytes(32 << 30));
     log::warn!(
-        "last run: concat-20261110-212508.log did not end cleanly (it crashed, was killed, or the machine went down); the last thing that went wrong in it: FATAL [main] crash: SIGSEGV (bad memory access) at 0x10 in libonnxruntime.dylib+0x1a2b3c"
+        "last run: pao-20261110-212508.log did not end cleanly (it crashed, was killed, or the machine went down); the last thing that went wrong in it: FATAL [main] crash: SIGSEGV (bad memory access) at 0x10 in libonnxruntime.dylib+0x1a2b3c"
     );
     log::info!("gpu: Apple M5 · integrated · Metal");
     log::info!("display: 3024x1964 at 2x · window 1512x945");

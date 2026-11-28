@@ -91,7 +91,7 @@ function Show-Crash($file, $since) {
 # export's first line).
 function Find-Log($since) {
   $folder = Join-Path $env:LOCALAPPDATA "app.concat.editor\logs"
-  Get-ChildItem $folder -Filter "concat-*.log" -ErrorAction SilentlyContinue |
+  Get-ChildItem $folder -Filter "pao-*.log" -ErrorAction SilentlyContinue |
     Where-Object { $_.LastWriteTime -ge $since.AddSeconds(-2) } |
     Sort-Object LastWriteTime -Descending | Select-Object -First 1
 }
