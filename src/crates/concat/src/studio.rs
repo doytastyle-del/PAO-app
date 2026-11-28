@@ -1194,6 +1194,17 @@ pub struct Studio {
     /// and not a clip's: the two share one set of rows and one token.
     pub menu_media: Option<String>,
     pub menu_token: i32,
+    /// The clip menu last opened was opened while the window's own reverse
+    /// could be stopped, and so has a Stop reversing row: the row keeps its
+    /// place until another menu opens, greyed once the reverse has ended,
+    /// so the rows below it never move up under the pointer. Set as each
+    /// menu opens; see `on_clip_context` in lib.rs.
+    pub menu_reverse_row: bool,
+    /// The same for Read aloud's row, which is Stop reading aloud while the
+    /// window's own run reads: the menu that showed it so keeps it so,
+    /// greyed once the run has ended, rather than turning it into a Read
+    /// aloud that would start another under the pointer.
+    pub menu_read_aloud_stop: bool,
     /// The run of one kind of continuous message being folded into one
     /// line of the activity trail; see `note_activity`.
     activity_burst: Option<crate::panes::Burst>,
@@ -3285,6 +3296,8 @@ impl Studio {
             menu_target: None,
             menu_media: None,
             menu_token: 0,
+            menu_reverse_row: false,
+            menu_read_aloud_stop: false,
             activity_burst: None,
             script_edits: 0,
             script_steps: Default::default(),

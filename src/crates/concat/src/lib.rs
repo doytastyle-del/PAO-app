@@ -2066,6 +2066,11 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     // ── the context menu ──
     editor.on_clip_context(on_window!(|state, id: SharedString| {
         state.menu_token += 1;
+        // The stops this menu offers, fixed until another menu opens: a
+        // row that came or went as a run ended would move the rows under
+        // the pointer. See `Studio::menu_reverse_row`.
+        state.menu_reverse_row = state.reverse_stoppable();
+        state.menu_read_aloud_stop = state.read_aloud_stoppable();
         state.menu_media = None;
         if state.clip(id.as_str()).is_none() {
             state.menu_target = None;
@@ -2080,6 +2085,8 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     // one was asked for is what the two targets below remember.
     editor.on_media_context(on_window!(|state, row: i32| {
         state.menu_token += 1;
+        state.menu_reverse_row = false;
+        state.menu_read_aloud_stop = false;
         state.menu_target = None;
         state.menu_media = state
             .media

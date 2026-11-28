@@ -2324,28 +2324,32 @@ impl Studio {
         ];
         // The window's own reverse, stopped from any clip's menu while it
         // runs as from the tray's, whose Reverse is its Stop meanwhile; see
-        // `reverse_clip`.
-        if self.reverse_stoppable() {
+        // `reverse_clip`. The row is the menu's for as long as the menu is
+        // open, greyed once the reverse has ended or been stopped: one that
+        // went then would move every row below it up under the pointer.
+        if self.menu_reverse_row {
             rows.push(action(
                 "reverse-stop",
                 t("studio.reverseStop"),
                 Glyph::Stop,
                 "",
-                true,
+                self.reverse_stoppable(),
             ));
         }
         rows.extend([
             // The selected titles voiced where their words begin, in the
             // Speech sheet's voice; see `studio::read_aloud`. While the
             // window's own run reads, the row on every clip's menu is its
-            // Stop, in place of a Read aloud greyed until the run ends.
-            if self.read_aloud_stoppable() {
+            // Stop, in place of a Read aloud greyed until the run ends - and
+            // stays the Stop, greyed, in a menu opened on it once the run
+            // has ended, rather than becoming a Read aloud under the pointer.
+            if self.menu_read_aloud_stop {
                 action(
                     "read-aloud-stop",
                     t("readAloud.stop"),
                     Glyph::Stop,
                     "",
-                    true,
+                    self.read_aloud_stoppable(),
                 )
             } else {
                 action(
