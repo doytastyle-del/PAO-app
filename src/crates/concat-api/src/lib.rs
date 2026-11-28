@@ -4407,7 +4407,9 @@ mod tests {
         }));
         assert_eq!(refused.code, ErrorCode::Refused, "{refused}");
         assert!(
-            templates::list(&api.dirs().config).is_empty(),
+            templates::list(&api.dirs().config)
+                .iter()
+                .all(|template| template.built_in),
             "and nothing saved"
         );
         for kind in ["transcriber", "speech"] {

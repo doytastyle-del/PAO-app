@@ -488,7 +488,7 @@ pub fn catalogue() -> Vec<Tool> {
         method(
             "template_list",
             "List templates",
-            "The template library: each template's folder, name and the slots (placeholder media ids) a project made from it must fill.",
+            "The template library: the ready-made templates that ship with the app (`builtIn`, 9:16 sales videos in Vietnamese), then the user's own. Each has its `path` - a folder, or a built-in's id - its name, its length, and the slots (placeholder media ids, in the order they play, each named for the shot it wants) a project made from it must fill.",
             "template.list",
             Raw,
         )
@@ -496,7 +496,7 @@ pub fn catalogue() -> Vec<Tool> {
         method(
             "template_instantiate",
             "Make a project from a template",
-            "Makes a project from a template - `template` (its folder), `location` and `name` as for `project_create` - with every slot filled by a file (`fills`: [{mediaId, file}]). Opens it and returns its summary.",
+            "Makes a project from a template - `template` (its `path` from template_list), `location` and `name` as for `project_create` - with every slot filled by a file (`fills`: [{mediaId, file}]). Opens it and returns its summary.",
             "template.instantiate",
             Summary,
         ),
