@@ -30,7 +30,7 @@ Mở bảng **Phụ đề** từ thanh công cụ, hoặc chuột phải vào m�
   - *Hiện dần từng chữ:* chữ hiện ra đúng lúc được đọc.
 
   Màu tô được chọn tự động: khác màu chữ, đọc rõ trên nền (plate), và chỉ tô phần ruột chữ, giữ nguyên viền. Đổi kiểu chữ cho cả làn phụ đề thì màu tô cũng tự chọn lại, trừ khi anh đã tự đặt màu riêng. Sửa chính tả trong phụ đề sau khi tạo thì phần tô sáng vẫn đi đúng chữ.
-- **Tô màu từ khóa bán hàng:** bật công tắc này thì các từ như giảm giá, freeship, mua ngay, chính hãng, cùng giá tiền và phần trăm (199k, 1.290.000đ, 50%, x2) được tô một màu riêng hợp với kiểu chữ. Cụm từ bị cắt sang hai dòng phụ đề vẫn được tô cả hai phần. Số điện thoại không bị tô.
+- **Tô màu từ khóa bán hàng:** bật công tắc này thì các từ như giảm giá, freeship, mua ngay, chính hãng, cùng giá tiền và phần trăm (199k, 1.290.000đ, 50%, x2) được tô một màu riêng hợp với kiểu chữ. Cụm từ bị Độ dài cắt sang hai phụ đề, hoặc bị kịch bản tự ngắt dòng, vẫn được tô cả hai phần. Cụm nằm ở hai dòng SRT khác nhau, hai câu nói khác nhau, hay hai bên chỗ anh tự xuống dòng thì không. Số điện thoại không bị tô.
 - **Nguồn phụ đề khác:** gõ kịch bản tay hoặc nhập tệp SRT. Hai cách này cũng có Hiệu ứng chữ và Tô màu từ khóa, thời gian chia theo độ dài từng chữ.
 
 Hiệu ứng chữ còn nằm trong mục **Hiệu ứng › Chữ**: *Tô sáng từng chữ* và *Hiện từng chữ*. Áp tay lên một tiêu đề thì chữ chạy theo nhịp đều, mặc định 3 chữ mỗi giây.
