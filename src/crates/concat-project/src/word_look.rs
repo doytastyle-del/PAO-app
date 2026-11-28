@@ -17,6 +17,8 @@
 //! The words a caption picks out - a seller's "giảm giá", a price - take a
 //! colour by the same rule, kept apart as well from the one a highlight
 //! lights a word in, and are suited again with it when the look changes.
+//! The colour goes on their letters, or on their outline where a highlight
+//! lights only the dark fill inside one.
 
 use crate::model::{AppliedFilter, TextStyle};
 
@@ -210,6 +212,13 @@ pub fn box_knobs(style: &TextStyle) -> Vec<(&'static str, f64)> {
 /// highlight among the title's `effects`, the colour is apart from the one
 /// it lights a word in too, so a picked-out word is told from a lit one,
 /// and reads against the box it lays behind a word.
+///
+/// A highlight on letters dark inside a lighter outline repaints their
+/// dark paint alone, and every colour but black is light: letters in it
+/// would never light as their word is said. There the word keeps the
+/// letters' fill, for the highlight to light, and its outline wears the
+/// colour - apart from the outline's own and from the lit colour inside
+/// it, and light enough that the highlight leaves it be.
 pub fn accent(style: &TextStyle, effects: &[AppliedFilter]) -> crate::model::RunStyle {
     let (fill, plate) = colours(style);
     // A colour knob of the highlight, none where it is not set.
@@ -222,19 +231,33 @@ pub fn accent(style: &TextStyle, effects: &[AppliedFilter]) -> crate::model::Run
             .map(unpacked)
     };
     let (lit, backing) = (knob("color"), knob("backing"));
+    let (ink, split, soft) = ink(style, fill);
+    // The outline that wears the colour, where the letters cannot.
+    let outline = rgba(&style.stroke_color)
+        .filter(|_| lit.is_some() && ink == 1.0)
+        .map(|[r, g, b, _]| [r, g, b]);
     let color = first_fitting(&HIGHLIGHTS, |candidate| {
-        let apart = distance(candidate, fill) - APART;
+        let apart = distance(candidate, outline.unwrap_or(fill)) - APART;
         let against = plate.map_or(0.0, |plate| (luma(candidate) - luma(plate)).abs() - AGAINST);
         let unlit = lit.map_or(0.0, |lit| distance(candidate, lit) - APART);
         let on_box = backing.map_or(0.0, |backing| {
             (luma(candidate) - luma(backing)).abs() - AGAINST
         });
-        apart.min(against).min(unlit).min(on_box)
+        let left_be = outline.map_or(0.0, |_| lightness(candidate) - (split + soft));
+        apart.min(against).min(unlit).min(on_box).min(left_be)
     });
-    crate::model::RunStyle {
-        color: Some(hex(color)),
-        font_weight: (style.font_weight < HEAVY).then_some(PICKED_WEIGHT),
-        ..Default::default()
+    let font_weight = (style.font_weight < HEAVY).then_some(PICKED_WEIGHT);
+    match outline {
+        Some(_) => crate::model::RunStyle {
+            stroke_color: Some(hex(color)),
+            font_weight,
+            ..Default::default()
+        },
+        None => crate::model::RunStyle {
+            color: Some(hex(color)),
+            font_weight,
+            ..Default::default()
+        },
     }
 }
 
@@ -427,6 +450,63 @@ mod tests {
             keys: Default::default(),
         };
         assert_eq!(accent(&white, &[revealed]), accent(&white, &[]));
+    }
+
+    /// Dark letters in a white outline, lit by a highlight that repaints
+    /// their dark fill: a picked-out word keeps that fill, which the
+    /// highlight lights, and wears its colour on the outline, which the
+    /// highlight leaves be - apart from the outline's own white and from
+    /// the lit colour. With nothing lighting them, the letters wear it. A
+    /// word picked out in a white look's letters moves to the outline when
+    /// the title is restyled onto such letters.
+    #[test]
+    fn a_highlight_on_dark_letters_in_a_light_outline_puts_the_colour_on_the_outline() {
+        use crate::model::TextRun;
+        let outlined = look("#1a1a1a", 0.006, "#ffffff", false, "");
+        let lit = highlight_knobs(&outlined);
+        assert_eq!(knob(&lit, "ink"), 1.0, "the dark fill is what lights");
+        let accented = accent(&outlined, &[applied(lit.clone())]);
+        assert_eq!(accented.color, None, "the letters keep their fill");
+        let [r, g, b, _] = accented
+            .stroke_color
+            .as_deref()
+            .and_then(rgba)
+            .expect("an outline");
+        let edge = [r, g, b];
+        assert!(distance(edge, [1.0; 3]) >= APART, "{edge:?}");
+        assert!(distance(edge, unpacked(knob(&lit, "color"))) >= APART);
+        // How much of a paint the package repaints as it lights the word,
+        // on dark letters: what lies under its split, softly.
+        let repainted = |paint: [f64; 3]| {
+            let (split, soft) = (knob(&lit, "split"), knob(&lit, "soft"));
+            let t = ((lightness(paint) - (split - soft)) / (2.0 * soft)).clamp(0.0, 1.0);
+            1.0 - t * t * (3.0 - 2.0 * t)
+        };
+        assert_eq!(repainted(edge), 0.0, "the outline is left be");
+        assert_eq!(repainted([26.0 / 255.0; 3]), 1.0, "the fill is lit");
+
+        let unlit = accent(&outlined, &[]);
+        assert!(unlit.color.is_some() && unlit.stroke_color.is_none());
+
+        let white = look("#ffffff", 0.006, "#000000", false, "");
+        let was_effects = vec![applied(highlight_knobs(&white))];
+        let mut now_effects = was_effects.clone();
+        assert!(resuit(&mut now_effects, &white, &outlined));
+        let mut runs = vec![TextRun {
+            start: 0,
+            end: 4,
+            style: accent(&white, &was_effects),
+        }];
+        assert!(runs[0].style.color.is_some());
+        assert!(resuit_runs(
+            &mut runs,
+            &white,
+            &was_effects,
+            &outlined,
+            &now_effects
+        ));
+        assert_eq!(runs[0].style, accent(&outlined, &now_effects));
+        assert_eq!(runs[0].style.color, None);
     }
 
     /// A box behind white words on a red plate is not red.
