@@ -359,10 +359,19 @@ component OutputSection inherits DialogSection {
         }
     }
 
+    // Each row from here down is set again from Rust's word whenever that
+    // changes, as the preset row is: a pick, a press or a typed figure is
+    // assigned inside the control, which ends a plain binding (#250), and
+    // a preset, or the sheet opening on another timeline, sets the rows
+    // over one changed by hand before. Left alone, that row went on
+    // showing the person's 60 fps, HEVC or 20 Mbps while the file was
+    // written as the preset set it.
     DialogRow {
         label: I18n.t("common.frameRate");
         Select {
-            current: root.data.rate;
+            property <int> shown: root.data.rate;
+            current: self.shown;
+            changed shown => { self.current = self.shown; }
             options: root.data.rates;
             details: root.data.rate-details;
             changed(index) => { root.rate-changed(index); }
@@ -374,7 +383,9 @@ component OutputSection inherits DialogSection {
     if root.data.hdr-timeline && root.data.deep-available: DialogRow {
         label: I18n.t("common.color");
         Select {
-            current: root.data.hdr ? 0 : 1;
+            property <int> shown: root.data.hdr ? 0 : 1;
+            current: self.shown;
+            changed shown => { self.current = self.shown; }
             options: [root.data.hdr-label, "SDR"];
             details: [I18n.t("export.asTheTimeline"), I18n.t("export.toneMapped")];
             changed(index) => { root.hdr-changed(index == 0); }
@@ -388,7 +399,9 @@ component OutputSection inherits DialogSection {
     if !root.data.hdr: DialogRow {
         label: I18n.t("export.codec");
         Select {
-            current: root.data.codec;
+            property <int> shown: root.data.codec;
+            current: self.shown;
+            changed shown => { self.current = self.shown; }
             options: ["H.264", "HEVC", "AV1", "ProRes 4444", "VP9 alpha"];
             details: [
                 root.data.h264-encodable ? I18n.t("export.playsEverywhere") : I18n.t("export.notOnThisDevice"),
@@ -397,7 +410,13 @@ component OutputSection inherits DialogSection {
                 root.data.prores-encodable ? I18n.t("export.keepsTransparencyMov") : I18n.t("export.notOnThisDevice"),
                 root.data.vp9-alpha-encodable ? I18n.t("export.keepsTransparencyWebm") : I18n.t("export.notOnThisDevice"),
             ];
-            changed(index) => { root.codec-changed(index); }
+            // A codec this device cannot write is refused, which changes
+            // nothing in Rust's word: so the choice before is put back
+            // here, from the word Rust has answered with by now.
+            changed(index) => {
+                root.codec-changed(index);
+                self.current = self.shown;
+            }
         }
     }
 
@@ -413,13 +432,18 @@ component OutputSection inherits DialogSection {
     if root.data.hdr: DialogRow {
         label: I18n.t("export.codec");
         Select {
-            current: root.data.codec - 1;
+            property <int> shown: root.data.codec - 1;
+            current: self.shown;
+            changed shown => { self.current = self.shown; }
             options: ["HEVC", "AV1"];
             details: [
                 root.data.hevc-encodable ? I18n.t("export.halfTheSize") : I18n.t("export.notOnThisDevice"),
                 root.data.av1-encodable ? I18n.t("export.smallest") : I18n.t("export.notOnThisDevice"),
             ];
-            changed(index) => { root.codec-changed(index + 1); }
+            changed(index) => {
+                root.codec-changed(index + 1);
+                self.current = self.shown;
+            }
         }
     }
 
@@ -432,8 +456,10 @@ component OutputSection inherits DialogSection {
         HorizontalLayout {
             alignment: end;
             NumberField {
+                property <float> shown: root.data.target;
+                value: self.shown;
+                changed shown => { self.value = self.shown; }
                 width: 120px;
-                value: root.data.target;
                 minimum: 0.5;
                 maximum: 400;
                 step: 0.5;
@@ -455,7 +481,9 @@ component OutputSection inherits DialogSection {
             VerticalLayout {
                 alignment: center;
                 Switch {
-                    checked: root.data.ten-bit;
+                    property <bool> shown: root.data.ten-bit;
+                    checked: self.shown;
+                    changed shown => { self.checked = self.shown; }
                     toggled(on) => { root.ten-bit-changed(on); }
                 }
             }
