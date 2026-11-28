@@ -3420,9 +3420,11 @@ fn sync_full_screen(app: &App, studio: &mut Studio) {
 }
 
 /// Adds a pane of `kind` beside the largest seat: to its right when that
-/// seat is wide enough to halve across, else below it.
+/// seat is wide enough to halve across, else below it. The arrangement's
+/// seats, even under the full-screen preview, whose one seat stands in for
+/// them all: the pane lands where it will be when the panels come back.
 pub(crate) fn add_pane(state: &mut Studio, kind: PaneKind) {
-    let seats = state.dock_layout().seats;
+    let seats = state.arrangement_layout().seats;
     let Some(biggest) = seats
         .iter()
         .max_by(|a, b| (a.width * a.height).total_cmp(&(b.width * b.height)))

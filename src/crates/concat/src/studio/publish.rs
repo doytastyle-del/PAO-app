@@ -197,16 +197,26 @@ impl Studio {
         self.preview_full && !self.on_start
     }
 
+    /// The seats and gutters on screen. The full-screen preview: one seat,
+    /// the monitor's, edge to edge, whatever the arrangement is - which is
+    /// left as it was, panes, ratios and all, for when the preview gives
+    /// the window back. A monitor is seated even where the arrangement has
+    /// none.
     pub fn dock_layout(&self) -> DockLayout {
-        let mut out = DockLayout::default();
-        let (width, height) = self.workspace;
-        // The full-screen preview: one seat, the monitor's, edge to edge,
-        // whatever the arrangement is - which is left as it was, panes,
-        // ratios and all, for when the preview gives the window back. A
-        // monitor is seated even where the arrangement has none.
         if self.preview_full() {
+            let (width, height) = self.workspace;
             return crate::dock::alone(crate::ui::PaneKind::Preview, width, height);
         }
+        self.arrangement_layout()
+    }
+
+    /// The arrangement laid out in the workspace, whether it is on screen
+    /// or set aside under the full-screen preview: what a change to the
+    /// arrangement is measured against, each seat's index one of its
+    /// leaves and never the full-screen preview's one seat.
+    pub fn arrangement_layout(&self) -> DockLayout {
+        let mut out = DockLayout::default();
+        let (width, height) = self.workspace;
         if width > SEAT_GAP * 2.0 && height > SEAT_GAP * 2.0 {
             lay_out(
                 &self.dock,
