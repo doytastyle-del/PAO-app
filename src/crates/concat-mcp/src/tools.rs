@@ -470,6 +470,14 @@ pub fn catalogue() -> Vec<Tool> {
             Summary,
         ),
         method(
+            "clip_reframe",
+            "Reframe a clip to follow the person",
+            "Makes footage filmed wider than the frame - a 16:9 take on a 9:16 timeline - fill the frame and follow the person in it, as one undo step: the built-in person model finds them five times a second, the clip is enlarged to fill the frame's height when it does not already, and offsetX keyframes keep them in the middle as far as the clip reaches without its edges showing, gliding rather than jumping and holding still while no one is in view. They replace the clip's offsetX keyframes. To take them off, `edit_apply` with `{\"op\":\"clearClipKeys\",\"clipId\":...,\"property\":\"offsetX\"}`. Refused for a clip that is not a video, one no wider than the frame, one rotated or with keyframes on its scale, offsetY, rotation or stretch, and one with no person found in it.",
+            "clips.reframe",
+            Summary,
+        )
+        .idempotent(),
+        method(
             "clips_bounds",
             "Where titles and shapes are drawn",
             "Each title's and shape's painted block in the active timeline, as the renderer measured it: `width` and `height` as fractions of the frame, and `offsetX`/`offsetY`, where the block's centre sits from the clip's position. Sizes are before the clip's scale.",
@@ -1179,6 +1187,10 @@ mod tests {
             (
                 "clip_auto_duck",
                 json!({ "path": "/tmp/Cut", "clipId": "c2", "level": 0.2, "attack": 0.15, "release": 0.5 }),
+            ),
+            (
+                "clip_reframe",
+                json!({ "path": "/tmp/Cut", "clipId": "c1" }),
             ),
             ("export_status", json!({ "job": "j1" })),
             ("export_wait", json!({ "job": "j1", "timeoutSeconds": 5 })),

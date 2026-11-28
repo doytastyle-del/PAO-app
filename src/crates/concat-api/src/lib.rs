@@ -759,6 +759,7 @@ impl Api {
                 attack,
                 release,
             } => view(self.auto_duck(&path, &clip_id, level, attack, release)?),
+            Request::ClipsReframe { path, clip_id } => view(self.reframe(&path, &clip_id)?),
             Request::ClipsReplace {
                 path,
                 clip_id,
@@ -1933,6 +1934,63 @@ impl Api {
             return self.view_of(path);
         }
         self.apply(path, duck::duck_command(clip_id, &keys))
+    }
+
+    /// [`Request::ClipsReframe`]: what the window's Reframe to follow the
+    /// person does -
+    /// the clip sized up by `concat_host::reframe::shot`, the person found
+    /// through it by the compiled-in selfie model, and the keys
+    /// `concat_host::reframe::reframe_keys` works out landed as one edit.
+    fn reframe(&mut self, path: &str, clip_id: &str) -> Result<EditorView, ApiError> {
+        use concat_host::reframe::{self, Refusal};
+        let refused = |refusal: Refusal| {
+            ApiError::invalid(match refusal {
+                Refusal::Missing => format!("no clip {clip_id} on the timeline"),
+                Refusal::NotVideo => format!(
+                    "clip {clip_id} is not a video: only footage is reframed to follow a person"
+                ),
+                Refusal::Unsized => format!("clip {clip_id}'s file has no known picture size"),
+                Refusal::Narrow => format!(
+                    "clip {clip_id} is no wider than the frame once it fills the frame's height, so there is nowhere to move it"
+                ),
+                Refusal::Animated => format!(
+                    "clip {clip_id} is rotated or has keyframes on its scale, offsetY, rotation or stretch: straighten it or clear those keyframes first"
+                ),
+            })
+        };
+        let asked = {
+            let session = self.session(path)?;
+            reframe::shot(session.project(), clip_id).map_err(refused)?
+        };
+        let segmenter = self.cutouts.selfie().map_err(ApiError::failed)?;
+        let looks = reframe::look(
+            &segmenter,
+            &asked,
+            &std::sync::atomic::AtomicBool::new(false),
+            &mut |_| {},
+        )
+        .map_err(|halt| ApiError::failed(halt.to_string()))?;
+        // Looking takes seconds and, live, the window may have moved on:
+        // the clip is looked up again and the keys land only on the footage
+        // the person was found in.
+        let now = {
+            let session = self.session(path)?;
+            match reframe::shot(session.project(), clip_id) {
+                Ok(now) if now.same_footage(&asked) => now,
+                _ => {
+                    return Err(ApiError::invalid(format!(
+                        "clip {clip_id} changed while the person was being looked for; nothing was reframed"
+                    )));
+                }
+            }
+        };
+        let keys = reframe::reframe_keys(&looks, now.clip.duration, now.placement);
+        if keys.is_empty() {
+            return Err(ApiError::invalid(format!(
+                "no person was found in clip {clip_id}, so there is no one to follow; nothing changed"
+            )));
+        }
+        self.apply(path, reframe::reframe_command(&now, &keys))
     }
 
     /// [`Request::ClipsReplace`].
@@ -3133,6 +3191,100 @@ mod tests {
         );
     }
 
+    /// A take `width` by `height` of `file`, as the bin holds one.
+    fn take(file: &str, width: u32, height: u32) -> NewMedia {
+        NewMedia {
+            name: "take.mp4".to_owned(),
+            duration: Some(4.0),
+            kind: MediaKind::Video,
+            width: Some(width),
+            height: Some(height),
+            frame_rate: Some(30.0),
+            video_codec: Some("h264".to_owned()),
+            ..still(file)
+        }
+    }
+
+    /// A wide take of an empty room is looked through by the compiled-in
+    /// model, which finds no one, and nothing changes; a clip that is not
+    /// there, a still, a take no wider than the frame and a turned take
+    /// are refused before anything is looked at.
+    #[test]
+    fn reframing_refuses_what_it_cannot_follow_and_a_room_with_no_one_in_it() {
+        let (mut api, scratch, _) = api();
+        let path = project(&mut api, &scratch, "Reframed");
+        ok(api.dispatch(Request::ProjectSetVideo {
+            path: path.clone(),
+            video: VideoSettings {
+                width: 1080,
+                height: 1920,
+                ..VideoSettings::default()
+            },
+        }));
+        // An empty grey room, as a picture the decoder reads like a take: a
+        // file of its own for each item, since the bin keeps one a file.
+        let room = |name: &str| {
+            let room = scratch.path().join(name);
+            let file = std::fs::File::create(&room).expect("creates the room");
+            encode_png(file, 64, 36, &[120u8; 64 * 36 * 4]).expect("writes the room");
+            room.to_string_lossy().into_owned()
+        };
+        let place = |api: &mut Api, item: NewMedia| -> String {
+            let media_id = view(ok(api.dispatch(Request::EditApply {
+                path: path.clone(),
+                command: Box::new(Command::AddMedia { item }),
+            })))
+            .created_id
+            .expect("minted");
+            view(ok(api.dispatch(Request::EditApply {
+                path: path.clone(),
+                command: Box::new(Command::AddClipAtFirstFree {
+                    media_id,
+                    start: 0.0,
+                }),
+            })))
+            .created_id
+            .expect("placed")
+        };
+        let wide = place(&mut api, take(&room("wide.png"), 1920, 1080));
+        let before = view(ok(api.dispatch(Request::ProjectGet { path: path.clone() })));
+        let request: Request = serde_json::from_value(json!({
+            "method": "clips.reframe", "path": path, "clipId": wide
+        }))
+        .expect("parses");
+        let nobody = err(api.dispatch(request));
+        assert!(nobody.message.contains("no person"), "{nobody}");
+        let after = view(ok(api.dispatch(Request::ProjectGet { path: path.clone() })));
+        assert_eq!(after.project.active().clips, before.project.active().clips);
+
+        let reframe = |clip_id: &str| Request::ClipsReframe {
+            path: path.clone(),
+            clip_id: clip_id.to_owned(),
+        };
+        let missing = err(api.dispatch(reframe("no-such-clip")));
+        assert!(missing.message.contains("no clip"), "{missing}");
+        let tall = place(&mut api, take(&room("tall.png"), 1080, 1920));
+        let narrow = err(api.dispatch(reframe(&tall)));
+        assert!(narrow.message.contains("no wider"), "{narrow}");
+        let picture = place(&mut api, still(&room("still.png")));
+        let not_video = err(api.dispatch(reframe(&picture)));
+        assert!(not_video.message.contains("not a video"), "{not_video}");
+        ok(api.dispatch(Request::EditApply {
+            path: path.clone(),
+            command: Box::new(Command::SetClipTransform {
+                clip_id: wide.clone(),
+                scale: None,
+                offset_x: None,
+                offset_y: None,
+                rotation: Some(90.0),
+                stretch_x: None,
+                stretch_y: None,
+            }),
+        }));
+        let turned = err(api.dispatch(reframe(&wide)));
+        assert!(turned.message.contains("rotated"), "{turned}");
+    }
+
     /// Music under a voice-over made by macOS's own voice - two sentences
     /// with three seconds of silence between - dips under each sentence and
     /// plays as it was before the voice, in the pause and after it, and one
@@ -4263,6 +4415,10 @@ mod tests {
                 level: None,
                 attack: None,
                 release: None,
+            },
+            Request::ClipsReframe {
+                path: path.clone(),
+                clip_id: clip.id.clone(),
             },
             Request::ClipsReplace {
                 path: path.clone(),
