@@ -17,10 +17,6 @@ use crate::message::{
     PeaksInfo, Picture, Request, ShapeCard, Started, VersionInfo, Written,
 };
 
-/// Where the published document lives: the website (ConcatApp/website)
-/// serves each release's copy at this path.
-const ID: &str = "https://concat.standalones.org/concat-api.schema.json";
-
 /// The contract document. Its shape:
 ///
 /// - `apiVersion`, `concat`: the contract and the build that wrote it.
@@ -43,8 +39,7 @@ pub fn contract_schema() -> Value {
     let defs = generator.take_definitions(true);
     json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "$id": ID,
-        "title": "Concat API",
+        "title": "PAO API",
         "apiVersion": API_VERSION,
         "concat": env!("CARGO_PKG_VERSION"),
         "request": request,

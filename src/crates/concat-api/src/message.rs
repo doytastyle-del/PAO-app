@@ -683,7 +683,7 @@ pub struct ExportSpec {
     /// "limited" (16-235, what every player and YouTube expect) or "full"
     /// (0-255, for screen content bound for a PC player that reads the
     /// tag). Limited when absent.
-    /// https://github.com/jub0t/Concat/issues/103
+    // https://github.com/jub0t/Concat/issues/103
     #[serde(default)]
     pub color_range: Option<String>,
     /// For an HDR timeline: written as HDR, its own HLG or PQ in ten bits
@@ -837,7 +837,7 @@ pub struct VoiceItem {
 pub struct VersionInfo {
     /// [`API_VERSION`].
     pub api_version: String,
-    /// The Concat build.
+    /// The build's version.
     pub concat: String,
     /// Where this machine keeps recents, templates and models.
     pub dirs: Dirs,

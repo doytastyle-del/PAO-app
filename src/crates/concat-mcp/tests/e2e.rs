@@ -139,13 +139,16 @@ fn an_agent_edits_previews_and_exports_a_project_headless() {
     );
     let welcome = &welcome["result"];
     assert_eq!(welcome["protocolVersion"], "2025-06-18");
-    assert_eq!(welcome["serverInfo"]["name"], "concat");
+    assert_eq!(welcome["serverInfo"]["name"], "pao");
+    assert_eq!(welcome["serverInfo"]["title"], "PAO");
     assert!(welcome["capabilities"]["tools"].is_object());
+    let instructions = welcome["instructions"].as_str().expect("instructions");
+    assert!(instructions.contains("project"));
     assert!(
-        welcome["instructions"]
-            .as_str()
-            .is_some_and(|text| text.contains("project"))
+        instructions.starts_with("PAO is a video editor;"),
+        "{instructions}"
     );
+    assert!(!instructions.contains("Concat"), "{instructions}");
     agent.send(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
 
     let (_, listed) = agent.ask("tools/list", json!({}));
@@ -166,6 +169,8 @@ fn an_agent_edits_previews_and_exports_a_project_headless() {
 
     let version = agent.tool("concat_version", json!({}));
     assert_eq!(version["structuredContent"]["mcp"]["mode"], "headless");
+    assert_eq!(version["structuredContent"]["app"], "PAO");
+    assert!(version["structuredContent"]["concat"].is_string());
 
     let created = agent.tool(
         "project_create",
@@ -357,7 +362,7 @@ fn a_modern_client_discovers_and_is_told_which_versions_are_spoken() {
     );
     assert_eq!(
         result["_meta"]["io.modelcontextprotocol/serverInfo"]["name"],
-        "concat"
+        "pao"
     );
 
     let (_, listed) = agent.ask("tools/list", json!({ "_meta": meta("2026-07-28") }));

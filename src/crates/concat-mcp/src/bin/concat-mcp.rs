@@ -20,7 +20,7 @@ fn main() -> ExitCode {
     match concat_mcp::run(mode) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("concat mcp: {error}");
+            eprintln!("pao mcp: {error}");
             ExitCode::FAILURE
         }
     }

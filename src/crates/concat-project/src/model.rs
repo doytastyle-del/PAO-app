@@ -1032,8 +1032,8 @@ impl MaskShape {
 /// How a clip comes on, goes off and moves in between: an entrance, an
 /// exit and a loop, any of them. Each is applied where the clip is placed,
 /// over its keys, so the whole picture moves - a picture-in-picture slides
-/// as a card, a title pops as a title. See `concat_core::motion` for what
-/// each move does; a name the app does not know is kept and ignored.
+/// as a card, a title pops as a title. A name the app does not know is
+/// kept and ignored.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -2569,7 +2569,7 @@ pub struct TextStyle {
     /// default - is the words' own height. With a height the block is a
     /// box exactly that tall, the words centred in it, so a lower third
     /// can be a band of a fixed size whatever is written on it.
-    /// https://github.com/jub0t/Concat/issues/119
+    // https://github.com/jub0t/Concat/issues/119
     pub max_height: f64,
     /// Stretches of the words with a look of their own over the rest of
     /// this style - a word in another colour, in bold, bigger. Empty for a

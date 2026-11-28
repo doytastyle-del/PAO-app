@@ -783,7 +783,7 @@ pub enum Command {
         /// (the in-point moves, the start does not) and moves every later
         /// clip by what was cut or restored, so the trimmed clip and the
         /// one behind it stay touching. False trims the clip alone.
-        /// https://github.com/jub0t/Concat/issues/106
+        // https://github.com/jub0t/Concat/issues/106
         #[serde(default)]
         ripple: bool,
     },
@@ -913,7 +913,7 @@ pub enum Command {
         /// stays where it is, so a picture going from one lane does not
         /// pull the sound on another - the magnetic track, which is
         /// what was asked for. False leaves the hole.
-        /// https://github.com/jub0t/Concat/issues/106
+        // https://github.com/jub0t/Concat/issues/106
         #[serde(default)]
         ripple: bool,
     },

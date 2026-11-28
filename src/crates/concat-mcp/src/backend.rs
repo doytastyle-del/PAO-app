@@ -82,7 +82,7 @@ pub fn open(mode: Mode) -> Result<Box<dyn Backend>, String> {
         Mode::Auto => match Window::find() {
             Ok(window) => Ok(Box::new(window)),
             Err(why) => {
-                eprintln!("concat mcp: working headless: {why}");
+                eprintln!("pao mcp: working headless: {why}");
                 Ok(Box::new(Headless::start()?))
             }
         },
@@ -112,7 +112,7 @@ fn locate() -> Result<(SocketAddr, String), String> {
     match discovery::read(&path)? {
         Some(listing) => Ok((listing.address, listing.token)),
         None => Err(
-            "the Concat window is not serving the API: open Concat, then Settings > Automation, and turn on Scripts and apps"
+            "the PAO window is not serving the API: open PAO, then Settings > Automation, and turn on Scripts and apps"
                 .to_owned(),
         ),
     }
