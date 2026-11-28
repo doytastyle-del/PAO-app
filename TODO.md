@@ -41,6 +41,7 @@
 - Phụ đề rất dài kiểu Từng từ làm các câu trả lời `timeline_read` của Trợ lý dài theo.
 - Mẫu có sẵn, canh khung theo người, phụ đề từ giọng nói và lồng tiếng đã chạy thật qua MCP trên bản cài (kèm Whisper large-v3-turbo và giọng Piper thật); các nút trong cửa sổ và vùng an toàn chưa có người bấm thử.
 - Dừng giữa chừng: một lượt tải model đang treo mạng chỉ nhận lệnh dừng sau 30 giây chờ đọc; bước ghép cuối của việc đảo ngược clip không dừng giữa chừng được.
+- Đọc thành giọng (menu chuột phải) và Đảo ngược clip chưa có nút Huỷ riêng: chúng dừng khi đóng dự án, như các việc nền khác của cửa sổ.
 
 **Hoãn:** cập nhật lên upstream sau 0.2.12. Upstream đã thay mô hình dự án bằng `concat-doc`, nên phải chuyển live mode và Trợ lý sang mô hình mới. Việc này làm thành một đợt riêng.
 
