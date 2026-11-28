@@ -306,6 +306,7 @@ impl CaptionsPane {
                                     )
                                     .into_iter()
                                     .collect(),
+                                    runs: Vec::new(),
                                     text: run.text,
                                 }
                             })
@@ -610,6 +611,7 @@ impl CaptionsPane {
                     start: at,
                     duration: seconds,
                     effects: effects_shared_by_length(effect, &style, &text, at, seconds),
+                    runs: Vec::new(),
                     text,
                 };
                 at += seconds;
@@ -948,6 +950,7 @@ fn srt_commands(
                 start: cue.start,
                 duration,
                 effects: effects_shared_by_length(effect, &style, &text, cue.start, duration),
+                runs: Vec::new(),
                 text,
             }
         })

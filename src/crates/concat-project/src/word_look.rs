@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
 
-//! A word highlight's colours, suited to the title it lights.
+//! A word highlight's colours, suited to the title it lights, and the look
+//! of the words a caption picks out.
 //!
 //! The word highlight package lights the word being said by repainting the
 //! fill of its letters, or by laying a box behind it, in a colour the
@@ -12,6 +13,10 @@
 //! The knobs are worked out here, once for a caption as it is placed and
 //! again when its lane's look changes, so a highlight that suited white
 //! letters does not vanish into the yellow plate they are restyled onto.
+//!
+//! The words a caption picks out - a seller's "giảm giá", a price - take a
+//! colour by the same rule, kept apart as well from the one a highlight
+//! lights a word in, and are suited again with it when the look changes.
 
 use crate::model::{AppliedFilter, TextStyle};
 
@@ -56,6 +61,14 @@ const AGAINST: f64 = 0.3;
 const SPLIT: f64 = 0.425;
 const SOFT: f64 = 0.175;
 
+/// The weight from which a title's letters are heavy already: bold.
+const HEAVY: f64 = 700.0;
+
+/// The weight a picked-out word takes on lighter letters: past bold, so it
+/// stands out from semi-bold letters as it does from regular ones, and
+/// bold in a face that goes no heavier.
+const PICKED_WEIGHT: f64 = 800.0;
+
 /// A `#rrggbb` or `#rrggbbaa` colour's channels and alpha, 0..1; None for
 /// anything else, an empty string among it.
 fn rgba(hex: &str) -> Option<[f64; 4]> {
@@ -77,6 +90,11 @@ fn unpacked(packed: f64) -> [f64; 3] {
     let packed = packed as u32;
     let byte = |shift: u32| f64::from((packed >> shift) & 0xff) / 255.0;
     [byte(24), byte(16), byte(8)]
+}
+
+/// A packed colour knob as a run writes a colour: `#rrggbb`.
+fn hex(packed: f64) -> String {
+    format!("#{:06x}", packed as u32 >> 8)
 }
 
 /// How light a colour reads, as the package tells light letters from dark:
@@ -185,6 +203,64 @@ pub fn box_knobs(style: &TextStyle) -> Vec<(&'static str, f64)> {
     ]
 }
 
+/// What a word picked out of a title in `style` wears - a caption's sales
+/// words and prices: a colour of its own, apart from the letters' and, on
+/// a plate, one that reads against the plate, as a highlight's is; and a
+/// heavier weight where the letters are not bold already. With a word
+/// highlight among the title's `effects`, the colour is apart from the one
+/// it lights a word in too, so a picked-out word is told from a lit one,
+/// and reads against the box it lays behind a word.
+pub fn accent(style: &TextStyle, effects: &[AppliedFilter]) -> crate::model::RunStyle {
+    let (fill, plate) = colours(style);
+    // A colour knob of the highlight, none where it is not set.
+    let knob = |key: &str| {
+        effects
+            .iter()
+            .filter(|link| link.id == WORD_HIGHLIGHT)
+            .find_map(|link| link.params.get(key).copied())
+            .filter(|packed| *packed != 0.0)
+            .map(unpacked)
+    };
+    let (lit, backing) = (knob("color"), knob("backing"));
+    let color = first_fitting(&HIGHLIGHTS, |candidate| {
+        let apart = distance(candidate, fill) - APART;
+        let against = plate.map_or(0.0, |plate| (luma(candidate) - luma(plate)).abs() - AGAINST);
+        let unlit = lit.map_or(0.0, |lit| distance(candidate, lit) - APART);
+        let on_box = backing.map_or(0.0, |backing| {
+            (luma(candidate) - luma(backing)).abs() - AGAINST
+        });
+        apart.min(against).min(unlit).min(on_box)
+    });
+    crate::model::RunStyle {
+        color: Some(hex(color)),
+        font_weight: (style.font_weight < HEAVY).then_some(PICKED_WEIGHT),
+        ..Default::default()
+    }
+}
+
+/// The picked-out words among `runs` suited again to a title restyled
+/// from `was`, carrying `was_effects`, to `now`, carrying `now_effects`:
+/// a run still in the [`accent`] `was` gave it takes the one `now` gives;
+/// one styled by hand keeps its look. True when any changed.
+pub fn resuit_runs(
+    runs: &mut [crate::model::TextRun],
+    was: &TextStyle,
+    was_effects: &[AppliedFilter],
+    now: &TextStyle,
+    now_effects: &[AppliedFilter],
+) -> bool {
+    let (before, after) = (accent(was, was_effects), accent(now, now_effects));
+    if before == after {
+        return false;
+    }
+    let mut changed = false;
+    for run in runs.iter_mut().filter(|run| run.style == before) {
+        run.style = after.clone();
+        changed = true;
+    }
+    changed
+}
+
 /// Whether `link` is a box behind the word rather than letters repainted:
 /// no colour for the letters, and a box.
 fn is_box(link: &AppliedFilter) -> bool {
@@ -281,6 +357,78 @@ mod tests {
         );
     }
 
+    /// The colour a picked-out word wears, as channels.
+    fn picked(style: &TextStyle, effects: &[AppliedFilter]) -> [f64; 3] {
+        let color = accent(style, effects).color.expect("a colour");
+        let [r, g, b, _] = rgba(&color).expect("#rrggbb");
+        [r, g, b]
+    }
+
+    /// White letters pick their sales words out in yellow, heavier than
+    /// semi-bold; letters bold already keep their weight.
+    #[test]
+    fn white_letters_pick_words_out_in_yellow_and_heavier() {
+        let semi_bold = TextStyle {
+            font_weight: 600.0,
+            ..look("#ffffff", 0.004, "#000000", true, "")
+        };
+        let accented = accent(&semi_bold, &[]);
+        assert_eq!(accented.color.as_deref(), Some("#ffd60a"));
+        assert_eq!(accented.font_weight, Some(PICKED_WEIGHT));
+        let bold = TextStyle {
+            font_weight: 700.0,
+            ..semi_bold
+        };
+        assert_eq!(accent(&bold, &[]).font_weight, None, "bold already");
+    }
+
+    /// Dark letters on a yellow plate pick words out in a colour that reads
+    /// on the plate, never the plate's own yellow.
+    #[test]
+    fn dark_letters_on_a_yellow_plate_pick_words_out_in_a_colour_that_reads_on_it() {
+        let plated = look("#1a1a1a", 0.0, "#000000", false, "#ffd400");
+        let colour = picked(&plated, &[]);
+        assert!(
+            (luma(colour) - luma([1.0, 0.831, 0.0])).abs() >= AGAINST,
+            "{colour:?}"
+        );
+        assert!(distance(colour, [0.102, 0.102, 0.102]) >= APART);
+    }
+
+    /// On a title whose words are lit as they are said, a picked-out word
+    /// takes a colour apart from the one a lit word takes, and one that
+    /// reads on the box laid behind a word; words brought in one by one
+    /// change nothing.
+    #[test]
+    fn a_picked_out_word_stands_apart_from_what_lights_it() {
+        let white = look("#ffffff", 0.004, "#000000", true, "");
+        let lit = highlight_knobs(&white);
+        let colour = picked(&white, &[applied(lit.clone())]);
+        assert!(
+            distance(colour, unpacked(knob(&lit, "color"))) >= APART,
+            "{colour:?}"
+        );
+        assert!(
+            distance(colour, [1.0; 3]) >= APART,
+            "apart from the letters"
+        );
+
+        let boxed = box_knobs(&white);
+        let colour = picked(&white, &[applied(boxed.clone())]);
+        assert!(
+            (luma(colour) - luma(unpacked(knob(&boxed, "backing")))).abs() >= AGAINST,
+            "{colour:?}"
+        );
+
+        let revealed = AppliedFilter {
+            id: WORD_REVEAL.to_owned(),
+            params: [("fade".to_owned(), 25.0)].into(),
+            enabled: true,
+            keys: Default::default(),
+        };
+        assert_eq!(accent(&white, &[revealed]), accent(&white, &[]));
+    }
+
     /// A box behind white words on a red plate is not red.
     #[test]
     fn a_box_on_a_red_plate_is_not_red() {
@@ -348,5 +496,45 @@ mod tests {
             &look("#ffffff", 0.0, "#000000", true, "#ff2d55")
         ));
         assert_ne!(boxed[0].params["backing"], RED, "not the plate's own red");
+    }
+
+    /// Words picked out in the accent a look gave them take the new look's
+    /// when the title is restyled, apart from the highlight suited to it
+    /// too; a word styled by hand keeps its look.
+    #[test]
+    fn a_restyled_title_suits_its_picked_out_words_unless_styled_by_hand() {
+        use crate::model::{RunStyle, TextRun};
+        let white = look("#ffffff", 0.004, "#000000", true, "");
+        let plated = look("#1a1a1a", 0.0, "#000000", false, "#ffd400");
+        let was_effects = vec![applied(highlight_knobs(&white))];
+        let mut now_effects = was_effects.clone();
+        assert!(resuit(&mut now_effects, &white, &plated));
+        let by_hand = RunStyle {
+            color: Some("#ff0000".to_owned()),
+            ..RunStyle::default()
+        };
+        let run = |start: usize, style: RunStyle| TextRun {
+            start,
+            end: start + 4,
+            style,
+        };
+        let mut runs = vec![
+            run(0, accent(&white, &was_effects)),
+            run(10, by_hand.clone()),
+        ];
+        assert!(resuit_runs(
+            &mut runs,
+            &white,
+            &was_effects,
+            &plated,
+            &now_effects
+        ));
+        assert_eq!(runs[0].style, accent(&plated, &now_effects));
+        assert_ne!(runs[0].style, accent(&white, &was_effects));
+        assert_eq!(runs[1].style, by_hand, "styled by hand");
+        assert!(
+            !resuit_runs(&mut runs, &plated, &now_effects, &plated, &now_effects),
+            "the same look: nothing to suit"
+        );
     }
 }

@@ -29,6 +29,10 @@ concat-sched.workspace = true
 concat-effects.workspace = true
 # Titles become pictures here; see titles.rs.
 concat-text.workspace = true
+# A caption's letters composed, so a sales word typed as a base and its
+# marks is found as the word it is; see captions.rs. The speech crate's
+# own, with the same features, so nothing is built twice.
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 # The cutout models and their masks; `infer` because the host is what
 # runs them, and ureq because the host is what fetches them.
 concat-vision = { workspace = true, features = ["infer"] }

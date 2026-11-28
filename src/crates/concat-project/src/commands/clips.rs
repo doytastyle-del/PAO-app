@@ -215,7 +215,20 @@ pub(super) fn apply(
                     duration,
                 );
                 clip.offset_y = look.offset_y.clamp(-MAX_OFFSET, MAX_OFFSET);
-                clip.text = Some(look.style_for(words, Vec::new()));
+                // The cue's runs count characters of its text, and the
+                // title's words are that text trimmed.
+                let lead = cue.text.chars().take_while(|ch| ch.is_whitespace()).count();
+                let runs = cue
+                    .runs
+                    .iter()
+                    .cloned()
+                    .map(|mut run| {
+                        run.start = run.start.saturating_sub(lead);
+                        run.end = run.end.saturating_sub(lead);
+                        run
+                    })
+                    .collect();
+                clip.text = Some(look.style_for(words, runs));
                 if !cue.effects.is_empty() {
                     clip.video_effects = cue.effects.clone();
                     for link in &mut clip.video_effects {
@@ -253,18 +266,28 @@ pub(super) fn apply(
                     if clip.track_id != track_id || clip.kind != ClipKind::Text {
                         continue;
                     }
-                    let (words, runs) = clip
+                    let (words, mut runs) = clip
                         .text
                         .as_ref()
                         .map(|text| (text.content.clone(), text.runs.clone()))
                         .unwrap_or_default();
-                    let style = look.style_for(&words, runs);
                     // A word highlight in the colours the old look gave it
                     // takes the new look's, so it does not vanish into it.
                     let mut effects = clip.video_effects.clone();
                     let resuited = was.as_ref().is_some_and(|was| {
                         crate::word_look::resuit(&mut effects, &was.style, &look.style)
                     });
+                    // So do words picked out in the old look's accent.
+                    if let Some(was) = &was {
+                        crate::word_look::resuit_runs(
+                            &mut runs,
+                            &was.style,
+                            &clip.video_effects,
+                            &look.style,
+                            &effects,
+                        );
+                    }
+                    let style = look.style_for(&words, runs);
                     if clip.text.as_ref() != Some(&style) || clip.offset_y != offset_y || resuited {
                         let clip = Arc::make_mut(clip);
                         clip.text = Some(style);

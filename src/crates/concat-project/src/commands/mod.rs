@@ -1286,6 +1286,12 @@ impl Command {
                         .any(|key| bad([key.at, key.value]) || bad(key.ease.0))
             })
         }
+        fn bad_runs(runs: &[crate::model::TextRun]) -> bool {
+            let numbers = runs
+                .iter()
+                .flat_map(|run| [run.style.font_weight, run.style.font_scale]);
+            bad(numbers.flatten())
+        }
         match self {
             Command::Batch { commands } => commands.iter().any(Command::has_non_finite),
             Command::AddMedia { item }
@@ -1435,9 +1441,9 @@ impl Command {
                 cover: Some(Cover::Frame { time }),
             } => bad([*time]),
             Command::PlaceCaptions { look, cues, .. } => {
-                cues.iter()
-                    .any(|cue| bad([cue.start, cue.duration]) || bad_chain(&cue.effects))
-                    || bad_look(look)
+                cues.iter().any(|cue| {
+                    bad([cue.start, cue.duration]) || bad_chain(&cue.effects) || bad_runs(&cue.runs)
+                }) || bad_look(look)
             }
             Command::SetCaptionLook {
                 look: Some(look), ..
