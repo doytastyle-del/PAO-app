@@ -624,6 +624,22 @@ impl CaptionsPane {
         studio.notify(&tf("captions.addedCaptions", &[&count]), false);
     }
 
+    /// The project closed: a run still waiting was dropped with it; one
+    /// under way is told to stop - in its worker by ending the worker - so
+    /// it does not hear on for minutes, holding a worker and the shared
+    /// transcriber, for a result dropped as the project's anyway.
+    pub(crate) fn project_closed(&mut self, transcriber: &concat_speech::transcribe::Transcriber) {
+        if self.running {
+            self.stop.store(true, Ordering::Release);
+            if self.apart.load(Ordering::Acquire) {
+                transcriber.cancel_worker();
+            }
+        }
+        self.running = false;
+        self.pace = Pace::default();
+        self.subject = None;
+    }
+
     /// The sheet's clip through the transcriber on a worker, reporting into
     /// the sheet as it goes.
     fn run_sound(&mut self, studio: &mut Studio) {
