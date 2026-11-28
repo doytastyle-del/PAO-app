@@ -1095,6 +1095,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         }
         state.speech_from_dock();
         state.assistant_from_dock();
+        state.library_from_dock();
         state.remember_layout_soon();
     }));
     editor.on_dock_dropped(on_dock!(|state, from: i32, onto: i32, side: DockSide| {
@@ -1145,6 +1146,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         state.dock.remove_leaf(&path);
         state.speech_from_dock();
         state.assistant_from_dock();
+        state.library_from_dock();
         state.remember_layout_soon();
     }));
     editor.on_divider_pressed(on_dock!(|state, index: i32| {
@@ -2940,15 +2942,8 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                         "preview-full" => {
                             if !state.on_start {
                                 state.preview_full = !state.preview_full;
-                                // The library goes with the other panes
-                                // without a word for the page it showed:
-                                // nothing shows Captions or Audio until a
-                                // library comes back on its page and says
-                                // so (MediaPane's `init`).
-                                if state.preview_full {
-                                    state.captions.shown = false;
-                                    state.sounds.shown = false;
-                                }
+                                // The library goes with the other panes.
+                                state.library_from_dock();
                                 log::info!(
                                     "preview: full screen {}",
                                     if state.preview_full { "on" } else { "off" }

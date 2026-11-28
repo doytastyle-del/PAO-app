@@ -531,7 +531,16 @@ export component AssistantPane inherits Pane {
                 selection-foreground-color: Theme.on-accent;
 
                 property <int> asked: Assistant.data.focus;
-                changed asked => { self.focus(); }
+                // A draft kept from before - the pane built again, the
+                // assistant opened again - takes the keyboard with the
+                // caret at its end, where the next words go; a field the
+                // person is already in keeps the caret where they put it.
+                changed asked => {
+                    if (!self.has-focus) {
+                        self.set-selection-offsets(1000000000, 1000000000);
+                    }
+                    self.focus();
+                }
 
                 key-pressed(event) => {
                     if (event.text == Key.Return && !event.modifiers.shift) {

@@ -92,6 +92,10 @@ export global Editor {
     /// see MediaPane's `last-page`. Each library on screen keeps its own
     /// page all the same. The window's own: Rust neither reads nor sets it.
     in-out property <int> library-page;
+    // A jump to Media made while no library is on screen - the full-screen
+    // preview, the compact dock - is kept for the next one, which opens on
+    // Media; a library on screen turns there by its own `jump-token`.
+    changed media-jump-token => { self.library-page = 0; }
 
     callback import-media();
     callback media-filter-changed(filter: MediaFilter);

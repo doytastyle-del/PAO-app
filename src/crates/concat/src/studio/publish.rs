@@ -188,6 +188,19 @@ impl Studio {
             } else {
                 self.assistant_to_dock();
             }
+            self.library_from_dock();
+        }
+    }
+
+    /// After the library may have left the screen - the full-screen
+    /// preview, the compact dock, its seat taken away or given to another
+    /// panel - which it does without a word for the page it showed: while
+    /// none is on screen, nothing shows Captions or Audio, until a library
+    /// comes back on its page and says so (MediaPane's `init`).
+    pub(crate) fn library_from_dock(&mut self) {
+        if self.preview_full() || !self.dock.contains(crate::ui::PaneKind::Media) {
+            self.captions.shown = false;
+            self.sounds.shown = false;
         }
     }
 
