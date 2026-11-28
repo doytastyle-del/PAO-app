@@ -561,6 +561,30 @@ mod tests {
         );
     }
 
+    /// A sales label is set in capitals, so whatever a seller types into
+    /// one comes out as a label too, and its card, which draws the sample
+    /// as written, shows capitals as well.
+    #[test]
+    fn the_sales_labels_are_set_in_capitals() {
+        let mut wrong = Vec::new();
+        for label in builtin()
+            .iter()
+            .filter(|preset| preset.shelf() == Shelf::SalesLabels)
+        {
+            let case = label.style.text_case;
+            if case != concat_project::model::TextCase::Upper
+                || label.sample != label.sample.to_uppercase()
+            {
+                wrong.push(format!("{}: {case:?}, sample {:?}", label.id, label.sample));
+            }
+        }
+        assert!(
+            wrong.is_empty(),
+            "labels not in capitals:\n{}",
+            wrong.join("\n")
+        );
+    }
+
     /// A preset file asks for the Sales labels shelf with `salesLabel =
     /// true`, whatever its writing; without it, a preset is on its
     /// writing's shelf.
