@@ -373,9 +373,6 @@ pub struct Api {
     speech: Arc<concat_speech::Speech>,
     /// The one-at-a-time slot reversed copies are written through.
     reversers: Arc<concat_host::Reversers>,
-    /// Each running reverse's own stop flag, by job, once the slot has
-    /// handed it one; `None` for a job cancelled before it began.
-    reverse_stops: ReverseStops,
     /// What finished readings left to land in sessions of this API's own;
     /// see [`Api::land`].
     landings: Landings,
@@ -403,9 +400,10 @@ impl Stopper {
     }
 
     /// Asks every job this API started to stop at its next frame - its
-    /// own and no other, even where the export slot is shared with a
-    /// window. Each then ends with [`ErrorCode::Cancelled`]. How many
-    /// were running.
+    /// own and no other, even where the slot it runs in is shared with a
+    /// window: an export's, a reverse's, a model download's. Each then
+    /// ends with [`ErrorCode::Cancelled`], and lets its slot go for the
+    /// window's own. How many were running.
     pub fn cancel_all(&self) -> usize {
         let running = self.book.cancel_all();
         if running > 0 {
@@ -453,7 +451,6 @@ impl Api {
             hearing: DefaultHearing::default(),
             speech: Arc::new(concat_speech::Speech::new()),
             reversers: Arc::new(concat_host::Reversers::new()),
-            reverse_stops: ReverseStops::default(),
             landings: Landings::default(),
             window: None,
             live_only: false,
@@ -1746,19 +1743,12 @@ impl Api {
     }
 
     /// Starts `work` on the scheduler's background lane as job `started`,
-    /// its outcome the event `work` hands back.
-    fn background(
-        &mut self,
-        started: Started,
-        label: &'static str,
-        work: impl FnOnce() -> Event + Send + 'static,
-    ) -> Result<Started, ApiError> {
-        self.background_stopping(started, label, Arc::default(), move |_| work())
-    }
-
-    /// [`Api::background`], the job stopped by `stop`: the flag `work`
-    /// looks at, which a cancel of this job and [`Stopper::cancel_all`] -
-    /// a server stopping - raise.
+    /// its outcome the event `work` hands back, the job stopped by `stop`:
+    /// the flag `work` looks at, which a cancel of this job and
+    /// [`Stopper::cancel_all`] - a server stopping - raise. Where `work`
+    /// runs in a slot, it begins its run on `stop`
+    /// ([`concat_host::SingleFlight::begin_with`]): a flag the slot made
+    /// itself is one nothing here raises.
     fn background_stopped_by(
         &mut self,
         started: Started,
@@ -1769,11 +1759,11 @@ impl Api {
         self.background_stopping(started, label, stop, move |_| work())
     }
 
-    /// [`Api::background`], with `cancel` for the job's stop flag - raised
-    /// by [`Request::SpeechCancel`] for a reading and by
-    /// [`Stopper::cancel_all`] - and `work` handed it: what a job of
-    /// several steps looks at between them. A flag a slot handed the job
-    /// for its own run (a held voice's) stops the step inside it as well.
+    /// [`Api::background_stopped_by`], with `work` handed the job's stop
+    /// flag `cancel` - raised by [`Request::SpeechCancel`] for a reading
+    /// and by [`Stopper::cancel_all`] - to look at between the steps of a
+    /// job of several. A flag a slot handed the job for its own run (a held
+    /// voice's) stops the step inside it as well.
     fn background_stopping(
         &mut self,
         started: Started,
@@ -1801,7 +1791,10 @@ impl Api {
         Ok(started)
     }
 
-    /// [`Request::ModelsDownload`].
+    /// [`Request::ModelsDownload`]. The download is stopped by its job's
+    /// own flag, so a server stopping ends it - as cancelled, its slot free
+    /// for a download in the window's Settings - and never one of the
+    /// window's sharing the slot.
     fn download_model(&mut self, kind: &str, id: String) -> Result<Started, ApiError> {
         self.the_app_s("speech models are downloaded in Settings")?;
         let speech = match kind {
@@ -1823,7 +1816,8 @@ impl Api {
         let events = Arc::clone(&self.events);
         let transcriber = Arc::clone(&self.transcriber);
         let reader = Arc::clone(&self.speech);
-        self.background(started, "model download", move || {
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.background_stopped_by(started, "model download", Arc::clone(&stop), move || {
             let progress = {
                 let (job, events) = (job.clone(), Arc::clone(&events));
                 move |step: concat_speech::DownloadProgress| {
@@ -1837,9 +1831,9 @@ impl Api {
                 }
             };
             let outcome = if speech {
-                reader.download_model(&dirs, &id, progress)
+                reader.download_model_stopped_by(&dirs, &id, stop, progress)
             } else {
-                transcriber.download_model(&dirs, &id, progress)
+                transcriber.download_model_stopped_by(&dirs, &id, stop, progress)
             };
             match outcome {
                 Ok(()) => Event::ModelsDone { job, id },
@@ -2495,7 +2489,10 @@ impl Api {
 
     /// [`Request::ClipsReverse`]: the span the clip shows of its file -
     /// its in-point, and its length at its rate - written backwards on the
-    /// scheduler's background lane, as the window's Reverse does.
+    /// scheduler's background lane, as the window's Reverse does. The run
+    /// is stopped by its job's own flag, so a cancel of the job and a
+    /// server stopping end it, and never a reverse of the window's sharing
+    /// the slot.
     fn reverse(&mut self, path: &str, clip_id: &str) -> Result<Started, ApiError> {
         use concat_project::model::ClipKind;
         if self.reversers.is_busy() {
@@ -2548,9 +2545,8 @@ impl Api {
         let clip_id = clip_id.to_owned();
         let events = Arc::clone(&self.events);
         let reversers = Arc::clone(&self.reversers);
-        let stops = Arc::clone(&self.reverse_stops);
-        lock_stops(&stops).remove(&job);
-        self.background(started, "reverse", move || {
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.background_stopped_by(started, "reverse", Arc::clone(&stop), move || {
             let mut last = -1.0f32;
             let mut progress = |fraction: f32| {
                 if fraction - last >= 0.01 {
@@ -2563,18 +2559,7 @@ impl Api {
                     });
                 }
             };
-            // The slot's stop flag for this run, kept where a cancel finds
-            // it; a cancel that came first is carried out at once.
-            let mut started = |stop: Arc<std::sync::atomic::AtomicBool>| {
-                let mut stops = lock_stops(&stops);
-                if stops.get(&job).is_some_and(Option::is_none) {
-                    stop.store(true, std::sync::atomic::Ordering::Relaxed);
-                }
-                stops.insert(job.clone(), Some(stop));
-            };
-            let reversed = reversers.reverse_with(&request, &mut progress, &mut started);
-            lock_stops(&stops).remove(&job);
-            match reversed {
+            match reversers.reverse_stopped_by(&request, &mut progress, stop) {
                 Ok(file) => Event::ReverseDone {
                     job,
                     path: project_path,
@@ -2635,19 +2620,13 @@ impl Api {
         )
     }
 
-    /// [`Request::ReverseCancel`]: the job's own stop flag, which the slot
-    /// handed it as it began, so a reverse of the window's sharing the slot
-    /// is never the one stopped. A job that has not begun yet is told as it
-    /// does.
+    /// [`Request::ReverseCancel`]: the job's own stop flag, which the
+    /// reverse holds the slot on, so a reverse of the window's sharing the
+    /// slot is never the one stopped. A job still waiting its turn ends as
+    /// it begins, with nothing written.
     fn cancel_reverse(&mut self, job: &str) -> Result<(), ApiError> {
         self.no_such_job(job, "reverse")?;
-        let mut stops = lock_stops(&self.reverse_stops);
-        match stops.get(job) {
-            Some(Some(stop)) => stop.store(true, std::sync::atomic::Ordering::Relaxed),
-            _ => {
-                stops.insert(job.to_owned(), None);
-            }
-        }
+        self.book.cancel(job);
         Ok(())
     }
 
@@ -2893,17 +2872,6 @@ impl Jobs {
         }
         self.kinds.clear();
     }
-}
-
-/// [`Api::reverse_stops`].
-type ReverseStops = Arc<Mutex<HashMap<String, Option<Arc<std::sync::atomic::AtomicBool>>>>>;
-
-fn lock_stops(
-    stops: &ReverseStops,
-) -> std::sync::MutexGuard<'_, HashMap<String, Option<Arc<std::sync::atomic::AtomicBool>>>> {
-    stops
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// What a cancelled reading says.
@@ -4585,6 +4553,188 @@ mod tests {
         go.send(()).expect("reads on");
         api.finish();
         assert_eq!(ended(&mut api, &second), JobState::Cancelled);
+    }
+
+    /// A reverse of this API's ends when its job is cancelled, or when the
+    /// server around it stops - as the window's Automation server does when
+    /// it restarts - wherever it had got to: here, about to write. Each
+    /// ends as cancelled, not written to its end, with nothing of it left
+    /// in the cache, and the slot it shares with the window is free at once
+    /// for the window's own Reverse.
+    #[test]
+    fn a_reverse_ends_when_its_job_is_cancelled_or_its_server_stops() {
+        let scratch = tempfile::tempdir().expect("scratch");
+        let dirs = AppDirs {
+            config: scratch.path().join("config"),
+            data: scratch.path().join("data"),
+        };
+        // Each reverse waits as it begins to write, until the test has
+        // stopped it.
+        let (writing, written) = std::sync::mpsc::channel::<String>();
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let wait = Mutex::new(wait);
+        let patience = std::time::Duration::from_secs(60);
+        let mut api = Api::with_dirs(
+            dirs,
+            Arc::new(move |event| {
+                if let Event::ReverseProgress { job, fraction, .. } = &event
+                    && *fraction <= 0.0
+                {
+                    let _ = writing.send(job.clone());
+                    let _ = wait.lock().expect("the wait").recv_timeout(patience);
+                }
+            }),
+        );
+        // The window's slot, shared as the window shares it.
+        let windows = Arc::new(concat_host::Reversers::new());
+        api.share_reversers(Arc::clone(&windows));
+        let path = project(&mut api, &scratch, "Backwards");
+        let take = scratch.path().join("take.wav");
+        let mut sound = still(&take.to_string_lossy());
+        sound.kind = MediaKind::Audio;
+        sound.duration = Some(silence(&take, 1.0));
+        sound.has_audio = true;
+        let added = view(ok(api.dispatch(Request::EditApply {
+            path: path.clone(),
+            command: Box::new(Command::AddMedia { item: sound }),
+        })));
+        let placed = view(ok(api.dispatch(Request::EditApply {
+            path: path.clone(),
+            command: Box::new(Command::AddClipAtFirstFree {
+                media_id: added.created_id.expect("minted"),
+                start: 0.0,
+            }),
+        })));
+        let clip_id = placed.project.active().clips[0].id.clone();
+        let reverse = |api: &mut Api| match ok(api.dispatch(Request::ClipsReverse {
+            path: path.clone(),
+            clip_id: clip_id.clone(),
+        })) {
+            Reply::Started(started) => started.job,
+            _ => panic!("not a job"),
+        };
+        let ended = |api: &mut Api, job: &str| match ok(api.dispatch(Request::ExportStatus {
+            job: job.to_owned(),
+        })) {
+            Reply::Job(status) => (status.state, status.error.map(|error| error.code)),
+            _ => panic!("not a job's status"),
+        };
+        let cancelled = (JobState::Cancelled, Some(ErrorCode::Cancelled));
+        // The copy and every partial of it are named for the reverse.
+        let cache = Path::new(&path).join("cache");
+        let left = || -> Vec<String> {
+            std::fs::read_dir(&cache)
+                .map(|dir| {
+                    dir.flatten()
+                        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                        .filter(|name| name.starts_with("reverse-"))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+
+        let first = reverse(&mut api);
+        assert_eq!(
+            written.recv_timeout(patience).as_deref(),
+            Ok(first.as_str())
+        );
+        ok(api.dispatch(Request::ReverseCancel { job: first.clone() }));
+        go.send(()).expect("writes on");
+        api.finish();
+        assert_eq!(ended(&mut api, &first), cancelled);
+        assert!(!windows.is_busy(), "the window may reverse at once");
+        assert!(left().is_empty(), "{:?}", left());
+
+        let second = reverse(&mut api);
+        assert_eq!(
+            written.recv_timeout(patience).as_deref(),
+            Ok(second.as_str())
+        );
+        assert_eq!(api.stopper().cancel_all(), 1);
+        go.send(()).expect("writes on");
+        api.finish();
+        assert_eq!(ended(&mut api, &second), cancelled);
+        assert!(!windows.is_busy(), "the window may reverse at once");
+        assert!(left().is_empty(), "{:?}", left());
+    }
+
+    /// A model download of this API's ends when the server around it
+    /// stops, wherever it had got to: here, taking in a copy the person
+    /// chose, so nothing is asked of the network. It ends as cancelled,
+    /// leaves nothing that could be taken for the model, and lets go of
+    /// the slot it shares with the window, whose Settings may download at
+    /// once.
+    #[test]
+    fn a_model_download_ends_when_its_server_stops() {
+        let scratch = tempfile::tempdir().expect("scratch");
+        let dirs = AppDirs {
+            config: scratch.path().join("config"),
+            data: scratch.path().join("data"),
+        };
+        // The download waits as it counts its first bytes, until the test
+        // has stopped it.
+        let (fetching, fetched) = std::sync::mpsc::channel::<String>();
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let wait = Mutex::new(wait);
+        let patience = std::time::Duration::from_secs(60);
+        let mut api = Api::with_dirs(
+            dirs.clone(),
+            Arc::new(move |event| {
+                if let Event::ModelsProgress {
+                    job, received: 0, ..
+                } = &event
+                {
+                    let _ = fetching.send(job.clone());
+                    let _ = wait.lock().expect("the wait").recv_timeout(patience);
+                }
+            }),
+        );
+        // The window's transcriber, shared as the window shares it.
+        let windows = Arc::new(concat_speech::Transcriber::new());
+        api.share_transcriber(Arc::clone(&windows));
+        let model = "tiny.en";
+        let (file, _) = concat_speech::Transcriber::model_sources(model).expect("a known model");
+        // A copy of the model's file as the person hands one over, which
+        // a download takes in before it asks any host.
+        let choose = |name: &str| {
+            let chosen = scratch.path().join(name);
+            std::fs::write(&chosen, vec![0u8; 3 << 20]).expect("a chosen file");
+            concat_host::models::supply(&file, chosen);
+        };
+        choose("chosen.bin");
+        let job = match ok(api.dispatch(Request::ModelsDownload {
+            kind: "transcriber".to_owned(),
+            id: model.to_owned(),
+        })) {
+            Reply::Started(started) => started.job,
+            _ => panic!("not a job"),
+        };
+        assert_eq!(fetched.recv_timeout(patience).as_deref(), Ok(job.as_str()));
+        assert_eq!(api.stopper().cancel_all(), 1);
+        go.send(()).expect("copies on");
+        api.finish();
+        let status = match ok(api.dispatch(Request::ExportStatus { job })) {
+            Reply::Job(status) => status,
+            _ => panic!("not a job's status"),
+        };
+        assert_eq!(status.state, JobState::Cancelled);
+        assert_eq!(
+            status.error.map(|error| error.code),
+            Some(ErrorCode::Cancelled)
+        );
+        let left: Vec<_> = std::fs::read_dir(dirs.data.join("whisper-models"))
+            .expect("the models folder")
+            .flatten()
+            .map(|entry| entry.file_name())
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
+        // The window's Settings may download now: what refuses its copy is
+        // the copy, not a download still holding the slot.
+        choose("another.bin");
+        let refused = windows
+            .download_model(&dirs, model, |_| {})
+            .expect_err("not the model");
+        assert!(refused.to_string().contains("sha256"), "{refused}");
     }
 
     /// A reading's parameters are its words and where they go; the voice,
