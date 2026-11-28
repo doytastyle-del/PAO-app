@@ -43,6 +43,11 @@ pub struct Resume {
     /// reads. With the same key, size, rate and settings, the parts
     /// already written are the parts this export would write.
     pub key: String,
+    /// What builds before this one called the same edit, where their key
+    /// was worked out otherwise: parts one of them kept under such a key
+    /// are this export's all the same, taken up and kept under `key` from
+    /// then on. Empty where the key has always been what it is.
+    pub former: Vec<String>,
     /// Frames a part. None: thirty seconds' worth, and an export under two
     /// minutes written whole.
     pub part_frames: Option<i64>,
@@ -133,11 +138,48 @@ pub(crate) struct Plan {
     /// Everything about the export but its encoder's settings, which a pass
     /// may change (see `again_in_software`); [`Split::start`] adds them.
     pub(crate) identity: String,
+    /// The same under each of the resume's former keys (see
+    /// [`Resume::former`]).
+    pub(crate) former: Vec<String>,
     pub(crate) stop_after: Option<usize>,
 }
 
 /// The manifest's file in a parts folder.
 const MANIFEST: &str = "manifest";
+
+/// What a manifest is for: the export's `identity` and the `settings` a
+/// pass encodes with.
+fn fingerprint(identity: &str, settings: &str) -> String {
+    digest(&format!("{identity}\n{settings}"))
+}
+
+/// How many of the plan's parts are finished and this export's, for a
+/// pass encoding with `settings` under the fingerprint `own`: those the
+/// folder's manifest says are, under `own`, or else under the fingerprint
+/// the export had by a former key - kept by an earlier build that called
+/// the same edit otherwise - which are then noted under `own`, so they
+/// stay this export's however its former keys are worked out from then on.
+fn kept(plan: &Plan, own: &str, settings: &str) -> usize {
+    let count = plan.ranges.len();
+    let done = finished(&plan.folder, plan.container, own, count);
+    if done > 0 {
+        return done;
+    }
+    for identity in &plan.former {
+        let former = fingerprint(identity, settings);
+        let done = finished(&plan.folder, plan.container, &former, count);
+        if done > 0 {
+            log::info!("export: the parts an earlier build kept for this export count as its own");
+            if let Err(error) = record(&plan.folder, own, done) {
+                log::warn!(
+                    "export: could not note the earlier build's parts as this one's: {error}"
+                );
+            }
+            return done;
+        }
+    }
+    0
+}
 
 /// The parts a folder says are finished for `fingerprint`, in order from
 /// the first: only an unbroken run counts, since parts are written in
@@ -253,13 +295,8 @@ impl Split {
         match plan.filter(|plan| plan.ranges.len() > 1) {
             None => split.files = vec![(destination.to_path_buf(), 0..total)],
             Some(plan) => {
-                let fingerprint = digest(&format!("{}\n{settings}", plan.identity));
-                let done = finished(
-                    &plan.folder,
-                    plan.container,
-                    &fingerprint,
-                    plan.ranges.len(),
-                );
+                let fingerprint = fingerprint(&plan.identity, settings);
+                let done = kept(plan, &fingerprint, settings);
                 if done == 0 {
                     // Not this export's, or nothing of it kept: started
                     // afresh, so an old export's parts are not left behind.
@@ -511,6 +548,43 @@ mod tests {
         assert!(former.is_dir(), "left beside this build's folder");
         assert_eq!(finished(&folder, "mp4", "this", 3), 1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Parts an earlier build kept under a former key are this export's,
+    /// and are noted under its own fingerprint at once, so they stay its
+    /// own however the former key is worked out after; parts under a key
+    /// that is neither, or for another pass's settings, are not taken up.
+    #[test]
+    fn parts_kept_under_a_former_key_are_taken_up_and_kept_under_this_one() {
+        let folder = std::env::temp_dir().join(format!("concat-parts-key-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).expect("a folder");
+        for index in 0..2 {
+            std::fs::write(folder.join(part_name(index, "mp4")), b"x").expect("a part");
+        }
+        record(&folder, &fingerprint("before", "x264"), 2).expect("a manifest");
+        let plan = |former: &[&str]| Plan {
+            folder: folder.clone(),
+            container: "mp4",
+            ranges: vec![0..10, 10..20, 20..25],
+            identity: "now".to_owned(),
+            former: former.iter().map(|key| (*key).to_owned()).collect(),
+            stop_after: None,
+        };
+        let own = fingerprint("now", "x264");
+        assert_eq!(kept(&plan(&["other"]), &own, "x264"), 0);
+        let software = fingerprint("now", "openh264");
+        assert_eq!(kept(&plan(&["before"]), &software, "openh264"), 0);
+        assert_eq!(finished(&folder, "mp4", &own, 3), 0, "nothing noted yet");
+
+        assert_eq!(kept(&plan(&["other", "before"]), &own, "x264"), 2);
+        assert_eq!(
+            finished(&folder, "mp4", &own, 3),
+            2,
+            "noted as this export's"
+        );
+        assert_eq!(kept(&plan(&[]), &own, "x264"), 2);
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]

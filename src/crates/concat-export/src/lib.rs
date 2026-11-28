@@ -1181,22 +1181,29 @@ pub fn render_on(
     let silent = directory.join(format!(".{stem}.pao-video.{container}"));
     // Written in parts when whoever flattened the edit can say what it
     // is, so an export that stops is taken up where it stopped.
-    let plan = request.resume.as_ref().map(|resume| parts::Plan {
-        folder: parts::folder_for(&output),
-        container,
-        ranges: parts::ranges(total_frames, rate, resume.part_frames),
-        identity: format!(
-            "{}\n{}x{} {}/{} {:?} {} {total_frames}\n{}",
-            resume.key,
-            request.width,
-            request.height,
-            request.rate_num,
-            request.rate_den,
-            request.canvas,
-            request.effect_time_offset,
-            env!("CARGO_PKG_VERSION"),
-        ),
-        stop_after: resume.stop_after,
+    let plan = request.resume.as_ref().map(|resume| {
+        // The export under the key the edit goes by: the edit, the size,
+        // the rate, the canvas and the build.
+        let identity = |key: &str| {
+            format!(
+                "{key}\n{}x{} {}/{} {:?} {} {total_frames}\n{}",
+                request.width,
+                request.height,
+                request.rate_num,
+                request.rate_den,
+                request.canvas,
+                request.effect_time_offset,
+                env!("CARGO_PKG_VERSION"),
+            )
+        };
+        parts::Plan {
+            folder: parts::folder_for(&output),
+            container,
+            ranges: parts::ranges(total_frames, rate, resume.part_frames),
+            identity: identity(&resume.key),
+            former: resume.former.iter().map(|key| identity(key)).collect(),
+            stop_after: resume.stop_after,
+        }
     });
     let mixed = directory.join(format!(".{stem}.pao-audio.{sound_container}"));
     let muxed = directory.join(format!(".{stem}.pao-muxed.{container}"));
