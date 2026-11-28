@@ -304,6 +304,33 @@ impl Studio {
         best
     }
 
+    /// Where a scrub asked for `time` lands: on the timeline's start, a
+    /// clip's edge, a shown beat or a key of the selected clip when one is
+    /// within eight pixels, and at `time` when none is or the toolbar's
+    /// playhead snap is off. Not the playhead itself, which [`Self::snapped`]
+    /// also pulls towards: a playhead that snapped to where it is would
+    /// never leave. Nor on a phone's lanes, which slide under a playhead
+    /// held at their middle - a pull there would jerk the whole cut.
+    pub fn playhead_snapped(&self, time: f32) -> f32 {
+        if !self.prefs.playhead_snaps() || self.lanes.centred {
+            return time;
+        }
+        let edges = self
+            .timeline()
+            .clips
+            .iter()
+            .flat_map(|clip| [clip.start as f32, (clip.start + clip.duration) as f32]);
+        let beats = self.timeline_beats().into_iter().map(|beat| beat as f32);
+        pulled(
+            time,
+            8.0 * self.lanes.seconds_per_pixel,
+            std::iter::once(0.0)
+                .chain(edges)
+                .chain(beats)
+                .chain(self.key_marks()),
+        )
+    }
+
     pub fn snapped(&self, time: f32, threshold: f32, exclude: &str) -> f32 {
         if !self.lanes.snap {
             return time;
@@ -812,9 +839,38 @@ fn nothing_to(what: &str) -> String {
     )
 }
 
+/// The nearest of `targets` to `time` that is closer than `threshold`, or
+/// `time` itself when none is.
+fn pulled(time: f32, threshold: f32, targets: impl IntoIterator<Item = f32>) -> f32 {
+    let mut best = time;
+    let mut best_distance = threshold;
+    for target in targets {
+        let distance = (target - time).abs();
+        if distance < best_distance {
+            best = target;
+            best_distance = distance;
+        }
+    }
+    best
+}
+
 #[cfg(test)]
 mod tests {
     use concat_project::CommandError;
+
+    /// A scrubbed playhead lands on the nearest target inside the pull, and
+    /// where it was asked to go when none is that near.
+    #[test]
+    fn a_scrub_is_pulled_to_the_nearest_edge_in_reach() {
+        // Every number here is exact in binary, the edge of the pull too.
+        let edges = [0.0, 2.0, 2.5, 5.0];
+        assert_eq!(super::pulled(2.125, 0.25, edges), 2.0);
+        assert_eq!(super::pulled(2.375, 0.25, edges), 2.5);
+        assert_eq!(super::pulled(3.5, 0.25, edges), 3.5);
+        // On the edge of the pull is outside it.
+        assert_eq!(super::pulled(4.75, 0.25, edges), 4.75);
+        assert_eq!(super::pulled(1.0, 0.25, []), 1.0);
+    }
 
     /// The refusals a person can run into, every one of them, read in a
     /// Vietnamese window's words, where they were English whatever the
