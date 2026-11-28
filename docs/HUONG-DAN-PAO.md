@@ -1,0 +1,52 @@
+# Hướng dẫn dùng PAO
+
+PAO là bản Concat tiếng Việt, dành cho người làm video ngắn TikTok, Reels và Shorts để bán hàng. Tài liệu này chỉ nói những gì PAO thêm hoặc khác Concat. Phần còn lại, như cắt ghép, hiệu ứng hay xuất video, dùng như Concat.
+
+## Trợ lý Claude trong app
+
+Bấm ⌘J để mở khung chat. Trợ lý chạy bằng Claude Code trên máy, dùng gói Claude anh đang có, không cần API key. Trợ lý sửa thẳng dự án đang mở. Mỗi lần nó sửa là một bước hoàn tác, nên bấm ⌘Z là quay lại được.
+
+- **Chọn model:** Sonnet, Opus, Haiku, Fable, mặc định theo gói Claude, hoặc gõ ID tuỳ ý.
+- **Việc trợ lý làm được:** cắt, ghép, thêm chữ, thêm hiệu ứng, tự xoá khoảng lặng, tự giảm nhạc khi có giọng, thêm hoạt ảnh vào/ra/lặp, xuất video.
+
+## Phụ đề
+
+Mở bảng **Phụ đề** từ thanh công cụ, hoặc chuột phải vào một clip có tiếng.
+
+- **Nhận giọng:** dùng Whisper large-v3-turbo, mặc định là tiếng Việt. Mốc thời gian lấy theo từng từ.
+- **Độ dài:** Cả câu, Cụm ngắn (mặc định, kiểu TikTok, tối đa 4 từ) hoặc Từng từ.
+- **Hiệu ứng chữ:**
+  - *Tô sáng chữ đang đọc:* chữ đang được đọc đổi sang màu riêng.
+  - *Karaoke:* các chữ đã đọc lần lượt đổi màu.
+  - *Hộp màu sau chữ đang đọc:* hiện một hộp màu phía sau chữ đang đọc.
+  - *Hiện dần từng chữ:* chữ hiện ra đúng lúc được đọc.
+
+  Màu tô được chọn tự động: khác màu chữ, đọc rõ trên nền (plate), và chỉ tô phần ruột chữ, giữ nguyên viền. Đổi kiểu chữ cho cả làn phụ đề thì màu tô cũng tự chọn lại, trừ khi anh đã tự đặt màu riêng. Sửa chính tả trong phụ đề sau khi tạo thì phần tô sáng vẫn đi đúng chữ.
+- **Nguồn phụ đề khác:** gõ kịch bản tay hoặc nhập tệp SRT. Hai cách này cũng có Hiệu ứng chữ, thời gian chia theo độ dài từng chữ.
+
+Hiệu ứng chữ còn nằm trong mục **Hiệu ứng › Chữ**: *Tô sáng từng chữ* và *Hiện từng chữ*. Áp tay lên một tiêu đề thì chữ chạy theo nhịp đều, mặc định 3 chữ mỗi giây.
+
+## Giọng đọc tiếng Việt
+
+- **Giọng có sẵn:** Piper (mặc định) và Mimic 3, chạy hoàn toàn trên máy. Giấy phép của từng giọng ghi trong phần Cài đặt.
+- **Chuẩn hoá văn bản:** giá, phần trăm, số điện thoại và ngày tháng được đọc đúng kiểu nói của người bán hàng, ví dụ "199k" đọc thành "một trăm chín mươi chín nghìn".
+- **Đọc thành giọng:** chọn các tiêu đề hoặc phụ đề rồi chuột phải › **Đọc thành giọng**. Mỗi câu được đọc đúng chỗ nó bắt đầu, dài quá thì tự đọc nhanh hơn, tối đa 1,3 lần. Cả loạt là một bước hoàn tác.
+
+## Âm thanh
+
+- **Xoá khoảng lặng:** vào Thuộc tính › Âm thanh của một clip có tiếng. App dò giọng nói rồi cắt bỏ các đoạn im lặng và kéo liền lại.
+- **Tự giảm nhạc khi có giọng:** chuột phải vào clip nhạc. Nhạc tự nhỏ xuống còn khoảng -12 dB ở những chỗ có người nói, rồi to lại sau đó. Nếu clip đã có keyframe âm lượng anh tự đặt, như fade-in, thì vẫn giữ nguyên.
+
+## Chữ và nhãn
+
+- **Kệ "Tiếng Việt"** trong trang Chữ: các mẫu chữ dùng font đủ dấu.
+- **Kệ "Nhãn bán hàng":** SALE, -50%, GIẢM GIÁ, GIÁ SỐC, 199K, giá cũ gạch ngang, FREESHIP, MUA NGAY, CHỈ HÔM NAY và các nhãn khác.
+- **Hiệu ứng, bộ lọc, chuyển cảnh mang tên tiếng Việt.** Ô tìm kiếm gõ không dấu cũng ra: gõ "mo" ra "Làm mờ", gõ tiếng Anh cũng được.
+
+## Hoạt ảnh
+
+Trong phần Thuộc tính của clip, mục **Hoạt ảnh** có ba trang: Vào, Ra và Lặp. Một số kiểu có sẵn: Hiện dần, Trượt từ phải, Trượt từ trái, Phóng to, Xoay vào, Nhịp đập, Bồng bềnh, Nhấp nháy.
+
+## Riêng tư
+
+PAO không gửi gì về máy chủ của Concat: không kiểm tra cập nhật, không tải thư viện âm thanh online, không gửi dữ liệu dùng app. Giọng đọc, nhận giọng, dò khoảng lặng và tách người đều chạy trên máy. Mạng chỉ dùng khi anh tự tải model (từ trang của bên phát hành model) và khi Trợ lý Claude gọi tới Claude.
