@@ -88,6 +88,8 @@ pub(super) fn apply(
                 sound.name = name;
                 sound.kind = ClipKind::Audio;
                 sound.video_effects = Vec::new();
+                // The moves stay with the picture; a sound has none to make.
+                sound.motion = None;
                 sound.transition_in = None;
                 sound.detached_from = Some(clip_id.clone());
                 sound.muted = None;

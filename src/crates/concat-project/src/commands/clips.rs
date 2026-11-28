@@ -624,6 +624,7 @@ pub(super) fn apply(
                 // an entrance or an exit the whole did not have at the cut.
                 tail.transition_in = None;
                 tail.fade_in = 0.0;
+                tail.keep_moves(false, true);
                 tail.rewindow_keys(whole, offset, whole);
                 speed::refit_curve(&mut tail, whole, offset, whole);
                 created = Some(tail.id.clone());
@@ -631,6 +632,7 @@ pub(super) fn apply(
                 head.duration = offset;
                 head.source_start = head_source;
                 head.fade_out = 0.0;
+                head.keep_moves(true, false);
                 head.rewindow_keys(whole, 0.0, offset);
                 speed::refit_curve(head, whole, 0.0, offset);
                 timeline.clips.insert(index + 1, Arc::new(tail));
@@ -713,6 +715,7 @@ pub(super) fn apply(
                     if n < last {
                         piece.fade_out = 0.0;
                     }
+                    piece.keep_moves(n == 0, n == last);
                     piece.start = clip.start + from;
                     piece.duration = to - from;
                     piece.source_start = clip.source_start + speed::source_consumed(&clip, from);
@@ -928,12 +931,14 @@ pub(super) fn apply(
             tail.source_start = tail_source;
             tail.transition_in = None;
             tail.fade_in = 0.0;
+            tail.keep_moves(false, true);
             tail.rewindow_keys(clip_duration, offset, clip_duration);
             speed::refit_curve(&mut tail, clip_duration, offset, clip_duration);
             let head = timeline.clip_at_mut(index);
             head.duration = offset;
             head.source_start = head_source;
             head.fade_out = 0.0;
+            head.keep_moves(true, false);
             head.rewindow_keys(clip_duration, 0.0, offset);
             speed::refit_curve(head, clip_duration, 0.0, offset);
             timeline.clips.insert(index + 1, Arc::new(tail));
@@ -977,6 +982,8 @@ pub(super) fn apply(
             frozen.detached_from = None;
             frozen.transition_in = None;
             frozen.text = None;
+            // Held still: the head comes on and the tail goes off.
+            frozen.motion = None;
             timeline.clips.push(Arc::new(frozen));
 
             Ok(Outcome {
@@ -1015,6 +1022,9 @@ pub(super) fn apply(
                 survivor.absorb_keys(piece, piece.start - first.start);
             }
             survivor.fade_out = last.fade_out;
+            let mut motion = survivor.motion.take().unwrap_or_default();
+            motion.exit = last.motion.as_ref().and_then(|moves| moves.exit.clone());
+            survivor.motion = motion.tidy();
             // A validated merge always absorbs at least one piece.
             Ok(Outcome {
                 created_id: Some(first.id),

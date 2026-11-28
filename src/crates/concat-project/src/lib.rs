@@ -30,6 +30,8 @@ pub mod editor;
 #[cfg(test)]
 mod keep_spans_tests;
 pub mod model;
+#[cfg(test)]
+mod motion_tests;
 pub mod placement;
 pub mod runs;
 pub mod speed;

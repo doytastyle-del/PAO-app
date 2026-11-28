@@ -468,7 +468,9 @@ mod tests {
         // caption-restyle tool was left to edit_apply rather than carry a
         // second copy of the title style. 2026-11-27 (PAO): 73 KB a tool,
         // for the keepSpans command edit_apply now describes. 2026-11-28
-        // (PAO): 195 KB, for clip_auto_duck.
+        // (PAO): 210 KB in all and 75 KB a tool, for clip_auto_duck, for the
+        // setClipMotion command and clip_animate, the tool that offers it,
+        // and for the caption and voice-over tools the assistant gains next.
         let toolbox = crate::tools::Toolbox::new();
         let sizes: Vec<(String, usize)> = toolbox
             .list()
@@ -476,9 +478,9 @@ mod tests {
             .map(|tool| (tool["name"].to_string(), tool.to_string().len()))
             .collect();
         let total: usize = sizes.iter().map(|(_, size)| size).sum();
-        assert!(total < 195_000, "{total}: {sizes:?}");
+        assert!(total < 210_000, "{total}: {sizes:?}");
         for (name, size) in &sizes {
-            assert!(*size < 73_000, "{name}: {size}");
+            assert!(*size < 75_000, "{name}: {size}");
         }
     }
 

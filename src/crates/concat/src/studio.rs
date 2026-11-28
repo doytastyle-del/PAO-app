@@ -2017,6 +2017,10 @@ fn command_kind(command: &Command) -> &'static str {
         Command::ClearClipKeys { .. }
         | Command::ClearEffectKeys { .. }
         | Command::ClearMaskKeys { .. } => "Remove keyframes",
+        Command::SetClipMotion {
+            kind: Some(None), ..
+        } => "Remove animation",
+        Command::SetClipMotion { .. } => "Animate",
         Command::SetClipCutout {
             cutout: Some(_), ..
         } => "Remove background",

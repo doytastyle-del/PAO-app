@@ -3298,6 +3298,17 @@ export component AnimatePanel inherits VerticalLayout {
         I18n.t("motion.rise"), I18n.t("motion.spin"), I18n.t("motion.flip"),
         I18n.t("motion.swing"), I18n.t("motion.squash"),
     ];
+    /// The same moves as entrances, in the same order: a fade comes in, a
+    /// slide left comes from the right and a spin turns in, as a person
+    /// picking how a clip comes on says it.
+    property <[string]> entrances: [
+        I18n.t("animation.fadeIn"), I18n.t("animation.slideFromRight"),
+        I18n.t("animation.slideFromLeft"), I18n.t("motion.slideUp"),
+        I18n.t("motion.slideDown"), I18n.t("motion.zoomIn"), I18n.t("motion.zoomOut"),
+        I18n.t("motion.pop"), I18n.t("motion.drop"), I18n.t("motion.rise"),
+        I18n.t("animation.spinIn"), I18n.t("motion.flip"), I18n.t("motion.swing"),
+        I18n.t("motion.squash"),
+    ];
     /// The loops' names in Cycle::ALL's order.
     property <[string]> loops: [
         I18n.t("motion.pulse"), I18n.t("motion.heartbeat"), I18n.t("motion.float"),
@@ -3340,8 +3351,8 @@ export component AnimatePanel inherits VerticalLayout {
 
     if root.page == 0: MotionPicker {
         tiles: MotionTiles.enter;
-        labels: root.moves;
-        none-label: I18n.t("common.none");
+        labels: root.entrances;
+        none-label: I18n.t("animation.none");
         current: root.selected.motion-in;
         picked(index) => { root.set(ClipField.motion-in, index); root.commit(); }
     }
@@ -3349,7 +3360,7 @@ export component AnimatePanel inherits VerticalLayout {
     if root.page == 1: MotionPicker {
         tiles: MotionTiles.exit;
         labels: root.moves;
-        none-label: I18n.t("common.none");
+        none-label: I18n.t("animation.none");
         current: root.selected.motion-out;
         picked(index) => { root.set(ClipField.motion-out, index); root.commit(); }
     }
@@ -3357,7 +3368,7 @@ export component AnimatePanel inherits VerticalLayout {
     if root.page == 2: MotionPicker {
         tiles: MotionTiles.cycle;
         labels: root.loops;
-        none-label: I18n.t("common.none");
+        none-label: I18n.t("animation.none");
         current: root.selected.motion-loop;
         picked(index) => { root.set(ClipField.motion-loop, index); root.commit(); }
     }

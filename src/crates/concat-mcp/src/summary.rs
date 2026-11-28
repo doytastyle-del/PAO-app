@@ -161,6 +161,11 @@ fn clip_of(clip: &Value) -> Value {
     if let Some(transition) = clip.get("transitionIn").filter(|value| !value.is_null()) {
         out.insert("transitionIn".into(), transition.clone());
     }
+    // How it comes on, goes off and moves all along, as `clip_animate`
+    // names them.
+    if let Some(motion) = clip.get("motion").filter(|value| !value.is_null()) {
+        out.insert("motion".into(), motion.clone());
+    }
     if let Some(keys) = clip["keys"].as_array().filter(|keys| !keys.is_empty()) {
         let mut properties: Vec<Value> = Vec::new();
         for key in keys {
@@ -256,5 +261,22 @@ mod tests {
             json!({ "id": "t2", "index": 1, "hidden": true, "muted": true })
         );
         assert_eq!(summary["media"][0]["hasAudio"], true);
+    }
+
+    #[test]
+    fn a_clips_moves_are_in_its_summary_as_the_document_has_them() {
+        let moves = json!({
+            "in": { "kind": "pop", "seconds": 0.5 },
+            "loop": { "kind": "pulse", "seconds": 1.0, "amount": 1.0 }
+        });
+        let title = json!({ "id": "c1", "kind": "text", "trackId": "t1", "start": 0.0,
+                            "duration": 2.0, "motion": moves });
+        assert_eq!(clip_of(&title)["motion"], moves);
+        let still = json!({ "id": "c2", "kind": "video", "trackId": "t1", "start": 2.0,
+                            "duration": 2.0 });
+        assert!(
+            clip_of(&still).get("motion").is_none(),
+            "a clip that does not move says nothing of moves"
+        );
     }
 }

@@ -309,6 +309,93 @@ pub(super) fn apply(
             })
         }
 
+        Command::SetClipMotion {
+            clip_id,
+            slot,
+            kind,
+            seconds,
+            amount,
+        } => {
+            // The model's entrance or exit, named apart from this module's
+            // ClipMove (a clip moved in time) as the API schema names it.
+            use crate::model::{ClipLoop, ClipMove as MotionMove};
+            use concat_core::motion::{Cycle, Move};
+
+            /// The refusal for a name no move of `what` goes by, naming
+            /// the ones that do.
+            fn unknown(what: &str, name: &str, known: &[&str]) -> CommandError {
+                CommandError::CannotAnimate {
+                    reason: format!(
+                        "There is no {what} called \"{name}\"; the {what}s are {}.",
+                        known.join(", ")
+                    ),
+                }
+            }
+
+            let timeline = project.active_mut();
+            let Some(clip) = timeline.clip_mut(&clip_id) else {
+                return Ok(Outcome::default());
+            };
+            if !matches!(
+                clip.kind,
+                ClipKind::Video | ClipKind::Image | ClipKind::Text | ClipKind::Shape
+            ) {
+                return Err(CommandError::CannotAnimate {
+                    reason: "Only a video, a picture, a title or a shape can be animated."
+                        .to_owned(),
+                });
+            }
+            let mut motion = clip.motion.clone().unwrap_or_default();
+            match slot {
+                MotionSlot::In | MotionSlot::Out => {
+                    let (what, moving) = if slot == MotionSlot::In {
+                        ("entrance", &mut motion.enter)
+                    } else {
+                        ("exit", &mut motion.exit)
+                    };
+                    let name = match kind {
+                        None => moving.as_ref().map(|held| held.kind.clone()),
+                        Some(None) => None,
+                        Some(Some(name)) => match Move::parse(&name) {
+                            Some(found) => Some(found.name().to_owned()),
+                            None => return Err(unknown(what, &name, &Move::ALL.map(Move::name))),
+                        },
+                    };
+                    let held = moving.as_ref().map(|held| held.seconds);
+                    *moving = name.map(|kind| MotionMove {
+                        kind,
+                        seconds: seconds.or(held).unwrap_or(0.5),
+                    });
+                }
+                MotionSlot::Loop => {
+                    let name = match kind {
+                        None => motion.cycle.as_ref().map(|held| held.kind.clone()),
+                        Some(None) => None,
+                        Some(Some(name)) => match Cycle::parse(&name) {
+                            Some(found) => Some(found.name().to_owned()),
+                            None => {
+                                return Err(unknown("loop", &name, &Cycle::ALL.map(Cycle::name)));
+                            }
+                        },
+                    };
+                    let held = motion
+                        .cycle
+                        .as_ref()
+                        .map(|held| (held.seconds, held.amount));
+                    motion.cycle = name.map(|kind| ClipLoop {
+                        kind,
+                        seconds: seconds.or(held.map(|(lap, _)| lap)).unwrap_or(1.0),
+                        amount: amount.or(held.map(|(_, much)| much)).unwrap_or(1.0),
+                    });
+                }
+            }
+            let applied = assign(&mut clip.motion, motion.tidy());
+            Ok(Outcome {
+                created_id: None,
+                applied,
+            })
+        }
+
         Command::SetEffectKey {
             clip_id,
             entry,
