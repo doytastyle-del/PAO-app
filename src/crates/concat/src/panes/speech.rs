@@ -257,9 +257,11 @@ pub struct SpeechPane {
     /// voice.
     stop: Option<Arc<AtomicBool>>,
     /// The voice held for the running read until its job starts reading,
-    /// which takes it from here: Cancel lets go of it while the job still
-    /// waits its turn, so the voice is free again at once.
-    held: Option<Arc<Mutex<Option<concat_speech::tts::Lease>>>>,
+    /// which takes it from there: Cancel lets go of it while the job still
+    /// waits its turn, so the voice is free again at once. Held weakly: the
+    /// queued job owns it, so a job dropped unrun - its project closed -
+    /// lets go of the voice with it.
+    held: Option<std::sync::Weak<Mutex<Option<concat_speech::tts::Lease>>>>,
     /// How far the running read looks.
     pub pace: Pace,
     /// The model and the length of the running read: what its timing is
@@ -560,7 +562,7 @@ impl SpeechPane {
                 }
                 // Still waiting its turn: the voice goes back now, not when
                 // the job reaches a worker only to find itself stopped.
-                if let Some(held) = self.held.take()
+                if let Some(held) = self.held.take().and_then(|held| held.upgrade())
                     && let Ok(mut slot) = held.lock()
                 {
                     slot.take();
@@ -632,6 +634,19 @@ impl SpeechPane {
                 }
             }
         }
+    }
+
+    /// The project closed: a read still queued was dropped with it, the
+    /// voice it held let go; one under way is told to stop, its result
+    /// dropped as the project's; and the sheet stops waiting for either.
+    pub(crate) fn project_closed(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            stop.store(true, Ordering::Release);
+        }
+        self.running = false;
+        self.pace = Pace::default();
+        self.held = None;
+        self.reading = None;
     }
 
     /// Reads the script on a worker: the WAV lands in the bin and on the
@@ -754,7 +769,7 @@ impl SpeechPane {
         let stop = held.stop();
         self.stop = Some(Arc::clone(&stop));
         let held = Arc::new(Mutex::new(Some(held)));
-        self.held = Some(Arc::clone(&held));
+        self.held = Some(Arc::downgrade(&held));
         let dirs = studio.host.dirs.clone();
         self.running = true;
         self.message.clear();

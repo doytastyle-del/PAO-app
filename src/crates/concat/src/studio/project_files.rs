@@ -460,8 +460,7 @@ impl Studio {
         self.proxied.clear();
         self.captions.running = false;
         self.captions.pace = Default::default();
-        self.speech.running = false;
-        self.speech.pace = Default::default();
+        self.speech.project_closed();
         // A listen, a look or a read still running is dropped with the
         // project, so its row must not stay greyed for the next one.
         self.duck_busy = false;
