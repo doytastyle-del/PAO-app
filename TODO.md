@@ -35,13 +35,19 @@
 | 19 | Tự canh khung 9:16 theo người (video quay ngang) | xong: menu chuột phải "Tự canh khung theo người" / "Bỏ canh khung" trên clip video; tìm người bằng model selfie có sẵn (không tải gì), keyframe vị trí ngang lướt mượt; `clips.reframe` cho API, MCP `clip_reframe` cho Trợ lý |
 | 20 | Hướng dẫn dùng PAO bằng tiếng Việt | xong: `docs/HUONG-DAN-PAO.md` |
 
-**Còn hạn chế (từ các đợt soát, chưa sửa):**
-- Trợ lý lồng tiếng khi máy chỉ có giọng tiếng Anh thì vẫn đọc bằng giọng đó; kết quả không ghi giọng nào đã đọc.
-- Mẫu có sẵn, canh khung theo người, phụ đề từ giọng nói và lồng tiếng đã chạy thật qua MCP trên bản cài (kèm Whisper large-v3-turbo và giọng Piper thật); các nút trong cửa sổ và vùng an toàn chưa có người bấm thử.
-- Dừng giữa chừng: một lượt tải model đang treo mạng chỉ nhận lệnh dừng sau 30 giây chờ đọc; bước ghép cuối của việc đảo ngược clip không dừng giữa chừng được.
-- Đọc thành giọng (menu chuột phải) và Đảo ngược clip chưa có nút Huỷ riêng: chúng dừng khi đóng dự án, như các việc nền khác của cửa sổ.
+**Đã làm thêm (2026-11-28, tối):**
+- Đọc thành giọng và Đảo ngược clip có dòng "Dừng đọc thành giọng" / "Dừng đảo ngược" trong menu chuột phải khi đang chạy; dừng chỉ lượt của cửa sổ, không đụng lượt của Trợ lý.
+- Trợ lý chỉ lồng tiếng bằng giọng tiếng Việt (Piper, rồi Mimic 3) khi không chỉ định model, chưa có giọng Việt thì báo cần tải; mỗi lượt đọc ghi rõ model đã đọc.
+- Phụ đề Trợ lý đặt theo kiểu chữ, vị trí, cỡ đang chọn trong bảng Phụ đề; làn phụ đề quá 30 dòng được tóm tắt trong câu trả lời công cụ, `timeline_read` đọc theo trang.
+- Lấy các tính năng mới nhìn thấy được của Concat 0.2.13 trở về sau (port tay, không gộp mô hình `concat-doc`): tab Phụ đề riêng có biểu tượng, Cài đặt › Chung › "Nhấp chuột di chuyển đầu phát", xem trước toàn màn hình (⌘⇧F), nút "Đầu phát bám dính". Không lấy thẻ "Concat Hub".
+- Đổi tên còn sót sang PAO: bản dịch (tiếng Hàn, Hungary, Croatia, Ba Lan), lời Trợ lý và máy chủ MCP, thông báo của bộ máy, nhật ký và tên tệp nhật ký, thư mục dữ liệu riêng `app.pao.editor` (lần đầu chạy sao từ thư mục của Concat bằng bản nhân bản APFS), chỗ lưu dự án mới không còn gợi ý `~/Desktop/Concat`. Giữ tên Concat có chủ ý: dòng ghi công AGPL, `concat.json` / `concat.lock`, mã hiệu ứng `concat.*`, khoá `concat` trong tệp và trong câu trả lời phiên bản, biến `CONCAT_*`.
 
-**Hoãn:** cập nhật lên upstream sau 0.2.12. Upstream đã thay mô hình dự án bằng `concat-doc`, nên phải chuyển live mode và Trợ lý sang mô hình mới. Việc này làm thành một đợt riêng.
+**Còn hạn chế:**
+- Các nút trong cửa sổ và vùng an toàn chưa có người bấm thử; mọi tính năng chạy thật qua MCP trên bản cài (kèm Whisper large-v3-turbo và giọng Piper thật).
+- Dừng giữa chừng: một lượt tải model đang treo mạng chỉ nhận lệnh dừng sau 30 giây chờ đọc; bước ghép cuối của việc đảo ngược clip không dừng giữa chừng được.
+- `captions_add` (Trợ lý tự gõ phụ đề) vẫn dùng kiểu chữ mặc định; độ dài, hiệu ứng chữ, tô từ khoá của `captions_place` không lấy theo bảng Phụ đề.
+
+**Hoãn:** gộp hẳn upstream từ 0.2.13. Upstream đã xoá `concat-project` và thay bằng `concat-doc` (67 tệp xung đột khi gộp thử); PAO sửa nhiều trên `concat-project`, nên phải chuyển toàn bộ phần của PAO sang mô hình mới. Các tính năng nhìn thấy được của upstream đã port tay ở trên; phần còn lại là tái cấu trúc bên trong (Android, Windows, API chỉ JSON-RPC), làm thành một đợt riêng nếu cần.
 
 ---
 
