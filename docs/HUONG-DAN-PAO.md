@@ -1,6 +1,6 @@
 # Hướng dẫn dùng PAO
 
-PAO là bản Concat tiếng Việt, dành cho người làm video ngắn TikTok, Reels và Shorts để bán hàng. Tài liệu này chỉ nói những gì PAO thêm hoặc khác Concat. Phần còn lại, như cắt ghép, hiệu ứng hay xuất video, dùng như Concat.
+PAO là trình dựng video tiếng Việt cho người làm video ngắn TikTok, Reels và Shorts để bán hàng, xây dựng trên Concat (phần mềm tự do, giấy phép AGPL-3.0). Tài liệu này nói những gì PAO thêm vào; phần còn lại như cắt ghép, hiệu ứng hay xuất video dùng như bình thường.
 
 ## Trợ lý Claude trong app
 
