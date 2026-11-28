@@ -1101,7 +1101,23 @@ impl Transcriber {
         request: &TranscribeRequest,
         progress: impl FnMut(JobStage) + Send + 'static,
     ) -> Result<Vec<Segment>, Halt> {
-        self.run(dirs, request, Recipe::SHIPPED, progress)
+        let stop = Arc::new(AtomicBool::new(false));
+        self.run(dirs, request, Recipe::SHIPPED, stop, progress)
+    }
+
+    /// [`Transcriber::transcribe`], stopped by `stop` as well: a flag the
+    /// caller made for this run alone and keeps - an API's job's own, which
+    /// stopping that job raises - and which [`Transcriber::cancel_in_process`]
+    /// raises too. One raised while the run waited its turn ends it before
+    /// anything is read.
+    pub fn transcribe_stopped_by(
+        &self,
+        dirs: &AppDirs,
+        request: &TranscribeRequest,
+        stop: Arc<AtomicBool>,
+        progress: impl FnMut(JobStage) + Send + 'static,
+    ) -> Result<Vec<Segment>, Halt> {
+        self.run(dirs, request, Recipe::SHIPPED, stop, progress)
     }
 
     fn run(
@@ -1109,10 +1125,14 @@ impl Transcriber {
         dirs: &AppDirs,
         request: &TranscribeRequest,
         recipe: Recipe,
+        stop: Arc<AtomicBool>,
         mut progress: impl FnMut(JobStage) + Send + 'static,
     ) -> Result<Vec<Segment>, Halt> {
-        let job = self.gate.begin("transcription")?;
+        let job = self.gate.begin_with("transcription", stop)?;
         let cancel = job.cancel_handle();
+        if cancel.load(Ordering::Relaxed) {
+            return Err(Halt::Cancelled);
+        }
 
         let model_path = model_file(dirs, &request.model_id)?;
         if !model_path.is_file() {
@@ -1788,6 +1808,48 @@ mod tests {
         let _ = std::fs::remove_dir_all(&scratch);
     }
 
+    /// A run on its caller's flag ends as a cancel when that flag was
+    /// raised while it waited its turn, before anything is read - there
+    /// is no sound here to read - and a cancel in this process raises the
+    /// caller's flag, so whoever keeps it learns the run was stopped.
+    #[test]
+    fn a_transcription_on_its_callers_flag_is_stopped_by_it() {
+        let (scratch, dirs, request) = a_clip_under_a_folder_named_cancelled("flag");
+        let transcriber = Arc::new(Transcriber::new());
+        let stopped = transcriber.transcribe_stopped_by(
+            &dirs,
+            &request,
+            Arc::new(AtomicBool::new(true)),
+            |_| {},
+        );
+        assert!(
+            matches!(stopped, Err(Halt::Cancelled)),
+            "{:?}",
+            stopped.err()
+        );
+        assert!(!transcriber.is_busy(), "the slot is free again");
+
+        let tone: Vec<f32> = (0..SAMPLE_RATE)
+            .map(|index| (index as f32 * 0.05).sin() * 0.25)
+            .collect();
+        std::fs::write(&request.path, crate::tts::wav_bytes(&tone, SAMPLE_RATE)).expect("the clip");
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopper = Arc::clone(&transcriber);
+        let stopped =
+            transcriber.transcribe_stopped_by(&dirs, &request, Arc::clone(&stop), move |stage| {
+                if stage == JobStage::Reading {
+                    stopper.cancel_in_process();
+                }
+            });
+        assert!(
+            matches!(stopped, Err(Halt::Cancelled)),
+            "{:?}",
+            stopped.err()
+        );
+        assert!(stop.load(Ordering::Relaxed), "the caller's flag was raised");
+        let _ = std::fs::remove_dir_all(&scratch);
+    }
+
     /// Whisper is given the GPU only where its kernels are written for it:
     /// every Apple silicon Mac's GPU is family 7 or newer, so there it is
     /// taken, and the builds for other systems have none to take. An Intel
@@ -2204,7 +2266,7 @@ mod accuracy {
                     let seen = Arc::clone(&loading);
                     let began = Instant::now();
                     let lines = transcriber
-                        .run(&dirs, &request, recipe, move |stage| {
+                        .run(&dirs, &request, recipe, Arc::default(), move |stage| {
                             let mut seen = seen.lock().unwrap();
                             match stage {
                                 JobStage::Loading => *seen = Some((Instant::now(), None)),

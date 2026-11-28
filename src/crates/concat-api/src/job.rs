@@ -120,7 +120,12 @@ impl Book {
                 status.stage = Some(stage.clone());
                 status.fraction = f64::from(*fraction).clamp(0.0, 1.0);
             }
-            Event::CaptionsDone { .. } | Event::ModelsDone { .. } => {
+            Event::CaptionsDone { segments, .. } => {
+                status.state = JobState::Done;
+                status.fraction = 1.0;
+                status.segments = segments.clone();
+            }
+            Event::ModelsDone { .. } => {
                 status.state = JobState::Done;
                 status.fraction = 1.0;
             }
@@ -190,6 +195,17 @@ impl Book {
     /// How many jobs are running: begun and not yet finished.
     pub(crate) fn running(&self) -> usize {
         self.inner().running.len()
+    }
+
+    /// Raises `job`'s stop flag while it runs, and no other's. Whether it
+    /// was running.
+    pub(crate) fn cancel(&self, job: &str) -> bool {
+        let inner = self.inner();
+        let flag = inner.running.get(job);
+        if let Some(flag) = flag {
+            flag.store(true, Ordering::Relaxed);
+        }
+        flag.is_some()
     }
 
     /// Raises every running job's stop flag. How many there were.
@@ -267,6 +283,41 @@ mod tests {
         assert!((done.fraction - 1.0).abs() < 1e-9);
     }
 
+    /// A caller that asks after a transcription has ended still gets what
+    /// it heard, words and all.
+    #[test]
+    fn a_finished_transcription_keeps_what_it_heard() {
+        use crate::message::{CaptionSegment, CaptionWord};
+        let book = Book::default();
+        begun(&book, "j1");
+        let heard = vec![CaptionSegment {
+            start: 0.0,
+            end: 1.0,
+            text: "Mua ngay".to_owned(),
+            words: vec![
+                CaptionWord {
+                    start: 0.0,
+                    end: 0.4,
+                    text: "Mua".to_owned(),
+                },
+                CaptionWord {
+                    start: 0.4,
+                    end: 1.0,
+                    text: "ngay".to_owned(),
+                },
+            ],
+        }];
+        book.record(&Event::CaptionsDone {
+            job: "j1".to_owned(),
+            path: "/p".to_owned(),
+            clip_id: "c1".to_owned(),
+            segments: heard.clone(),
+        });
+        let done = book.status("j1").expect("still known");
+        assert_eq!(done.state, JobState::Done);
+        assert_eq!(done.segments, heard);
+    }
+
     #[test]
     fn cancel_all_raises_only_the_running_flags_and_a_cancel_is_its_own_state() {
         let book = Book::default();
@@ -282,6 +333,17 @@ mod tests {
         });
         assert_eq!(book.running(), 0);
         assert_eq!(book.status("j1").expect("known").state, JobState::Cancelled);
+    }
+
+    #[test]
+    fn a_cancel_of_one_job_raises_its_flag_alone() {
+        let book = Book::default();
+        let first = begun(&book, "j1");
+        let second = begun(&book, "j2");
+        assert!(book.cancel("j2"));
+        assert!(second.load(Ordering::Relaxed));
+        assert!(!first.load(Ordering::Relaxed), "the other job runs on");
+        assert!(!book.cancel("j3"), "no such job");
     }
 
     #[test]

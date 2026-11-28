@@ -410,6 +410,8 @@ impl SettingsPane {
                     i18n::select(&language.code, &studio.host.dirs);
                 }
                 studio.prefs.save(&studio.host.dirs);
+                // A Vietnamese window hears an agent's clips in Vietnamese.
+                crate::panes::captions::share_hearing(studio);
             }
             SettingsMsg::LogLevelChanged(index) => {
                 let Some(level) = LOG_LEVELS.get(index.max(0) as usize) else {
@@ -566,6 +568,7 @@ impl SettingsPane {
                     studio.prefs.tts_model = Some(id);
                 }
                 studio.prefs.save(&studio.host.dirs);
+                crate::panes::captions::share_hearing(studio);
                 self.refresh(studio);
             }
             SettingsMsg::ModelDownload(id) => self.download(&id, studio),
@@ -658,6 +661,7 @@ impl SettingsPane {
                             studio.prefs.tts_model = Some(id.clone());
                         }
                         studio.prefs.save(&studio.host.dirs);
+                        crate::panes::captions::share_hearing(studio);
                     }
                     // The person stopped it, and knows: nothing is said.
                     // It used to put up the downloader's own words,
@@ -1022,6 +1026,8 @@ impl SettingsPane {
         live.store(studio.prefs.server.live, Ordering::Relaxed);
         let lease = studio.host.server_lease.clone();
         let transcriber = Arc::clone(&studio.host.transcriber);
+        crate::panes::captions::share_hearing(studio);
+        let hearing = studio.host.hearing.clone();
         let speech = Arc::clone(&studio.host.speech);
         let reversers = Arc::clone(&studio.host.reversers);
         let prefs = &studio.prefs.server;
@@ -1061,6 +1067,7 @@ impl SettingsPane {
                     // The models and the reverse slot the window has, not
                     // a second copy of each.
                     api.share_transcriber(transcriber);
+                    api.hear_by_default(hearing);
                     api.share_speech(speech);
                     api.share_reversers(reversers);
                     api.share_window(Arc::new(crate::live::Live::new(live, lease)));

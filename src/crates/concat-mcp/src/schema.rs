@@ -470,7 +470,11 @@ mod tests {
         // for the keepSpans command edit_apply now describes. 2026-11-28
         // (PAO): 210 KB in all and 75 KB a tool, for clip_auto_duck, for the
         // setClipMotion command and clip_animate, the tool that offers it,
-        // and for the caption and voice-over tools the assistant gains next.
+        // for clip_reframe, and for captions_transcribe, captions_cancel and
+        // captions_place, speech heard word by word and captioned with a
+        // word effect; what their lengths and effects mean is said once, in
+        // the fields; and for the runs a caption carries, its sales words
+        // picked out.
         let toolbox = crate::tools::Toolbox::new();
         let sizes: Vec<(String, usize)> = toolbox
             .list()

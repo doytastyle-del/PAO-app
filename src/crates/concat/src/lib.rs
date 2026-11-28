@@ -2718,6 +2718,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     app.on_captions_effect_changed(on_window!(|state, index: i32| {
         state.handle(Msg::Captions(CaptionsMsg::EffectChanged(index)));
     }));
+    app.on_captions_keywords_toggled(on_window!(|state, on: bool| {
+        state.handle(Msg::Captions(CaptionsMsg::KeywordsToggled(on)));
+    }));
     app.on_captions_begin(on_window!(|state| {
         state.handle(Msg::Captions(CaptionsMsg::Begin));
     }));
@@ -2760,6 +2763,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     }));
     editor.on_captions_effect_changed(on_window!(|state, index: i32| {
         state.handle(Msg::Captions(CaptionsMsg::EffectChanged(index)));
+    }));
+    editor.on_captions_keywords_toggled(on_window!(|state, on: bool| {
+        state.handle(Msg::Captions(CaptionsMsg::KeywordsToggled(on)));
     }));
     editor.on_captions_begin(on_window!(|state| {
         state.handle(Msg::Captions(CaptionsMsg::Begin));

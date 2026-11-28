@@ -238,10 +238,16 @@ pub enum Request {
         path: String,
         /// The clip whose sound is heard: a video or a sound clip.
         clip_id: String,
-        /// The speech model's id, as the models list names it.
-        model: String,
-        /// The language spoken, as a code ("en", "pt"); found by ear when
-        /// absent. An English-only model ignores it.
+        /// The speech model's id, as the models list names it. When
+        /// absent: the one the window's Settings chose while it is
+        /// installed and hears the language, else the most accurate
+        /// installed model that does.
+        #[serde(default)]
+        model: Option<String>,
+        /// The language spoken, as a code ("vi", "en", "pt"); "auto" is
+        /// found by ear. When absent: the window's - Vietnamese in a
+        /// Vietnamese window, else the one its Captions sheet would ask
+        /// for - or found by ear. An English-only model ignores it.
         #[serde(default)]
         language: Option<String>,
     },
@@ -261,9 +267,28 @@ pub enum Request {
         /// "small", "medium" or "large"; medium when absent.
         #[serde(default)]
         size: Option<String>,
+        /// How much each caption holds: "line" a whole stretch as it was
+        /// said, "short" runs of at most four words as short videos
+        /// caption speech, or "word" one word at a time; short when absent.
+        #[serde(default)]
+        length: Option<String>,
+        /// What each caption does with its words as they are said, keyed
+        /// to each word's time: "none", "highlight" (the word being said
+        /// in a colour of its own), "karaoke" (every word said so far),
+        /// "box" (a box of colour behind the word being said) or "reveal"
+        /// (the words come in as they are said); none when absent.
+        #[serde(default)]
+        word_effect: Option<String>,
+        /// Whether each caption's sales words and prices ("giảm giá",
+        /// "freeship", "mua ngay", "199k", "50%") are picked out in a
+        /// colour its look suits, as sellers caption their videos; off
+        /// when absent.
+        #[serde(default)]
+        keywords: bool,
     },
-    /// Stops the running transcription. Its job then ends with
-    /// [`Event::CaptionsFailed`] carrying [`ErrorCode::Cancelled`].
+    /// Stops the transcription, running or still waiting its turn. Its job
+    /// then ends with [`Event::CaptionsFailed`] carrying
+    /// [`ErrorCode::Cancelled`].
     #[serde(rename = "captions.cancel")]
     CaptionsCancel {
         /// The job [`Started`] named.
@@ -820,6 +845,28 @@ pub struct CaptionSegment {
     pub end: f64,
     /// What was said.
     pub text: String,
+    /// Its words, each with when it was said: what short captions and a
+    /// word effect are keyed to. Taken while they are the text's words in
+    /// number and lie in order inside the stretch, spelled as the text
+    /// spells them - a word corrected in the text keeps its time; without
+    /// them, or otherwise, the stretch's span is shared among the text's
+    /// words by their length.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub words: Vec<CaptionWord>,
+}
+
+/// One word heard in a clip, and when: seconds into the clip's own sound,
+/// like the stretch it was said in.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CaptionWord {
+    /// Seconds into the clip's sound where it starts.
+    pub start: f64,
+    /// Seconds into the clip's sound where it ends.
+    pub end: f64,
+    /// The word, with any punctuation that follows it.
+    pub text: String,
 }
 
 /// Where a job is in its life.
@@ -848,6 +895,11 @@ pub struct JobStatus {
     pub path: String,
     /// The file it writes.
     pub output: String,
+    /// What a transcription heard, once done: [`Event::CaptionsDone`]'s
+    /// segments, for a caller that was not listening. Absent for any other
+    /// job, and when nothing was said.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub segments: Vec<CaptionSegment>,
     /// Running, or how it ended.
     pub state: JobState,
     /// What it is doing: "cutout" while masks are found, "stabilize" while
@@ -881,6 +933,7 @@ impl JobStatus {
             job: job.to_owned(),
             path: path.to_owned(),
             output: output.to_owned(),
+            segments: Vec::new(),
             state: JobState::Running,
             stage: None,
             frame: 0,
@@ -1165,7 +1218,8 @@ pub enum Event {
         path: String,
         /// The clip that was heard.
         clip_id: String,
-        /// What was heard, in order; empty when nothing was said.
+        /// What was heard, in order, each stretch with its words' times;
+        /// empty when nothing was said.
         segments: Vec<CaptionSegment>,
     },
     /// A transcription did not finish. The job is over.
