@@ -11,20 +11,23 @@ impl Studio {
     /// some other handler that has just done - or refused to do - the thing
     /// it is reporting, so this only records; the publish that handler was
     /// going to make anyway is what puts it on screen. A confirmation over a
-    /// failure still up is dropped; see [`ToastState::raise`].
+    /// failure still up is dropped; see [`ToastState::raise`]. What a crate
+    /// under the window worded in English, alone or inside the window's own
+    /// words, reads in the interface's language; see [`crate::messages`].
     pub fn notify(&mut self, message: &str, failed: bool) {
         let kind = if failed {
             ToastKind::Failed
         } else {
             ToastKind::Done
         };
-        self.toast.raise(message, kind);
+        self.toast.raise(&crate::messages::localize(message), kind);
     }
 
     /// [`Studio::notify`] for something that worked, but not as well as it
     /// should: the work goes on, and the person may want the log.
     pub fn warn(&mut self, message: &str) {
-        self.toast.raise(message, ToastKind::Warning);
+        self.toast
+            .raise(&crate::messages::localize(message), ToastKind::Warning);
     }
 
     // ── publishing ──
