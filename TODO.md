@@ -424,21 +424,21 @@ Chọn theo thứ tự: giá trị riêng cho người Việt trước, rồi đ
 - **Dịch phụ đề Trung/Anh sang Việt, offline:** dùng `facebook/m2m100_418M` (MIT) hoặc `Helsinki-NLP/opus-mt-zh-vi` (Apache-2.0) qua `ort` có sẵn (#204, #504). Rất hợp video hàng Trung Quốc làm affiliate. Nên xếp đầu Đợt 2. **L**
 - **Giọng Việt thứ hai trở đi** (nam, miền Nam): VieNeu-TTS có trọng số Apache-2.0, nhưng bộ dữ liệu `VieNeu-TTS-1000h` bị khoá, phải hỏi. Model là Qwen GGUF cộng NeuCodec, cần thêm llama.cpp hoặc `ort`. Cách khác: huấn luyện Piper từ đầu trên dữ liệu CC BY. **L**
 - **PhoWhisper (VinAI, BSD-3-Clause)** cho phụ đề tiếng Việt: cần xét dữ liệu huấn luyện (có VIVOS, CC BY-NC-SA) và tự chuyển sang GGML trên mirror, không dùng bản chuyển của người lạ.
-- **Tự canh khung 9:16 theo chủ thể:** tính tâm từ mặt nạ người (RVM có sẵn trong `concat-vision`), rồi đặt keyframe `offset_x`. PR #460 có "smart reframe".
+- ~~**Tự canh khung 9:16 theo chủ thể**~~: xong (việc 19).
 - ~~**Hoạt ảnh vào/ra/lặp**~~: xong (việc 12).
 - ~~**Tự giảm nhạc nền khi có giọng**~~: xong (việc 11).
-- **Tự tô màu từ khoá** trong phụ đề bằng `StyleTextRange` có sẵn, cộng danh sách từ khoá bán hàng ("giảm giá", "freeship", "chỉ hôm nay").
+- ~~**Tự tô màu từ khoá**~~ trong phụ đề: xong (việc 14).
 - **Xoá từ đệm** ("ờ", "à", "ừm") và chỉnh sửa theo bản ghi chữ. Làm sau việc 6 và 8.
 - **Thư viện nhạc và âm thanh:** lấp `concatapp/assets/audio/manifest.json` (đang 404) bằng tài sản CC0. Việc tuyển nội dung, cần quyền ghi repo `concatapp/assets`.
-- **Sticker:** emoji, mũi tên, nhãn "SALE", "Freeship", tự vẽ hoặc CC0 (#293). Không lấy của CapCut.
-- **Mẫu dựng (template)** trong giao diện: chờ PR #358. Sau đó làm vài mẫu 9:16 kiểu bán hàng.
+- **Sticker:** emoji, mũi tên, tự vẽ hoặc CC0 (#293). Không lấy của CapCut. Nhãn "SALE", "FREESHIP" đã có dạng mẫu chữ (việc 15).
+- ~~**Mẫu dựng (template)** trong giao diện~~: xong, 4 mẫu 9:16 bán hàng đi kèm app (việc 18).
 - **Chuyển cảnh mới:** chờ owner xong #621.
 - **Che mờ vùng có bám đối tượng** (mờ, khảm, che số điện thoại, logo): trước hết kiểm lớp hiệu ứng có mặt nạ có giới hạn vùng không; bám đối tượng (motion tracking) chưa ai làm, vì PR #157 đã đóng mà không merge. **L**
 - **Tách giọng khỏi nhạc** (#120): cần model, xét giấy phép.
-- **Phụ đề nhiều clip một lần** (#459); công cụ MCP cho phụ đề và TTS (#599).
-- **Khung an toàn TikTok/Reels** (vùng giao diện app che mất) vẽ trên preview.
-- **Preset xuất TikTok/Reels/Shorts** (1080×1920, 30/60 fps, bitrate) và nhớ thư mục xuất (#627).
-- **Dịch nốt 41 chuỗi `vi.json`** còn để nguyên tiếng Anh (#642). **S**
+- **Phụ đề nhiều clip một lần** (#459). Công cụ MCP cho phụ đề và TTS (#599) đã xong (việc 10, 16).
+- ~~**Khung an toàn TikTok/Reels**~~: xong (việc 13).
+- ~~**Preset xuất TikTok/Reels/Shorts** và nhớ thư mục xuất~~: xong (việc 13).
+- ~~**Dịch nốt chuỗi `vi.json`** còn tiếng Anh~~: xong (việc 17); còn 9 dòng giữ tiếng Anh có chủ ý (tên riêng, đơn vị).
 - **Slow-mo mượt** bằng optical flow (#547, #644); hiệu ứng rung (#555).
 - **Làm đẹp mặt và đổi ánh sáng** (retouch, relight): cần model, xét giấy phép.
 - **Nhập project CapCut:** để PR #508. Chỉ được đọc JSON để biết cấu trúc, không nạp tài sản của CapCut.
