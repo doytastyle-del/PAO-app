@@ -34,6 +34,8 @@ pub enum ExportMsg {
     /// The sheet is dismissed.
     Close,
     NameEdited(String),
+    /// A preset picked, by its place in [`ExportPreset::ALL`].
+    PresetChanged(i32),
     RateChanged(i32),
     CodecChanged(i32),
     TenBitChanged(bool),
@@ -72,6 +74,9 @@ pub struct ExportPane {
     pub open: bool,
     pub name: String,
     pub folder: String,
+    /// The preset the rows were last set by, while none of them has been
+    /// changed by hand since; `None` is the person's own choices.
+    pub preset: Option<ExportPreset>,
     pub resolution: usize,
     pub rate: usize,
     /// The bitrate is the typed one, not the recommended one for the
@@ -107,6 +112,7 @@ impl Default for ExportPane {
             } else {
                 "Movies"
             }),
+            preset: None,
             resolution: 2,
             rate: 0,
             custom: false,
@@ -124,6 +130,83 @@ impl Default for ExportPane {
     }
 }
 
+/// The bitrate the TikTok / Reels / Shorts preset writes, in kbps: 10 Mbps
+/// of H.264 at 1080 × 1920 and 30 fps. Each of the three apps encodes every
+/// upload again, to a few megabits of its own, so what it is handed only has
+/// to be clean enough that its own encode is the one loss - and small, sharp
+/// caption and price text is where a second loss shows first. That is a
+/// quarter over the 8 Mbps YouTube asks for at 1080p and 30 fps, and a
+/// minute of it is about 75 MB: quick to send to a phone, and to upload from
+/// one, which is where these videos are mostly posted.
+pub const SHORTS_KBPS: u32 = 10_000;
+
+/// Every choice an app's uploads want, made in one press: the frame, the
+/// rate, the codec and the bitrate, with the AAC sound an MP4 always
+/// carries. The rows stay the person's to change after, and one changed by
+/// hand leaves the preset.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportPreset {
+    /// TikTok, Instagram Reels and YouTube Shorts, which ask for the same
+    /// file: 1080 × 1920 at 30 fps, H.264 at [`SHORTS_KBPS`]. For a 9:16
+    /// timeline, at whatever size it was cut: the apps show nothing finer,
+    /// and a smaller cut drawn at their size has its footage and its words
+    /// drawn at their size too.
+    Shorts,
+    /// A YouTube video: the timeline's own frame and rate, which YouTube
+    /// takes as they are - it asks for the rate the footage was shot at, and
+    /// streams a larger upload the sharper - in H.264 at the bitrate it
+    /// recommends for them, which is the one the sheet recommends. For a
+    /// 16:9 timeline.
+    YouTube,
+}
+
+impl ExportPreset {
+    /// Every preset, in the order the sheet's row shows them.
+    pub const ALL: [ExportPreset; 2] = [ExportPreset::Shorts, ExportPreset::YouTube];
+
+    /// Whether a timeline of `size` is the shape the preset is for. The apps
+    /// show any other shape with bars beside or around it, and the export
+    /// does not reframe an edit.
+    pub fn fits(self, size: (u32, u32)) -> bool {
+        let shape = match self {
+            ExportPreset::Shorts => (9, 16),
+            ExportPreset::YouTube => (16, 9),
+        };
+        crate::studio::has_shape(size, shape)
+    }
+
+    /// The frame it writes a timeline of `own` frame at.
+    pub fn frame(self, own: (u32, u32)) -> (u32, u32) {
+        match self {
+            ExportPreset::Shorts => frame_along(own, 1080),
+            ExportPreset::YouTube => own,
+        }
+    }
+
+    /// The rate it writes a timeline running at `own` at.
+    pub fn rate(self, own: (i64, i64)) -> (i64, i64) {
+        match self {
+            ExportPreset::Shorts => (30, 1),
+            ExportPreset::YouTube => own,
+        }
+    }
+
+    /// The codec: H.264 for both, the one every app takes and every phone
+    /// plays.
+    pub fn codec(self) -> concat_media::VideoCodec {
+        concat_media::VideoCodec::H264
+    }
+
+    /// The bitrate it writes, in kbps, or `None` for the one the sheet
+    /// recommends for the frame and the rate - YouTube's own table.
+    pub fn kbps(self) -> Option<u32> {
+        match self {
+            ExportPreset::Shorts => Some(SHORTS_KBPS),
+            ExportPreset::YouTube => None,
+        }
+    }
+}
+
 impl ExportPane {
     /// Applies one message. The studio is the rest of the window, for
     /// what the sheet needs to know and to start; the pane's own state is
@@ -135,33 +218,70 @@ impl ExportPane {
                 self.open = true;
                 self.phase = ExportPhase::Idle;
                 self.message.clear();
-                // The timeline's own size: the one rung that can be picked;
-                // and its own rate, first on the rate list. Destination
-                // folder is set when the project opens (#750 / #836): the
-                // project folder, or a Browse pick remembered for it.
+                // The timeline's own size, the rung it exports at unless a
+                // preset asks for another; and its own rate, first on the
+                // rate list. Destination folder is set when the project
+                // opens (#750 / #836 / #627): the project folder, or a
+                // Browse pick remembered for it or made last in another.
                 self.resolution = Self::own_rung(studio);
                 self.rate = 0;
                 self.follow_canvas(studio);
+                // A preset picked before is set again for this timeline, the
+                // way a person who exports for one app every time expects;
+                // dropped for a timeline of another shape.
+                if let Some(preset) = self.preset.take() {
+                    self.apply(preset, studio);
+                }
             }
             ExportMsg::Close => self.open = false,
             ExportMsg::NameEdited(name) => self.name = name,
+            ExportMsg::PresetChanged(index) => {
+                if let Some(preset) = usize::try_from(index)
+                    .ok()
+                    .and_then(|index| ExportPreset::ALL.get(index))
+                {
+                    self.apply(*preset, studio);
+                }
+            }
+            // A row changed by hand leaves the preset; picked again as it
+            // was - a field left as it is commits its own figure - it does
+            // not.
             ExportMsg::RateChanged(index) => {
-                self.rate = (index.max(0) as usize).min(Self::rates(studio).len() - 1);
+                let rate = (index.max(0) as usize).min(Self::rates(studio).len() - 1);
+                if rate != self.rate {
+                    self.rate = rate;
+                    self.preset = None;
+                }
             }
             // A codec this device cannot encode is not taken: the picker
             // says so under it, and the choice before stands.
             ExportMsg::CodecChanged(index) => {
                 let index = (index.max(0) as usize).min(concat_media::VideoCodec::ALL.len() - 1);
-                if writable(concat_media::VideoCodec::ALL[index]) {
+                if writable(concat_media::VideoCodec::ALL[index]) && index != self.codec {
                     self.codec = index;
+                    self.preset = None;
                 }
             }
-            ExportMsg::TenBitChanged(on) => self.ten_bit = on,
-            ExportMsg::HdrChanged(on) => self.sdr = !on,
+            ExportMsg::TenBitChanged(on) => {
+                if on != self.ten_bit {
+                    self.ten_bit = on;
+                    self.preset = None;
+                }
+            }
+            ExportMsg::HdrChanged(on) => {
+                if self.sdr == on {
+                    self.sdr = !on;
+                    self.preset = None;
+                }
+            }
             ExportMsg::BitrateChanged(mbps) => {
                 if mbps.is_finite() {
+                    let before = self.target_kbps(studio);
                     self.bitrate = ((mbps * 1000.0).round() as u32).clamp(500, 400_000);
                     self.custom = true;
+                    if self.bitrate != before {
+                        self.preset = None;
+                    }
                 }
             }
             ExportMsg::Again => {
@@ -185,13 +305,11 @@ impl ExportPane {
             ExportMsg::FolderChosen(folder) => {
                 self.folder = folder;
                 // Remember the Browse pick for this project so the next open
-                // uses it instead of the project folder (#836).
+                // uses it instead of the project folder (#836), and for every
+                // project with no pick of its own (#627).
                 if let Some(session) = studio.session.as_ref() {
                     let path = session.path().to_string();
-                    studio
-                        .prefs
-                        .export_folders
-                        .insert(path, self.folder.clone());
+                    studio.prefs.remember_export_folder(&path, &self.folder);
                     studio.prefs.save(&studio.host.dirs);
                 }
             }
@@ -263,6 +381,47 @@ impl ExportPane {
         }
     }
 
+    /// Sets every row the way `preset` wants them for this timeline - its
+    /// frame on the ladder, its rate, H.264 at eight bits and in SDR, its
+    /// bitrate - or leaves the sheet as it is for a timeline of another
+    /// shape, as a codec this device cannot write is not taken.
+    fn apply(&mut self, preset: ExportPreset, studio: &Studio) {
+        let own = studio.output_size();
+        if !preset.fits(own) {
+            return;
+        }
+        let (width, height) = preset.frame(own);
+        let short = width.min(height);
+        self.resolution = Self::ladder(studio)
+            .iter()
+            .position(|rung| *rung == short)
+            .unwrap_or_else(|| Self::own_rung(studio));
+        // The timeline's own rate leads the list.
+        let rates = Self::rates(studio);
+        let (num, den) = preset.rate(rates[0]);
+        self.rate = rates
+            .iter()
+            .position(|&(n, d)| n * den == num * d)
+            .unwrap_or(0);
+        let codec = preset.codec();
+        if writable(codec) {
+            self.codec = concat_media::VideoCodec::ALL
+                .iter()
+                .position(|known| *known == codec)
+                .unwrap_or(0);
+        }
+        self.ten_bit = false;
+        self.sdr = true;
+        match preset.kbps() {
+            Some(kbps) => {
+                self.bitrate = kbps;
+                self.custom = true;
+            }
+            None => self.custom = false,
+        }
+        self.preset = Some(preset);
+    }
+
     /// The resolution ladder for this project: the standard short sides,
     /// with the project's own among them where it is not already - a
     /// custom frame has its own rung - from largest to smallest.
@@ -323,8 +482,9 @@ impl ExportPane {
     }
 
     /// The rung of the ladder that is the project's own size: the one
-    /// the sheet lets be picked, since an edit exports at the size it was
-    /// cut at. https://github.com/jub0t/Concat/issues/109
+    /// the sheet exports at unless a preset asks for another, since an
+    /// edit exports at the size it was cut at.
+    /// https://github.com/jub0t/Concat/issues/109
     fn own_rung(studio: &Studio) -> usize {
         let own = Self::own_short(studio);
         Self::ladder(studio)
@@ -333,17 +493,9 @@ impl ExportPane {
             .unwrap_or(0)
     }
 
-    /// `short` scaled along the project's aspect and rounded to even
-    /// dimensions, which is what the encoder's chroma subsampling needs.
+    /// `short` scaled along the project's aspect; see [`frame_along`].
     fn frame_for(studio: &Studio, short: u32) -> (u32, u32) {
-        let (project_w, project_h) = studio.output_size();
-        let (project_w, project_h) = (project_w.max(1) as f64, project_h.max(1) as f64);
-        let even = |side: f64| ((side / 2.0).round() as u32 * 2).max(2);
-        if project_w >= project_h {
-            (even(short as f64 * project_w / project_h), short)
-        } else {
-            (short, even(short as f64 * project_h / project_w))
-        }
+        frame_along(studio.output_size(), short)
     }
 
     /// The frame the export renders at: the sheet's rung of the ladder,
@@ -677,6 +829,12 @@ impl ExportPane {
                 tf("export.contentsClips", &[&clips])
             }
             .into(),
+            preset: self
+                .preset
+                .and_then(|preset| ExportPreset::ALL.iter().position(|known| *known == preset))
+                .map_or(-1, |index| index as i32),
+            shorts_fits: ExportPreset::Shorts.fits(studio.output_size()),
+            youtube_fits: ExportPreset::YouTube.fits(studio.output_size()),
             resolution: self.resolution as i32,
             resolutions: {
                 let sizes: Vec<SharedString> = Self::ladder(studio)
@@ -774,6 +932,19 @@ impl ExportPane {
     }
 }
 
+/// A frame `short` pixels on its short side along the shape of `own`, and
+/// rounded to even dimensions, which is what the encoder's chroma
+/// subsampling needs.
+fn frame_along((width, height): (u32, u32), short: u32) -> (u32, u32) {
+    let (width, height) = (width.max(1) as f64, height.max(1) as f64);
+    let even = |side: f64| ((side / 2.0).round() as u32 * 2).max(2);
+    if width >= height {
+        (even(short as f64 * width / height), short)
+    } else {
+        (short, even(short as f64 * height / width))
+    }
+}
+
 /// Whether `codec` can be written here, as far as is known without
 /// opening an encoder on the window's thread, which on a phone is seconds
 /// of a window that does not answer. Until the start-up probe has found
@@ -836,5 +1007,41 @@ mod tests {
         assert_eq!(ExportPane::rate_name((25, 1)), "25 fps");
         assert_eq!(ExportPane::rate_name((15, 1)), "15 fps");
         assert_eq!(ExportPane::rate_name((12500, 1000)), "12.5 fps");
+    }
+
+    /// The phone apps' preset is the upload they ask for - 1080 × 1920 at
+    /// 30 fps, H.264 at 10 Mbps in an MP4, whose sound is AAC - from a 9:16
+    /// timeline of any size and from no other shape, at a size and a rate
+    /// the sheet offers; YouTube's keeps a 16:9 timeline's own frame and
+    /// rate, at the bitrate YouTube recommends for them.
+    #[test]
+    fn the_presets_are_the_uploads_each_app_asks_for() {
+        use concat_media::VideoCodec;
+        let shorts = ExportPreset::Shorts;
+        for timeline in [(1080, 1920), (720, 1280), (2160, 3840), (1088, 1934)] {
+            assert!(shorts.fits(timeline), "{timeline:?}");
+            assert_eq!(shorts.frame(timeline), (1080, 1920), "{timeline:?}");
+        }
+        for timeline in [(1920, 1080), (1080, 1080), (1080, 1350), (1080, 1440)] {
+            assert!(!shorts.fits(timeline), "{timeline:?}");
+        }
+        assert!(EXPORT_SHORT_SIDES.contains(&1080), "a rung of the ladder");
+        assert_eq!(shorts.rate((25, 1)), (30, 1));
+        assert_eq!(shorts.rate((60000, 1001)), (30, 1));
+        assert!(RATES.iter().any(|&(_, num, den)| (num, den) == (30, 1)));
+        assert_eq!(shorts.codec(), VideoCodec::H264);
+        assert_eq!(shorts.codec().container(), "mp4", "an MP4's sound is AAC");
+        assert_eq!(shorts.kbps(), Some(10_000));
+
+        let youtube = ExportPreset::YouTube;
+        for timeline in [(1920, 1080), (3840, 2160), (1280, 720)] {
+            assert!(youtube.fits(timeline), "{timeline:?}");
+            assert_eq!(youtube.frame(timeline), timeline);
+        }
+        assert!(!youtube.fits((1080, 1920)));
+        assert!(!youtube.fits((2560, 1080)), "21:9 is not 16:9");
+        assert_eq!(youtube.rate((24000, 1001)), (24000, 1001));
+        assert_eq!(youtube.codec(), VideoCodec::H264);
+        assert_eq!(youtube.kbps(), None, "the sheet's own, YouTube's table");
     }
 }

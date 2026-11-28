@@ -404,6 +404,7 @@
   "export.tenBitColour": "Kolor 10-bitowy",
   "export.timelineSize": "Oś czasu",
   "export.toneMapped": "Zmapowane do SDR, odtwarza się wszędzie",
+  "export.presetNeedsTall": "TikTok, Reels and Shorts need a 9:16 timeline.",
   "format.almostDone": "prawie gotowe",
   "format.anHourAgo": "godzinę temu",
   "format.daysAgo": "{0} dni temu",

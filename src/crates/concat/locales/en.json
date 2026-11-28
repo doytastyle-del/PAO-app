@@ -404,6 +404,7 @@
   "export.tenBitColour": "10-bit colour",
   "export.timelineSize": "Timeline",
   "export.toneMapped": "Tone-mapped, plays anywhere",
+  "export.presetNeedsTall": "TikTok, Reels and Shorts need a 9:16 timeline.",
   "format.almostDone": "almost done",
   "format.anHourAgo": "an hour ago",
   "format.daysAgo": "{0} days ago",

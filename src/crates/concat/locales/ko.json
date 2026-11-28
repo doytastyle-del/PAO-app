@@ -404,6 +404,7 @@
   "export.tenBitColour": "10비트 색상",
   "export.timelineSize": "타임라인",
   "export.toneMapped": "톤 매핑, 어디서나 재생",
+  "export.presetNeedsTall": "TikTok, Reels and Shorts need a 9:16 timeline.",
   "format.almostDone": "거의 완료",
   "format.anHourAgo": "1시간 전",
   "format.daysAgo": "{0}일 전",

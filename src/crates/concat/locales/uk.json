@@ -404,6 +404,7 @@
   "export.tenBitColour": "10-бітний колір",
   "export.timelineSize": "Часова шкала",
   "export.toneMapped": "Тонове відображення, відтворюється будь-де",
+  "export.presetNeedsTall": "TikTok, Reels and Shorts need a 9:16 timeline.",
   "format.almostDone": "майже готово",
   "format.anHourAgo": "годину тому",
   "format.daysAgo": "{0} дн. тому",

@@ -404,6 +404,7 @@
   "export.tenBitColour": "رنگ 10-bit",
   "export.timelineSize": "خط زمان",
   "export.toneMapped": "با Tone Mapping، همه‌جا پخش می‌شود",
+  "export.presetNeedsTall": "TikTok, Reels and Shorts need a 9:16 timeline.",
   "format.almostDone": "تقریباً تمام شد",
   "format.anHourAgo": "یک ساعت پیش",
   "format.daysAgo": "{0} روز پیش",

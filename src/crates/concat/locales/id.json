@@ -404,6 +404,7 @@
   "export.tenBitColour": "Warna 10-bit",
   "export.timelineSize": "Linimasa",
   "export.toneMapped": "Dipetakan nada, dapat diputar di mana saja",
+  "export.presetNeedsTall": "TikTok, Reels and Shorts need a 9:16 timeline.",
   "format.almostDone": "hampir selesai",
   "format.anHourAgo": "satu jam lalu",
   "format.daysAgo": "{0} hari lalu",

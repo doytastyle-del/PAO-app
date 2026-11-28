@@ -404,6 +404,7 @@
   "export.tenBitColour": "צבע 10 סיביות",
   "export.timelineSize": "ציר זמן",
   "export.toneMapped": "עם מיפוי טונים, מתנגן בכל מקום",
+  "export.presetNeedsTall": "TikTok, Reels and Shorts need a 9:16 timeline.",
   "format.almostDone": "כמעט סיים",
   "format.anHourAgo": "לפני שעה",
   "format.daysAgo": "לפני {0} ימים",

@@ -404,6 +404,7 @@
   "export.tenBitColour": "لون 10 بت",
   "export.timelineSize": "المخطط الزمني",
   "export.toneMapped": "مُعيَّن الدرجات، يعمل في أي مكان",
+  "export.presetNeedsTall": "TikTok, Reels and Shorts need a 9:16 timeline.",
   "format.almostDone": "على وشك الانتهاء",
   "format.anHourAgo": "قبل ساعة",
   "format.daysAgo": "قبل {0} أيام",

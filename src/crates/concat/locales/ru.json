@@ -404,6 +404,7 @@
   "export.tenBitColour": "10-битный цвет",
   "export.timelineSize": "Таймлайн",
   "export.toneMapped": "Приведено к SDR, играет везде",
+  "export.presetNeedsTall": "TikTok, Reels and Shorts need a 9:16 timeline.",
   "format.almostDone": "почти готово",
   "format.anHourAgo": "час назад",
   "format.daysAgo": "{0} дн. назад",

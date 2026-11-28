@@ -404,6 +404,7 @@
   "export.tenBitColour": "Màu 10-bit",
   "export.timelineSize": "Theo dòng thời gian",
   "export.toneMapped": "Ánh xạ tông màu, phát được trên mọi thiết bị",
+  "export.presetNeedsTall": "Để xuất cho TikTok, Reels và Shorts, dòng thời gian phải là khung dọc 9:16.",
   "format.almostDone": "sắp xong",
   "format.anHourAgo": "một giờ trước",
   "format.daysAgo": "{0} ngày trước",

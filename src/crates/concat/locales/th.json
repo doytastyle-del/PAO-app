@@ -404,6 +404,7 @@
   "export.tenBitColour": "สี 10 บิต",
   "export.timelineSize": "ไทม์ไลน์",
   "export.toneMapped": "แมปโทนแล้ว เล่นได้ทุกที่",
+  "export.presetNeedsTall": "TikTok, Reels and Shorts need a 9:16 timeline.",
   "format.almostDone": "ใกล้เสร็จแล้ว",
   "format.anHourAgo": "1 ชั่วโมงที่แล้ว",
   "format.daysAgo": "{0} วันที่แล้ว",

@@ -404,6 +404,7 @@
   "export.tenBitColour": "10 bites szín",
   "export.timelineSize": "Idővonal",
   "export.toneMapped": "Tónusleképezett, bárhol lejátszható",
+  "export.presetNeedsTall": "TikTok, Reels and Shorts need a 9:16 timeline.",
   "format.almostDone": "majdnem kész",
   "format.anHourAgo": "egy órája",
   "format.daysAgo": "{0} napja",

@@ -6,6 +6,7 @@ import { Theme } from "../theme/theme.slint";
 import { Glyph, Icon } from "../icons.slint";
 import { Button, CopyChip, DialogRow, DialogSection, Field, Progress } from "../primitives/modal.slint";
 import { NumberField } from "../primitives/number-field.slint";
+import { SegmentedControl } from "../primitives/segmented-control.slint";
 import { Select } from "../primitives/select.slint";
 import { Switch } from "../inspector/controls.slint";
 import { PaneScroll } from "../workspace/pane.slint";
@@ -36,6 +37,15 @@ export struct ExportData {
     duration: string,
     /// "8 clips · 3 titles"
     contents: string,
+    /// The preset the rows were set by, by its place on the preset row -
+    /// TikTok / Reels / Shorts, then YouTube 16:9 - or -1 for the person's
+    /// own choices: none picked, or a row changed by hand since.
+    preset: int,
+    /// Whether the timeline is the shape each preset is for: 9:16 for the
+    /// phone apps', 16:9 for YouTube's. A preset for another shape is
+    /// greyed.
+    shorts-fits: bool,
+    youtube-fits: bool,
     resolution: int,
     /// the resolution ladder as this project would come out at each
     /// rung - "1080 × 1920" on a 9:16 edit - with its names, and which
@@ -297,6 +307,7 @@ component DestinationSection inherits DialogSection {
 component OutputSection inherits DialogSection {
     in property <ExportData> data;
 
+    callback preset-changed(index: int);
     callback rate-changed(index: int);
     callback bitrate-changed(mbps: float);
     callback codec-changed(index: int);
@@ -305,11 +316,37 @@ component OutputSection inherits DialogSection {
 
     title: I18n.t("export.output");
 
+    // One press sets every row below the way the app wants its uploads;
+    // the rows stay the person's to change, and one changed by hand
+    // leaves the preset. The names are the apps', in no language's words,
+    // as the codecs' are. The row's width, without a label: the apps'
+    // three names need it.
+    SegmentedControl {
+        // A press lights a segment inside the control, which ends a
+        // plain binding: so it is set again from Rust's word, which
+        // drops the preset when a row is changed by hand.
+        property <int> shown: root.data.preset;
+        current: self.shown;
+        changed shown => { self.current = self.shown; }
+        options: ["TikTok / Reels / Shorts", "YouTube 16:9"];
+        disabled: [!root.data.shorts-fits, !root.data.youtube-fits];
+        changed(index) => { root.preset-changed(index); }
+    }
+
+    // Why the apps' preset is greyed, under it: the export does not
+    // reframe an edit, and those apps fill a phone with 9:16.
+    if !root.data.shorts-fits: Text {
+        text: I18n.t("export.presetNeedsTall");
+        color: Theme.fg-muted;
+        font-size: Theme.fs-prose;
+        wrap: word-wrap;
+    }
+
     DialogRow {
         label: I18n.t("export.resolution");
-        // The timeline's own size, which is the size it exports at: a
-        // 9:16 edit is 1080 × 1920. A fact, not a choice.
-        // https://github.com/jub0t/Concat/issues/109
+        // The size it exports at: the timeline's own - a 9:16 edit is
+        // 1080 × 1920 - or the one a preset asks for. A fact, not a
+        // choice. https://github.com/jub0t/Concat/issues/109
         HorizontalLayout {
             alignment: end;
             Text {
@@ -602,6 +639,7 @@ export component ExportDialog inherits Rectangle {
     callback closed();
     callback name-edited(name: string);
     callback browse();
+    callback preset-changed(index: int);
     callback rate-changed(index: int);
     callback codec-changed(index: int);
     callback ten-bit-changed(on: bool);
@@ -739,6 +777,7 @@ export component ExportDialog inherits Rectangle {
                         if !root.running: OutputSection {
                             data: root.data;
                             bitrate-changed(mbps) => { root.bitrate-changed(mbps); }
+                            preset-changed(index) => { root.preset-changed(index); }
                             rate-changed(index) => { root.rate-changed(index); }
                             codec-changed(index) => { root.codec-changed(index); }
                             ten-bit-changed(on) => { root.ten-bit-changed(on); }
@@ -779,6 +818,7 @@ export component ExportDialog inherits Rectangle {
                                 first: true;
                                 data: root.data;
                                 bitrate-changed(mbps) => { root.bitrate-changed(mbps); }
+                                preset-changed(index) => { root.preset-changed(index); }
                                 rate-changed(index) => { root.rate-changed(index); }
                                 codec-changed(index) => { root.codec-changed(index); }
                                 ten-bit-changed(on) => { root.ten-bit-changed(on); }
@@ -814,6 +854,7 @@ export component ExportDialog inherits Rectangle {
                                 first: true;
                                 data: root.data;
                                 bitrate-changed(mbps) => { root.bitrate-changed(mbps); }
+                                preset-changed(index) => { root.preset-changed(index); }
                                 rate-changed(index) => { root.rate-changed(index); }
                                 codec-changed(index) => { root.codec-changed(index); }
                                 ten-bit-changed(on) => { root.ten-bit-changed(on); }

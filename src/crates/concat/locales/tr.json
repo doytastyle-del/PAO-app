@@ -404,6 +404,7 @@
   "export.tenBitColour": "10 bit renk",
   "export.timelineSize": "Zaman çizelgesi",
   "export.toneMapped": "Ton eşlemeli, her yerde oynar",
+  "export.presetNeedsTall": "TikTok, Reels and Shorts need a 9:16 timeline.",
   "format.almostDone": "neredeyse bitti",
   "format.anHourAgo": "bir saat önce",
   "format.daysAgo": "{0} gün önce",

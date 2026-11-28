@@ -404,6 +404,7 @@
   "export.tenBitColour": "10-bits kleur",
   "export.timelineSize": "Tijdlijn",
   "export.toneMapped": "Omgezet naar SDR, speelt overal af",
+  "export.presetNeedsTall": "TikTok, Reels and Shorts need a 9:16 timeline.",
   "format.almostDone": "bijna klaar",
   "format.anHourAgo": "een uur geleden",
   "format.daysAgo": "{0} dagen geleden",

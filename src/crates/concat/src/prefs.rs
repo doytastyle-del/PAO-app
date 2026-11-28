@@ -230,6 +230,10 @@ pub struct Preferences {
     /// means the project's own folder (#750 / #836).
     #[serde(default)]
     pub export_folders: BTreeMap<String, String>,
+    /// The folder the last Browse pick chose, in whichever project: where a
+    /// project with no pick of its own exports to, so a folder chosen once
+    /// is the next export's too, after a restart as well (#627).
+    pub last_export_folder: Option<String>,
     /// What this run knows of the file; see [`OnDisk`].
     #[serde(skip)]
     disk: OnDisk,
@@ -435,6 +439,33 @@ impl Preferences {
         self.last_project_location
             .as_deref()
             .filter(|location| std::path::Path::new(location).is_dir())
+    }
+
+    /// Where the project at `project` exports to until the sheet is told
+    /// otherwise: the Browse pick remembered for it (#836), else the last
+    /// folder a Browse picked in any project (#627), else the project's own
+    /// folder. A remembered folder that is no longer one - a drive
+    /// unplugged, a folder deleted - is passed over, so an export is never
+    /// sent where it cannot be written.
+    pub fn export_folder_for(&self, project: &str) -> String {
+        [
+            self.export_folders.get(project),
+            self.last_export_folder.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|folder| std::path::Path::new(folder.as_str()).is_dir())
+        .cloned()
+        .unwrap_or_else(|| project.to_owned())
+    }
+
+    /// Remembers a Browse pick made in the project at `project`: as that
+    /// project's destination, and as every other project's that has none
+    /// of its own.
+    pub fn remember_export_folder(&mut self, project: &str, folder: &str) {
+        self.export_folders
+            .insert(project.to_owned(), folder.to_owned());
+        self.last_export_folder = Some(folder.to_owned());
     }
 
     /// Whether the magnet shows as on. On a phone, until the person says
@@ -872,6 +903,52 @@ mod tests {
         assert_eq!(prefs.dark, Some(false));
         assert_eq!(prefs.last_project_location, None);
         assert_eq!(prefs.project_location(), None);
+    }
+
+    /// A folder picked with Browse in one project is where the next project
+    /// exports to, after a restart as well; a project's own pick still comes
+    /// before it, and a remembered folder that has gone falls back to the
+    /// project's own (#627, #836).
+    #[test]
+    fn the_last_export_folder_is_the_next_exports_default() {
+        let dirs = scratch("export-folder");
+        let root = dirs.config.parent().expect("a root").to_path_buf();
+        let folder = |name: &str| {
+            let path = root.join(name);
+            std::fs::create_dir_all(&path).expect("a folder");
+            path.to_string_lossy().into_owned()
+        };
+        let (first, second, third) = (folder("first"), folder("second"), folder("third"));
+        let (sales, archive) = (folder("sales clips"), folder("archive"));
+
+        let mut prefs = Preferences::load(&dirs);
+        assert_eq!(
+            prefs.export_folder_for(&first),
+            first,
+            "nothing picked yet: the project's own"
+        );
+        prefs.remember_export_folder(&first, &sales);
+        prefs.save(&dirs);
+        assert_eq!(on_disk(&dirs)["lastExportFolder"], sales.as_str());
+
+        // The next run: a project that never picked goes where the last
+        // pick went.
+        let mut prefs = Preferences::load(&dirs);
+        assert_eq!(prefs.export_folder_for(&second), sales);
+        assert_eq!(prefs.export_folder_for(&first), sales);
+
+        // A later pick in another project moves the default, not a
+        // project's own pick.
+        prefs.remember_export_folder(&second, &archive);
+        assert_eq!(prefs.export_folder_for(&third), archive);
+        assert_eq!(prefs.export_folder_for(&first), sales);
+
+        // Gone, and the project's own folder is next in line.
+        std::fs::remove_dir(&archive).expect("removed");
+        assert_eq!(prefs.export_folder_for(&third), third);
+        assert_eq!(prefs.export_folder_for(&second), second);
+        assert_eq!(prefs.export_folder_for(&first), sales);
+        let _ = std::fs::remove_dir_all(root);
     }
     const NAMES: [&str; 3] = ["Lime", "Sky", "Violet"];
 

@@ -404,6 +404,7 @@
   "export.tenBitColour": "10-बिट रंग",
   "export.timelineSize": "टाइमलाइन",
   "export.toneMapped": "टोन-मैप्ड, हर जगह चलता है",
+  "export.presetNeedsTall": "TikTok, Reels and Shorts need a 9:16 timeline.",
   "format.almostDone": "लगभग हो गया",
   "format.anHourAgo": "एक घंटा पहले",
   "format.daysAgo": "{0} दिन पहले",
