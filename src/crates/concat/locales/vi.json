@@ -1083,6 +1083,7 @@
   "studio.stabilize": "Chống rung: {0}",
   "studio.stabilizeSkipped": "PAO bị đóng khi đang đo độ rung của một clip, nên bỏ qua chống rung của clip đó để mở dự án. Tắt rồi bật lại Chống rung để thử lại.",
   "studio.stereo": "âm thanh nổi",
+  "studio.stillHasNoSound": "Ảnh tĩnh không có âm thanh nên không thêm được hiệu ứng âm thanh.",
   "studio.textToSpeech": "Chuyển văn bản thành giọng nói…",
   "studio.timelineNowHdr": "{0} hiện dùng HDR (HLG) vì đã có clip HDR đầu tiên. Có thể đổi lại bằng nút Sửa đổi.",
   "studio.track": "Track {0}",
