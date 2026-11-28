@@ -1233,6 +1233,11 @@ impl Transcriber {
         // throughout has nothing to caption: whisper given silence alone is
         // where "thanks for watching" came from.
         let (reel, speech) = hear(&samples, speech_spans(dirs, &samples, threads), recipe);
+        // Stopped while the speech was found: no model is loaded for a run
+        // nobody wants, and the transcriber is not held through the load.
+        if cancel.load(Ordering::Relaxed) {
+            return Err(Halt::Cancelled);
+        }
         if reel.samples.is_empty() {
             return Ok(Vec::new());
         }
@@ -1251,6 +1256,12 @@ impl Transcriber {
             // Load before overwriting: a failed load keeps the old model.
             progress(JobStage::Loading);
             cpu_backend()?;
+            // Stopped as the load was announced, or while the GPU was looked
+            // up (a worker, new each run, looks it up every run): nothing
+            // is loaded.
+            if cancel.load(Ordering::Relaxed) {
+                return Err(Halt::Cancelled);
+            }
             let mut context_params = WhisperContextParameters::default();
             context_params.use_gpu(gpu);
             let context = WhisperContext::new_with_params(&model_path, context_params)
@@ -1265,6 +1276,11 @@ impl Transcriber {
         let mut state = context
             .create_state()
             .map_err(|error| format!("could not start transcribing: {error}"))?;
+        // Stopped while the model loaded or its state was made: whisper is
+        // not started, and the bar is not moved on to hearing.
+        if cancel.load(Ordering::Relaxed) {
+            return Err(Halt::Cancelled);
+        }
 
         // Whisper calls back as it starts each window, with how far into
         // the sound it is; the window it starts reads thirty seconds more.
@@ -1286,7 +1302,7 @@ impl Transcriber {
         } else if let Some(code) = asked {
             code
         } else if recipe.detect_over_speech {
-            let code = detect_language(&mut state, &reel.samples, threads)?;
+            let code = detect_language(&mut state, &reel.samples, threads, &cancel)?;
             if cancel.load(Ordering::Relaxed) {
                 return Err(Halt::Cancelled);
             }
@@ -1499,11 +1515,18 @@ const LANGUAGE_PROBE_MIN: f64 = 10.0;
 /// whisper's own detector over up to [`LANGUAGE_PROBES`] stretches of it.
 /// Each stretch costs one pass of the encoder, a window's worth of
 /// whisper's work less the decoding.
+///
+/// Stopped by `cancel` before each step: no pass of the encoder looks at
+/// the flag itself, and on a CPU with a large model each takes seconds.
 fn detect_language(
     state: &mut WhisperState,
     samples: &[f32],
     threads: usize,
-) -> Result<&'static str, String> {
+    cancel: &AtomicBool,
+) -> Result<&'static str, Halt> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(Halt::Cancelled);
+    }
     state
         .pcm_to_mel(samples, threads)
         .map_err(|error| format!("could not hear the language: {error}"))?;
@@ -1514,6 +1537,9 @@ fn detect_language(
         let offset = probe as f64 * 30.0;
         if probe > 0 && seconds - offset < LANGUAGE_PROBE_MIN {
             break;
+        }
+        if cancel.load(Ordering::Relaxed) {
+            return Err(Halt::Cancelled);
         }
         let (_, odds) = state
             .lang_detect((offset * 1000.0) as usize, threads)
@@ -1544,10 +1570,10 @@ fn detect_language(
         ranked[2].1,
     );
     whisper_rs::get_lang_str(ranked[0].0).ok_or_else(|| {
-        format!(
+        Halt::Failed(format!(
             "whisper heard language {}, which it cannot name",
             ranked[0].0
-        )
+        ))
     })
 }
 
@@ -1950,6 +1976,41 @@ pub(crate) mod tests {
             stopped.err()
         );
         assert!(stop.load(Ordering::Relaxed), "the caller's flag was raised");
+        let _ = std::fs::remove_dir_all(&scratch);
+    }
+
+    /// A run stopped as it says it is loading its model loads nothing: it
+    /// ends as a cancel, not as the failure to load the stand-in that a
+    /// run left alone comes to, and no model is kept.
+    #[test]
+    fn a_transcription_stopped_as_its_model_is_loaded_loads_nothing() {
+        let (scratch, dirs, request) = a_clip_under_a_folder_named_cancelled("loading");
+        a_second_of_tone(&request);
+        let transcriber = Transcriber::new();
+        let failed = transcriber
+            .transcribe(&dirs, &request, |_| {})
+            .expect_err("a stand-in is no model");
+        assert!(
+            failed
+                .failure()
+                .is_some_and(|why| why.contains("could not load the model")),
+            "a run left alone gets as far as the load: {failed}"
+        );
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopper = Arc::clone(&stop);
+        let stopped = transcriber.transcribe_stopped_by(&dirs, &request, stop, move |stage| {
+            if stage == JobStage::Loading {
+                stopper.store(true, Ordering::Relaxed);
+            }
+        });
+        assert!(
+            matches!(stopped, Err(Halt::Cancelled)),
+            "{:?}",
+            stopped.err()
+        );
+        assert_eq!(transcriber.loaded_model(), None, "no model is kept");
+        assert!(!transcriber.is_busy(), "the slot is free again");
         let _ = std::fs::remove_dir_all(&scratch);
     }
 
