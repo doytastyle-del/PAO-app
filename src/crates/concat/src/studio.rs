@@ -69,6 +69,7 @@ mod placing;
 mod project_files;
 mod publish;
 mod read_aloud;
+mod reframe;
 mod silence;
 mod speech;
 #[cfg(test)]
@@ -1085,6 +1086,9 @@ pub struct Studio {
     /// Duck music under speech is listening to the clips heard with one;
     /// see `studio::duck`.
     pub duck_busy: bool,
+    /// Reframe to follow the person is looking for them through a take; see
+    /// `studio::reframe`.
+    pub reframe_busy: bool,
     /// Filmstrips by media id: the picture, how many frames are in it, one
     /// frame's width and the strip's height, in the picture's own pixels.
     pub strips: HashMap<String, Strip>,
@@ -3197,6 +3201,7 @@ impl Studio {
             silence_busy: false,
             read_aloud_busy: false,
             duck_busy: false,
+            reframe_busy: false,
             strips: HashMap::new(),
             windows: HashMap::new(),
             art_pending: HashSet::new(),

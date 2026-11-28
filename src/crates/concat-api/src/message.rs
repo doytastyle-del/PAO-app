@@ -452,6 +452,23 @@ pub enum Request {
         #[serde(default)]
         release: Option<f64>,
     },
+    /// Reframes a video clip filmed wider than the frame - a 16:9 take on a
+    /// 9:16 timeline - to follow the person in it, one undo step: the
+    /// built-in person model finds them five times a second, the clip is
+    /// enlarged to fill the frame's height when it does not already, and
+    /// keys on its horizontal offset keep them in the middle as far as the
+    /// clip reaches without its edges showing, gliding rather than jumping
+    /// and holding still while no one is in view. The keys replace the
+    /// clip's offsetX keys. Refused for a clip that is not a video, one no
+    /// wider than the frame, one that is rotated or has keys on its scale,
+    /// offsetY, rotation or stretch, and one with no person found in it.
+    #[serde(rename = "clips.reframe")]
+    ClipsReframe {
+        /// The project folder.
+        path: String,
+        /// The video clip.
+        clip_id: String,
+    },
     /// Points a clip at another file, probed the way an import is: the
     /// clip keeps its place, length, effects and look, and shows the new
     /// file from the same in-point (or from its start, when the new file is

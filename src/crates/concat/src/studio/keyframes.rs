@@ -2354,6 +2354,34 @@ impl Studio {
                 "",
                 frameable,
             ));
+            // The person in a take wider than the frame followed across it,
+            // and the moves taken off again: see `studio::reframe`. A take
+            // that is turned or keyed is offered it too, to be told why not.
+            if clip.kind == model::ClipKind::Video {
+                let followable = matches!(
+                    concat_host::reframe::shot(self.project(), &clip.id),
+                    Ok(_) | Err(concat_host::reframe::Refusal::Animated)
+                );
+                let moved = clip.is_keyed(model::KeyProperty::OffsetX);
+                if followable {
+                    rows.push(action(
+                        "reframe",
+                        t("reframe.menu"),
+                        Glyph::None,
+                        "",
+                        !locked && !self.reframe_busy,
+                    ));
+                }
+                if followable || moved {
+                    rows.push(action(
+                        "unreframe",
+                        t("reframe.clear"),
+                        Glyph::None,
+                        "",
+                        !locked && moved,
+                    ));
+                }
+            }
             rows.push(rule());
         }
         // One slot, two verbs: the sound is either on its picture or off it.

@@ -178,6 +178,9 @@ impl Studio {
             // On the clip right-clicked alone: see `studio::duck`.
             "duck" => self.duck_under_speech(id),
             "unduck" => self.unduck(id),
+            // On the take right-clicked alone: see `studio::reframe`.
+            "reframe" => self.reframe(id),
+            "unreframe" => self.unreframe(id),
             // The clip right-clicked, or the selection when it is one of
             // it, as Delete takes it.
             "delete-left" | "delete-right" => {

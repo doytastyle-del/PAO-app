@@ -106,7 +106,10 @@ impl Cutouts {
         models::installed(&self.data, id)
     }
 
-    fn selfie(&self) -> Result<Arc<Segmenter>, String> {
+    /// The compiled-in person model, loaded on first use and kept: what a
+    /// cutout falls back to, and what a reframe finds its person with
+    /// (`crate::reframe`).
+    pub fn selfie(&self) -> Result<Arc<Segmenter>, String> {
         self.selfie
             .get_or_init(|| Segmenter::selfie().map(Arc::new))
             .clone()
