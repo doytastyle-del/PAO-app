@@ -56,7 +56,9 @@ pub struct TextPreset {
     /// Stable for ever; "default" is the plain title.
     pub id: String,
     pub name: String,
-    /// The look, with `content` as the words the card places.
+    /// The look, with `content` as the words the card places; the plain
+    /// title's are put in the interface's language as it is placed (see
+    /// [`placed_style`]).
     pub style: TextStyle,
     /// Where the title sits, as a frame-height fraction from the centre,
     /// when the preset has an opinion - a lower third does.
@@ -353,6 +355,17 @@ pub fn installed_fonts(dirs: &AppDirs) -> Vec<(String, String)> {
     out
 }
 
+/// The look a title placed from `preset` starts in. The plain title's
+/// words are only somewhere to start typing, so they are in the
+/// interface's language; every other preset's words are its own.
+pub fn placed_style(preset: &TextPreset) -> TextStyle {
+    let mut style = preset.style.clone();
+    if preset.id == "default" {
+        style.content = crate::i18n::t("studio.newTitle");
+    }
+    style
+}
+
 /// Puts the preset's font where the app keeps fonts, if it is not there
 /// already, and says how to register it: the family the style names and
 /// the installed file. None for a preset that brings no font, or whose
@@ -382,6 +395,27 @@ mod tests {
                 preset.id
             );
         }
+    }
+
+    /// A plain title placed in a Vietnamese window starts with Vietnamese
+    /// words, and in an English one with English; a styled preset's words
+    /// are its own in either.
+    #[test]
+    fn the_plain_title_starts_in_the_interface_s_language() {
+        let _language = crate::i18n::language_lock();
+        let root = std::env::temp_dir().join(format!("concat-presets-{}", std::process::id()));
+        let dirs = AppDirs::under(&root);
+        let presets = builtin();
+        let impact = presets
+            .iter()
+            .find(|preset| preset.id == "concat.impact")
+            .expect("ships");
+        let words = || [&presets[0], impact].map(|preset| placed_style(preset).content);
+        crate::i18n::select("vi", &dirs);
+        let vietnamese = words();
+        crate::i18n::select(crate::i18n::ENGLISH, &dirs);
+        assert_eq!(vietnamese, ["Tiêu đề mới", "IMPACT"]);
+        assert_eq!(words(), ["New title", "IMPACT"]);
     }
 
     /// A file under text-presets/ that does not parse would be skipped
