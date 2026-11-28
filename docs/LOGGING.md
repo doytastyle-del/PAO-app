@@ -15,9 +15,9 @@ Without the app:
 
 | System | Folder |
 |---|---|
-| Windows | `%LOCALAPPDATA%\app.concat.editor\logs` |
-| macOS | `~/Library/Application Support/app.concat.editor/logs` |
-| Linux | `~/.local/share/app.concat.editor/logs` |
+| Windows | `%LOCALAPPDATA%\app.pao.editor\logs` |
+| macOS | `~/Library/Application Support/app.pao.editor/logs` |
+| Linux | `~/.local/share/app.pao.editor/logs` |
 
 On Android, **Settings › About › Share the log** hands this run's file and the
 one before it to the phone's share sheet (and leaves a copy in

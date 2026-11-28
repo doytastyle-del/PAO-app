@@ -21,16 +21,18 @@
 
 use std::path::{Path, PathBuf};
 
-/// The app identifier, which is also the folder name everywhere. Every
-/// release so far has used it; a phone treats a new one as another app,
-/// so it changes only with a domain of the project's own behind it.
-pub const IDENTIFIER: &str = "app.concat.editor";
+/// The app identifier, which is also the folder name everywhere: PAO's
+/// own, the bundle identifier PAO.app carries, so PAO keeps its settings,
+/// recents, models and logs apart from an upstream Concat.app on the same
+/// machine.
+pub const IDENTIFIER: &str = "app.pao.editor";
 
-/// The identifier builds of `main` used between 2026-10-26 and
-/// 2026-11-04, never released. Those builds moved the folder to it and
-/// left a link at the old name, which [`IDENTIFIER`] now finds again;
-/// [`adopt`] moves the folder back where there is no link.
-const FORMER_IDENTIFIER: &str = "org.standalones.concat";
+/// The folders the builds before PAO's own identifier used, newest first:
+/// Concat's `app.concat.editor`, and `org.standalones.concat`, which some
+/// of Concat's builds moved it to, leaving a link at the other name.
+/// [`adopt`] copies the first that is a folder - through a link - into
+/// PAO's, once, and leaves it for Concat.app.
+const FORMER_IDENTIFIERS: [&str; 2] = ["app.concat.editor", "org.standalones.concat"];
 
 /// The app's own directories on this machine.
 #[derive(Clone, Debug)]
@@ -158,19 +160,23 @@ fn move_data(from: &Path, to: &Path) {
     }
 }
 
-/// Moves the folder the former identifier named, beside `folder`, to
+/// Copies the folder a former identifier named, beside `folder`, into
 /// `folder`, once: the settings, recents, models and the user's own sounds
-/// and voices of every build before the rename, so an update does not
-/// open on an empty app and fetch every model again. Nothing happens when
-/// `folder` exists already or there is nothing to move.
+/// and voices of the builds before PAO's own identifier, so the first run
+/// under it does not open on an empty app and fetch every model again.
+/// Nothing happens when `folder` exists already or there is nothing to
+/// copy.
 ///
-/// A link is left where the old folder was, to the new one: a project
-/// that took a sound from the Audio page or a saved voice holds its path,
-/// under the old name, and finds it through the link. A symbolic link on
-/// a Mac and on Linux, a directory junction on Windows, which needs no
-/// rights a symbolic link would. A folder that will not move - another
-/// volume, something holding it open - is left where it is, and the app
-/// starts afresh beside it rather than not at all.
+/// A copy, not a move: the old folder stays for an upstream Concat.app on
+/// the same machine, which shares it no longer, and a project that took a
+/// sound from the Audio page or a saved voice still finds it at the path
+/// it holds. On a Mac the copy is a clone (`cp -c`), which takes no room
+/// until either side changes, so hundreds of megabytes of models cost
+/// nothing; elsewhere, or where cloning fails, the files are copied. It is
+/// made beside `folder` under a working name and renamed into place only
+/// once whole, so a copy cut short is never taken for the app's folder: it
+/// is cleared and made again on the next run. A copy that fails leaves the
+/// app starting afresh in `folder`, as a first run does.
 fn adopt(folder: &Path) {
     let (Some(parent), Some(name)) = (folder.parent(), folder.file_name()) else {
         return;
@@ -178,50 +184,69 @@ fn adopt(folder: &Path) {
     if name != IDENTIFIER || folder.exists() {
         return;
     }
-    let former = parent.join(FORMER_IDENTIFIER);
-    if !former.is_dir() || former.is_symlink() {
+    let Some(former) = FORMER_IDENTIFIERS
+        .iter()
+        .filter_map(|former| std::fs::canonicalize(parent.join(former)).ok())
+        .find(|former| former.is_dir())
+    else {
         return;
-    }
-    if let Err(error) = std::fs::rename(&former, folder) {
+    };
+    let working = parent.join(format!("{IDENTIFIER}.copying"));
+    let _ = std::fs::remove_dir_all(&working);
+    if let Err(error) = copy_tree(&former, &working) {
         log::warn!(
-            "could not move {} to {}: {error}",
+            "could not copy {} to {}: {error}",
             former.display(),
             folder.display()
         );
+        let _ = std::fs::remove_dir_all(&working);
         return;
     }
-    if let Err(error) = link(folder, &former) {
-        log::warn!("could not leave a link at {}: {error}", former.display());
+    if let Err(error) = std::fs::rename(&working, folder) {
+        log::warn!(
+            "could not put the copy of {} in place at {}: {error}",
+            former.display(),
+            folder.display()
+        );
+        let _ = std::fs::remove_dir_all(&working);
     }
 }
 
-#[cfg(unix)]
-fn link(target: &Path, at: &Path) -> std::io::Result<()> {
-    std::os::unix::fs::symlink(target, at)
-}
-
-#[cfg(windows)]
-fn link(target: &Path, at: &Path) -> std::io::Result<()> {
-    use std::os::windows::process::CommandExt;
-    /// No console window flashing up behind the app's for it.
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let status = std::process::Command::new("cmd")
-        .args(["/C", "mklink", "/J"])
-        .arg(at)
-        .arg(target)
-        .creation_flags(CREATE_NO_WINDOW)
-        .status()?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(std::io::Error::other(format!(
-            "mklink /J answered {status}"
-        )))
+/// `from`, a folder, copied whole to `to`, which does not exist yet: by
+/// cloning on a Mac where the volume can, else file by file, links kept as
+/// links.
+fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
+    if cfg!(target_os = "macos") {
+        let cloned = std::process::Command::new("/bin/cp")
+            .arg("-cR")
+            .arg(from)
+            .arg(to)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
+        if cloned.is_ok_and(|status| status.success()) {
+            return Ok(());
+        }
+        let _ = std::fs::remove_dir_all(to);
     }
+    copy_files(from, to)
 }
 
-#[cfg(not(any(unix, windows)))]
-fn link(_target: &Path, _at: &Path) -> std::io::Result<()> {
+fn copy_files(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let (source, target) = (entry.path(), to.join(entry.file_name()));
+        let kind = entry.file_type()?;
+        if kind.is_symlink() {
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(std::fs::read_link(&source)?, &target)?;
+        } else if kind.is_dir() {
+            copy_files(&source, &target)?;
+        } else {
+            std::fs::copy(&source, &target)?;
+        }
+    }
     Ok(())
 }
 
@@ -325,30 +350,79 @@ mod tests {
         );
     }
 
-    /// A folder under the former identifier moves to the new name with
-    /// everything in it, once, and its old path still reaches it.
+    /// The folder of a former identifier - reached through the link some
+    /// of Concat's builds left at the other name - is copied into PAO's,
+    /// whole, once; the old one stays as it was, for Concat.app and for
+    /// paths projects hold; and a folder already there is left be.
     #[test]
-    fn the_former_identifiers_folder_is_adopted() {
+    fn the_former_identifiers_folder_is_copied_in() {
         let root = std::env::temp_dir().join(format!("concat-adopt-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let former = root.join(FORMER_IDENTIFIER);
-        std::fs::create_dir_all(former.join("voices")).unwrap();
-        std::fs::write(former.join("settings.json"), b"{}").unwrap();
-        std::fs::write(former.join("voices").join("me.wav"), b"voice").unwrap();
+        let real = root.join("org.standalones.concat");
+        std::fs::create_dir_all(real.join("voices")).unwrap();
+        std::fs::create_dir_all(real.join("whisper-models")).unwrap();
+        std::fs::write(real.join("settings.json"), b"{}").unwrap();
+        std::fs::write(real.join("voices").join("me.wav"), b"voice").unwrap();
+        std::fs::write(real.join("whisper-models").join("ggml.bin"), b"model").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&real, root.join("app.concat.editor")).unwrap();
 
         let folder = root.join(IDENTIFIER);
         adopt(&folder);
-        assert!(folder.join("settings.json").is_file());
-        assert!(folder.join("voices").join("me.wav").is_file());
-        // A project's path under the old name still finds the file.
+        assert!(
+            folder.is_dir() && !folder.is_symlink(),
+            "a folder of its own"
+        );
+        assert_eq!(std::fs::read(folder.join("settings.json")).unwrap(), b"{}");
         assert_eq!(
-            std::fs::read(former.join("voices").join("me.wav")).unwrap(),
+            std::fs::read(folder.join("voices").join("me.wav")).unwrap(),
+            b"voice"
+        );
+        assert_eq!(
+            std::fs::read(folder.join("whisper-models").join("ggml.bin")).unwrap(),
+            b"model"
+        );
+        assert!(
+            !root.join(format!("{IDENTIFIER}.copying")).exists(),
+            "no working copy left"
+        );
+        // The old folder is untouched.
+        assert_eq!(
+            std::fs::read(real.join("voices").join("me.wav")).unwrap(),
             b"voice"
         );
 
-        // Run again, nothing changes; and a folder already there is left be.
+        // Run again: what PAO changed in its own folder is kept.
+        std::fs::write(folder.join("settings.json"), b"{\"dark\":true}").unwrap();
         adopt(&folder);
-        assert!(folder.join("settings.json").is_file());
+        assert_eq!(
+            std::fs::read(folder.join("settings.json")).unwrap(),
+            b"{\"dark\":true}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A copy cut short - its working folder left behind - is cleared and
+    /// made again, never taken for the app's folder.
+    #[test]
+    fn a_copy_cut_short_is_made_again() {
+        let root = std::env::temp_dir().join(format!("concat-adopt-short-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let former = root.join("app.concat.editor");
+        std::fs::create_dir_all(&former).unwrap();
+        std::fs::write(former.join("recents.json"), b"[]").unwrap();
+        let working = root.join(format!("{IDENTIFIER}.copying"));
+        std::fs::create_dir_all(&working).unwrap();
+        std::fs::write(working.join("half"), b"").unwrap();
+
+        let folder = root.join(IDENTIFIER);
+        adopt(&folder);
+        assert!(folder.join("recents.json").is_file());
+        assert!(
+            !folder.join("half").exists(),
+            "the cut-short copy was not used"
+        );
+        assert!(!working.exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 
