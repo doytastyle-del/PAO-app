@@ -418,9 +418,11 @@ impl Studio {
 /// The look then takes that caption's style, so the lane keeps one look,
 /// captions laid on it later take this one, and `SetCaptionLook` suits the
 /// highlight's colours and the sales words picked out to it again.
-/// SetCaptionLook puts every caption of the lane at the look's height, so
-/// a lane of one caption takes that caption's own. Nothing for a lane
-/// whose style did not change.
+/// SetCaptionLook puts every caption of the lane at the look's height: the
+/// look takes the height a lane's captions all stand at - its one caption,
+/// or all of them moved together - and a caption placed elsewhere is put
+/// back where it was, so a restyle moves none. Nothing for a lane whose
+/// style did not change.
 fn lane_looks_follow(ids: &[String], before: &Timeline, after: &Timeline) -> Vec<Command> {
     // A style as a lane's look holds it: without words or runs.
     let bare = |style: &TextStyle| TextStyle {
@@ -464,27 +466,49 @@ fn lane_looks_follow(ids: &[String], before: &Timeline, after: &Timeline) -> Vec
         if !restyled {
             continue;
         }
-        let on_lane = before
+        let heights: Vec<(&str, f64)> = after
             .clips
             .iter()
             .filter(|other| other.track_id == clip.track_id && other.kind == model::ClipKind::Text)
-            .count();
-        if ids.len() < 2 && on_lane > 1 {
+            .map(|other| (other.id.as_str(), other.offset_y))
+            .collect();
+        if ids.len() < 2 && heights.len() > 1 {
             continue;
         }
+        // The lane's height as its captions show it: the one they all stand
+        // at - a lane of one, or a lane moved as a whole, which leaves the
+        // look's own behind - else the look's.
+        let shared = heights.first().map(|(_, height)| *height).filter(|first| {
+            heights
+                .iter()
+                .all(|(_, height)| (height - first).abs() < 1e-9)
+        });
         let next = model::CaptionLook {
             style: next_style,
-            offset_y: if on_lane == 1 {
-                clip.offset_y
-            } else {
-                look.offset_y
-            },
+            offset_y: shared.unwrap_or(look.offset_y),
         };
         if next.style != look.style {
+            let lane_height = next.offset_y;
             commands.push(Command::SetCaptionLook {
                 track_id: clip.track_id.clone(),
                 look: Some(next),
             });
+            // SetCaptionLook puts every caption at the look's height, and a
+            // restyle moves none: each caption placed elsewhere goes back
+            // where it was, in the same step.
+            for (id, height) in heights {
+                if (height - lane_height).abs() > 1e-9 {
+                    commands.push(Command::SetClipTransform {
+                        clip_id: id.to_owned(),
+                        scale: None,
+                        offset_x: None,
+                        offset_y: Some(height),
+                        rotation: None,
+                        stretch_x: None,
+                        stretch_y: None,
+                    });
+                }
+            }
         }
     }
     commands
@@ -570,29 +594,44 @@ mod tests {
     }
 
     /// One caption of several restyled alone keeps its own look and leaves
-    /// the lane's; the batch of them all moves the lane's, at its height.
+    /// the lane's; the batch of them all moves the lane's, at the look's
+    /// height where its captions stand at different ones.
     #[test]
     fn one_caption_of_several_keeps_the_lanes_look() {
         let (before, lane_id) = lane(&["Giảm giá", "mua ngay"]);
         let ids = captions_on(&before, &lane_id);
         let after = restyled(&before, &ids[0], "#ffd60a", 0.12);
         assert!(lane_looks_follow(&ids[..1], &before, &after).is_empty());
-        let after = restyled(&after, &ids[1], "#ffd60a", 0.12);
+        let after = restyled(&after, &ids[1], "#ffd60a", 0.2);
         let lane_height = before
             .track(&lane_id)
             .and_then(|track| track.captions.as_ref())
             .expect("a look")
             .offset_y;
         let followed = lane_looks_follow(&ids, &before, &after);
-        let [
-            Command::SetCaptionLook {
-                look: Some(look), ..
-            },
-        ] = followed.as_slice()
+        let Some(Command::SetCaptionLook {
+            look: Some(look), ..
+        }) = followed.first()
         else {
             panic!("the lane's look does not follow its batch");
         };
         assert!((look.offset_y - lane_height).abs() < 1e-9);
+        let kept: Vec<(String, f64)> = lane_looks_follow(&ids, &before, &after)
+            .into_iter()
+            .filter_map(|command| match command {
+                Command::SetClipTransform {
+                    clip_id,
+                    offset_y: Some(height),
+                    ..
+                } => Some((clip_id, height)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            kept,
+            [(ids[0].clone(), 0.12), (ids[1].clone(), 0.2)],
+            "each caption stays where it was put"
+        );
         assert!(
             lane_looks_follow(&ids, &before, &before).is_empty(),
             "nothing changed"
@@ -690,6 +729,32 @@ mod tests {
             panic!("the lane's look does not follow: {followed:?}");
         };
         assert_eq!(look.style.color, "#ffd60a");
+    }
+
+    /// A lane moved as a whole and later restyled stays where it was
+    /// moved: the move left the look's height behind.
+    #[test]
+    fn a_lane_moved_as_a_whole_keeps_its_height_when_restyled() {
+        let (placed, lane_id) = lane(&["Giảm giá", "mua ngay", "hôm nay"]);
+        let ids = captions_on(&placed, &lane_id);
+        let mut before = placed.clone();
+        for id in &ids {
+            before.clip_mut(id).expect("a caption").offset_y = 0.1;
+        }
+        let mut after = before.clone();
+        for id in &ids {
+            after = restyled(&after, id, "#ffd60a", 0.1);
+        }
+        let followed = lane_looks_follow(&ids, &before, &after);
+        let [
+            Command::SetCaptionLook {
+                look: Some(look), ..
+            },
+        ] = followed.as_slice()
+        else {
+            panic!("the lane's look does not follow: {followed:?}");
+        };
+        assert!((look.offset_y - 0.1).abs() < 1e-9, "{}", look.offset_y);
     }
 
     /// An edit of a whole lane that is not a restyle - its captions moved,
