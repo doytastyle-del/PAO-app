@@ -475,10 +475,10 @@ impl From<Missed> for Stopped {
 /// however much of `partial` is already there. [`attempt`] with its
 /// reasons spelled out as text, for a caller that tries its own sources.
 ///
-/// Setting `cancel` ends it with [`Halt::Cancelled`], and so does a source
-/// that fails once `cancel` is set, as in [`fetch`]: a stalled connection
-/// is not asked about the flag until its read gives up, and what it gives
-/// up with is the stop that was asked for, not a failure to tell anyone.
+/// Setting `cancel` ends it with [`Halt::Cancelled`] within a beat, a
+/// stalled connection's as well (see [`attempt`]), and so does a source
+/// that fails once `cancel` is set, as in [`fetch`]: what it fails with is
+/// the stop that was asked for, not a failure to tell anyone.
 pub fn download(
     url: &str,
     partial: &Path,
@@ -486,11 +486,19 @@ pub fn download(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<(u64, u64), Halt> {
-    attempt(url, partial, estimate, cancel, progress).map_err(|stopped| match stopped {
+    attempt(url, partial, estimate, cancel, progress)
+        .map_err(|stopped| halt_of(stopped, cancel.load(Ordering::Relaxed)))
+}
+
+/// How a [`download`] that ended without the file ended, `cancelled` its
+/// flag as it ended: a source that failed while a stop was pending - a
+/// full disk as the person pressed Stop - ends as the stop.
+fn halt_of(stopped: Stopped, cancelled: bool) -> Halt {
+    match stopped {
         Stopped::Cancelled => Halt::Cancelled,
-        Stopped::Missed(_) if cancel.load(Ordering::Relaxed) => Halt::Cancelled,
+        Stopped::Missed(_) if cancelled => Halt::Cancelled,
         Stopped::Missed(miss) => Halt::Failed(miss.message),
-    })
+    }
 }
 
 /// One attempt at one URL, streamed into `partial`, taking up from
@@ -507,7 +515,14 @@ pub fn download(
 /// not trusted here.
 ///
 /// `progress` is called with (received, total) every couple of megabytes.
-/// Setting `cancel` ends it with [`Stopped::Cancelled`] at the next chunk.
+/// Setting `cancel` ends it with [`Stopped::Cancelled`] within a beat,
+/// whatever the network is doing: the request and every read are made on
+/// a thread of their own (see [`fetch_into`]), and this one looks at the
+/// flag between the pieces they hand over. A connection that stalls keeps
+/// that thread in `read`, where no flag can reach it, until the read
+/// timeout - thirty seconds without a byte - calls the download dead; a
+/// stop no longer waits for it, and the thread ends on its own once its
+/// read does, the connection with it.
 fn attempt(
     url: &str,
     partial: &Path,
@@ -515,7 +530,7 @@ fn attempt(
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<(u64, u64), Stopped> {
-    use std::io::{Read, Write};
+    use std::io::Write;
 
     let local = |message: String| Missed {
         message,
@@ -525,24 +540,20 @@ fn attempt(
     let already = std::fs::metadata(partial)
         .map(|meta| meta.len())
         .unwrap_or(0);
+    if cancel.load(Ordering::Relaxed) {
+        return Err(Stopped::Cancelled);
+    }
 
-    // A read timeout: a stalled connection blocks in `read` with the
-    // cancel flag unreachable, and thirty seconds without a byte means
-    // the download is dead.
-    let response = match crate::net::get(
-        url,
-        std::time::Duration::from_secs(20),
-        std::time::Duration::from_secs(30),
-        crate::net::Trust::System,
-        &|request| {
-            if already > 0 {
-                request.set("Range", &format!("bytes={already}-"))
-            } else {
-                request
-            }
-        },
-    ) {
-        Ok(response) => response,
+    let (answered, answer) = std::sync::mpsc::sync_channel(1);
+    let (sent, pieces) = std::sync::mpsc::sync_channel(PIECES_AHEAD);
+    let source = url.to_owned();
+    std::thread::Builder::new()
+        .name("model download".to_owned())
+        .spawn(move || fetch_into(&source, already, &answered, &sent))
+        .map_err(|error| local(format!("could not start downloading {url}: {error}")))?;
+
+    let (status, remaining) = match next_piece(&answer, cancel, url)? {
+        Ok(answer) => answer,
         // Range not satisfiable: everything is already here. Let the
         // caller's digest check say whether it is the file.
         Err(failure) if already > 0 && matches!(failure.error, ureq::Error::Status(416, _)) => {
@@ -557,10 +568,7 @@ fn attempt(
         }
     };
 
-    let resumed = response.status() == 206;
-    let remaining = response
-        .header("Content-Length")
-        .and_then(|value| value.parse::<u64>().ok());
+    let resumed = status == 206;
     let (mut received, total) = if resumed {
         (
             already,
@@ -576,26 +584,21 @@ fn attempt(
     }
     .map_err(|error| local(format!("could not write {}: {error}", partial.display())))?;
 
-    let mut reader = response.into_reader();
-    let mut buffer = [0u8; 64 * 1024];
     let mut reported = received;
     progress(received, total);
     loop {
-        if cancel.load(Ordering::Relaxed) {
-            // The partial stays: it is where the next attempt picks up.
-            return Err(Stopped::Cancelled);
-        }
-        let read = reader.read(&mut buffer).map_err(|error| Missed {
+        // A stop leaves the partial: it is where the next attempt picks up.
+        let piece = next_piece(&pieces, cancel, url)?.map_err(|error| Missed {
             message: format!("{url} stopped partway: {error}"),
             cause: Some(crate::net::classify_io(&error)),
             proxy: None,
         })?;
-        if read == 0 {
+        if piece.is_empty() {
             break;
         }
-        file.write_all(&buffer[..read])
+        file.write_all(&piece)
             .map_err(|error| local(format!("could not write {}: {error}", partial.display())))?;
-        received += read as u64;
+        received += piece.len() as u64;
         // Every 2 MB, not every chunk: a progress bar cannot use more.
         if received - reported >= 2 * 1024 * 1024 {
             reported = received;
@@ -612,6 +615,103 @@ fn attempt(
         }));
     }
     Ok((received, received.max(total)))
+}
+
+/// How long [`attempt`] waits for the next piece before it looks at its
+/// flag again: how soon a stop is heard however stalled the network is.
+const BEAT: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// How many pieces of 64 KB the fetching thread reads ahead of the file.
+const PIECES_AHEAD: usize = 8;
+
+/// What the server answered: its status and the length it says follows,
+/// or why there was no answer.
+type Answer = Result<(u16, Option<u64>), Box<crate::net::Failure>>;
+
+/// One source fetched on a thread of its own, for [`attempt`]: the request
+/// for what follows the `already` bytes on disk, its answer handed over
+/// through `answered`, then the body in pieces through `sent` as they
+/// come, and an empty piece at its end or what broke it. Ends as soon as
+/// nobody takes what it hands over.
+fn fetch_into(
+    url: &str,
+    already: u64,
+    answered: &std::sync::mpsc::SyncSender<Answer>,
+    sent: &std::sync::mpsc::SyncSender<std::io::Result<Vec<u8>>>,
+) {
+    use std::io::Read;
+
+    // A read timeout: thirty seconds without a byte means the download is
+    // dead.
+    let response = match crate::net::get(
+        url,
+        std::time::Duration::from_secs(20),
+        std::time::Duration::from_secs(30),
+        crate::net::Trust::System,
+        &|request| {
+            if already > 0 {
+                request.set("Range", &format!("bytes={already}-"))
+            } else {
+                request
+            }
+        },
+    ) {
+        Ok(response) => response,
+        Err(failure) => {
+            let _ = answered.send(Err(failure));
+            return;
+        }
+    };
+    let length = response
+        .header("Content-Length")
+        .and_then(|value| value.parse::<u64>().ok());
+    if answered.send(Ok((response.status(), length))).is_err() {
+        return;
+    }
+    let mut reader = response.into_reader();
+    loop {
+        let mut buffer = vec![0u8; 64 * 1024];
+        let piece = match reader.read(&mut buffer) {
+            Ok(read) => {
+                buffer.truncate(read);
+                Ok(buffer)
+            }
+            Err(error) => Err(error),
+        };
+        let last = !matches!(&piece, Ok(bytes) if !bytes.is_empty());
+        if sent.send(piece).is_err() || last {
+            return;
+        }
+    }
+}
+
+/// What `from` hands over next, waited for a [`BEAT`] at a time with
+/// `cancel` looked at in between: [`Stopped::Cancelled`] once it is set,
+/// and a failure should the fetching thread go without a word.
+fn next_piece<T>(
+    from: &std::sync::mpsc::Receiver<T>,
+    cancel: &AtomicBool,
+    url: &str,
+) -> Result<T, Stopped> {
+    use std::sync::mpsc::RecvTimeoutError;
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(Stopped::Cancelled);
+        }
+        match from.recv_timeout(BEAT) {
+            Ok(piece) => return Ok(piece),
+            Err(RecvTimeoutError::Timeout) => {}
+            // Not this computer's doing, as far as anyone can tell: the
+            // next source is tried, as after any other failure of this one.
+            Err(RecvTimeoutError::Disconnected) => {
+                return Err(Stopped::Missed(Missed {
+                    message: format!("{url} stopped partway: the download ended without a word"),
+                    cause: Some(Cause::Other),
+                    proxy: None,
+                }));
+            }
+        }
+    }
 }
 
 /// Checks a finished download against the digest the table carries.
@@ -827,20 +927,89 @@ mod tests {
 
     #[test]
     fn a_download_told_to_stop_ends_as_a_cancel_and_keeps_its_partial() {
-        let url = format!("{}/model.bin", serve_once(vec![3u8; 300_000]));
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let port = listener.local_addr().expect("an address").port();
+        listener.set_nonblocking(true).expect("non-blocking");
+        let url = format!("http://127.0.0.1:{port}/model.bin");
         let partial =
             std::env::temp_dir().join(format!("concat-models-stopped-{}.part", std::process::id()));
-        let _ = std::fs::remove_file(&partial);
-        // Asked to stop before the first byte: the answer arrives, and the
-        // first look at the flag ends it.
+        // Asked to stop before it begins: nothing is asked of the source,
+        // and what an earlier attempt left is left as it was.
+        std::fs::write(&partial, [7u8; 1000]).expect("a partial");
         let cancel = AtomicBool::new(true);
         let stopped = download(&url, &partial, 0, &cancel, &mut |_, _| {});
+        let kept = std::fs::read(&partial).expect("the partial");
+        let _ = std::fs::remove_file(&partial);
         assert_eq!(stopped, Err(Halt::Cancelled));
-        assert!(
-            std::fs::exists(&partial).unwrap_or(false),
+        assert_eq!(
+            kept, [7u8; 1000],
             "the partial is where the next attempt picks up"
         );
+        assert!(
+            matches!(listener.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock),
+            "nothing connected"
+        );
+    }
+
+    /// A connection that stalls part-way - the answer and some bytes come,
+    /// then nothing - hears a stop within a beat or two, not when its read
+    /// gives up thirty seconds on, and keeps what came as its partial.
+    #[test]
+    fn a_stalled_download_hears_a_stop_at_once_and_keeps_what_came() {
+        use std::io::{Read, Write};
+        use std::sync::Arc;
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let port = listener.local_addr().expect("an address").port();
+        std::thread::spawn(move || {
+            if let Some(Ok(mut stream)) = listener.incoming().next() {
+                let mut head = [0u8; 4096];
+                let _ = stream.read(&mut head);
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\nConnection: close\r\n\r\n"
+                );
+                let _ = stream.write_all(&[5u8; 4096]);
+                let _ = stream.flush();
+                // Then nothing, for longer than anyone waits.
+                std::thread::sleep(std::time::Duration::from_secs(60));
+            }
+        });
+        let url = format!("http://127.0.0.1:{port}/model.bin");
+        let partial =
+            std::env::temp_dir().join(format!("concat-models-stalled-{}.part", std::process::id()));
         let _ = std::fs::remove_file(&partial);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let raise = Arc::clone(&cancel);
+        let raised = Arc::new(Mutex::new(None));
+        let when = Arc::clone(&raised);
+        let watched = partial.clone();
+        // Told to stop once the bytes that came are on disk, and the
+        // connection has nothing more to give.
+        std::thread::spawn(move || {
+            let begun = std::time::Instant::now();
+            while std::fs::metadata(&watched).map_or(0, |meta| meta.len()) < 4096
+                && begun.elapsed() < std::time::Duration::from_secs(20)
+            {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            *when.lock().expect("the moment") = Some(std::time::Instant::now());
+            raise.store(true, Ordering::SeqCst);
+        });
+        let stopped = download(&url, &partial, 0, &cancel, &mut |_, _| {});
+        let took = raised
+            .lock()
+            .expect("the moment")
+            .map(|raised| raised.elapsed());
+        let kept = std::fs::read(&partial).unwrap_or_default();
+        let _ = std::fs::remove_file(&partial);
+        assert_eq!(stopped, Err(Halt::Cancelled));
+        let took = took.expect("the stop was raised");
+        assert!(
+            took < std::time::Duration::from_secs(5),
+            "heard {took:?} after the stop, not when the read gave up"
+        );
+        assert_eq!(kept.len(), 4096, "what came stays as the partial");
     }
 
     #[test]
@@ -865,14 +1034,33 @@ mod tests {
                 .is_some_and(|message| message.contains("cancelled")),
             "the failure names the address, word and all: {failed}"
         );
-        // The same dead address once the person has asked to stop: what it
-        // gives up with is the stop that was asked for.
+        // The same dead address once the person has asked to stop: it ends
+        // as the stop, before the address is asked.
         let cancel = AtomicBool::new(true);
         assert_eq!(
             download(&url, &partial, 0, &cancel, &mut |_, _| {}),
             Err(Halt::Cancelled)
         );
         let _ = std::fs::remove_file(&partial);
+    }
+
+    /// A source that failed while a stop was pending ends as the stop, and
+    /// as the failure it was otherwise.
+    #[test]
+    fn a_failure_while_a_stop_is_pending_ends_as_the_stop() {
+        let miss = || {
+            Stopped::Missed(Missed {
+                message: "could not write: the disk is full".to_owned(),
+                cause: None,
+                proxy: None,
+            })
+        };
+        assert_eq!(halt_of(miss(), true), Halt::Cancelled);
+        assert_eq!(
+            halt_of(miss(), false),
+            Halt::Failed("could not write: the disk is full".to_owned())
+        );
+        assert_eq!(halt_of(Stopped::Cancelled, false), Halt::Cancelled);
     }
 
     #[test]
