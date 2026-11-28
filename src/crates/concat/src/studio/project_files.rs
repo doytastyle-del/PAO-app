@@ -421,9 +421,9 @@ impl Studio {
         self.host.stabilizers.cancel();
         self.host.enhancers.cancel();
         // The reverse slot is shared with the API's servers: only a reverse
-        // of the window's own is stopped, never a script's.
-        if !self.reverse_jobs.is_empty() {
-            self.host.reversers.cancel();
+        // of the window's own is stopped, by its own flag, never a script's.
+        if let Some(stop) = self.reverse_stop.take() {
+            stop.store(true, std::sync::atomic::Ordering::Release);
         }
         self.enhance_jobs.clear();
         self.enhance_preview = None;
@@ -460,6 +460,11 @@ impl Studio {
         self.proxied.clear();
         self.captions.project_closed(&self.host.transcriber);
         self.speech.project_closed();
+        // A Read aloud under way stops at once, letting go of the voice the
+        // next project's reads, and an agent's, would be refused for.
+        if let Some(stop) = self.read_aloud_stop.take() {
+            stop.store(true, std::sync::atomic::Ordering::Release);
+        }
         // A listen, a look or a read still running is dropped with the
         // project, so its row must not stay greyed for the next one.
         self.duck_busy = false;

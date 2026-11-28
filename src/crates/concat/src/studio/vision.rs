@@ -808,25 +808,34 @@ impl Studio {
         self.notify(&tf("studio.reversing", &[&media.name]), false);
         let reversers = Arc::clone(&self.host.reversers);
         let epoch = crate::host::project_epoch();
+        // Its own stop flag: closing the project stops this reverse, and
+        // never a script's sharing the slot.
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.reverse_stop = Some(Arc::clone(&stop));
         spawn_long_in_project(
             move || {
                 let mut last = -1.0f32;
                 let reporting = clip_id.clone();
-                let result = reversers.reverse(&request, &mut |fraction| {
-                    if fraction - last >= 0.01 {
-                        last = fraction;
-                        let id = reporting.clone();
-                        on_ui_in_project(epoch, move |studio, _, _| {
-                            if let Some(held) = studio.reverse_jobs.get_mut(&id) {
-                                *held = fraction;
-                            }
-                        });
-                    }
-                });
+                let result = reversers.reverse_stopped_by(
+                    &request,
+                    &mut |fraction| {
+                        if fraction - last >= 0.01 {
+                            last = fraction;
+                            let id = reporting.clone();
+                            on_ui_in_project(epoch, move |studio, _, _| {
+                                if let Some(held) = studio.reverse_jobs.get_mut(&id) {
+                                    *held = fraction;
+                                }
+                            });
+                        }
+                    },
+                    stop,
+                );
                 (clip_id, start, covered, result)
             },
             |studio, _, _, (clip_id, start, covered, result)| {
                 studio.reverse_jobs.remove(&clip_id);
+                studio.reverse_stop = None;
                 match result {
                     Ok(path) => studio.adopt_reversed(&clip_id, &path, start, covered),
                     Err(Halt::Cancelled) => {}

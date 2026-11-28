@@ -1096,6 +1096,9 @@ pub struct Studio {
     pub silence_busy: bool,
     /// Read aloud is voicing the selected titles; see `studio::read_aloud`.
     pub read_aloud_busy: bool,
+    /// The running Read aloud's own stop flag - its hold on the voice's -
+    /// so closing its project stops it and frees the voice for the next.
+    pub(crate) read_aloud_stop: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// Duck music under speech is listening to the clips heard with one;
     /// see `studio::duck`.
     pub duck_busy: bool,
@@ -1422,6 +1425,9 @@ pub struct Studio {
     enhance_ticked: HashSet<String>,
     /// Reverse writing a clip's backwards copy, by clip: how far along.
     reverse_jobs: HashMap<String, f32>,
+    /// The window's own running reverse's stop flag: closing its project
+    /// stops it by this flag, never a script's reverse in the shared slot.
+    reverse_stop: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// A selection being rendered into one clip, with its own cancel flag.
     merge_job: Option<MergeJob>,
     /// The smart stroke being read, by the same name, while one is.
@@ -3220,6 +3226,7 @@ impl Studio {
             beats_failed: HashSet::new(),
             silence_busy: false,
             read_aloud_busy: false,
+            read_aloud_stop: None,
             duck_busy: false,
             reframe_busy: false,
             strips: HashMap::new(),
@@ -3336,6 +3343,7 @@ impl Studio {
             enhance_previewing: None,
             enhance_ticked: HashSet::new(),
             reverse_jobs: HashMap::new(),
+            reverse_stop: None,
             merge_job: None,
             region_job: None,
             pending_stroke: None,

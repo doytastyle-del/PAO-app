@@ -74,6 +74,7 @@ impl Studio {
                 return;
             }
         };
+        self.read_aloud_stop = Some(held.stop());
         let dirs = self.host.dirs.clone();
         let count = lines.len();
         self.read_aloud_busy = true;
@@ -113,6 +114,7 @@ impl Studio {
 
     fn read_aloud_done(&mut self, result: Result<Vec<Read>, Halt>) {
         self.read_aloud_busy = false;
+        self.read_aloud_stop = None;
         let reads = match result {
             Ok(reads) => reads,
             Err(Halt::Cancelled) => {
