@@ -1405,9 +1405,11 @@ export component PreviewPane inherits Rectangle {
 
                     // Where TikTok's and Reels' own buttons and words will
                     // cover the picture. Only for a 9:16 timeline, the one
-                    // shape they are drawn over: a greyed button could not
-                    // say why, since a disabled one takes no hover.
-                    if root.safe-zones.fits: VerticalLayout {
+                    // shape they are drawn over, and not while a library
+                    // file is on the monitor, which they are never drawn
+                    // over: a greyed button could not say why, since a
+                    // disabled one takes no hover.
+                    if root.safe-zones.fits && root.source-name == "": VerticalLayout {
                         alignment: center;
                         IconButton {
                             glyph: Glyph.safe-zones;
