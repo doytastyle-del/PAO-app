@@ -21,18 +21,33 @@
 
 use std::path::{Path, PathBuf};
 
-/// The app identifier, which is also the folder name everywhere: PAO's
-/// own, the bundle identifier PAO.app carries, so PAO keeps its settings,
-/// recents, models and logs apart from an upstream Concat.app on the same
-/// machine.
-pub const IDENTIFIER: &str = "app.pao.editor";
+/// The app identifier, which is also the folder name everywhere.
+///
+/// A desktop's is PAO's own, the bundle identifier PAO.app carries, so PAO
+/// keeps its settings, recents, models and logs apart from an upstream
+/// Concat.app on the same machine. A phone's is still Concat's: Android
+/// and iOS ship PAO under the app id `app.concat.editor`, and the phone
+/// apps' own code finds the folder by that name - the Android shell hands
+/// the engine `files/app.concat.editor`, and shares the log from its
+/// `logs`. A new name there would part the log from the data, and copy
+/// every model byte by byte while the app opens.
+pub const IDENTIFIER: &str = if cfg!(any(target_os = "android", target_os = "ios")) {
+    "app.concat.editor"
+} else {
+    "app.pao.editor"
+};
 
-/// The folders the builds before PAO's own identifier used, newest first:
-/// Concat's `app.concat.editor`, and `org.standalones.concat`, which some
-/// of Concat's builds moved it to, leaving a link at the other name.
+/// The folders a desktop's builds before PAO's own identifier used, newest
+/// first: Concat's `app.concat.editor`, and `org.standalones.concat`, which
+/// some of Concat's builds moved it to, leaving a link at the other name.
 /// [`adopt`] copies the first that is a folder - through a link - into
-/// PAO's, once, and leaves it for Concat.app.
-const FORMER_IDENTIFIERS: [&str; 2] = ["app.concat.editor", "org.standalones.concat"];
+/// PAO's, once, and leaves it for Concat.app. A phone's identifier never
+/// changed, so a phone has none, and copies nothing.
+const FORMER_IDENTIFIERS: &[&str] = if cfg!(any(target_os = "android", target_os = "ios")) {
+    &[]
+} else {
+    &["app.concat.editor", "org.standalones.concat"]
+};
 
 /// The app's own directories on this machine.
 #[derive(Clone, Debug)]
@@ -355,6 +370,10 @@ mod tests {
     /// whole, once; the old one stays as it was, for Concat.app and for
     /// paths projects hold; and a folder already there is left be.
     #[test]
+    #[cfg_attr(
+        any(target_os = "android", target_os = "ios"),
+        ignore = "a phone has no former folder to copy in"
+    )]
     fn the_former_identifiers_folder_is_copied_in() {
         let root = std::env::temp_dir().join(format!("concat-adopt-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -405,6 +424,10 @@ mod tests {
     /// A copy cut short - its working folder left behind - is cleared and
     /// made again, never taken for the app's folder.
     #[test]
+    #[cfg_attr(
+        any(target_os = "android", target_os = "ios"),
+        ignore = "a phone has no former folder to copy in"
+    )]
     fn a_copy_cut_short_is_made_again() {
         let root = std::env::temp_dir().join(format!("concat-adopt-short-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
