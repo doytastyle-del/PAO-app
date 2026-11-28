@@ -42,14 +42,14 @@ The file's name is the language code: `de.json`, `pt-BR.json`, `zh-Hans.json`.
 
 ## Trying a translation without building
 
-Drop your file into the `locales` folder of Concat's config directory and
+Drop your file into the `locales` folder of PAO's config directory and
 restart the app; the language appears in Settings.
 
 | Platform | Folder |
 |---|---|
-| macOS | `~/Library/Application Support/app.concat.editor/locales/` |
-| Linux | `~/.config/app.concat.editor/locales/` |
-| Windows | `%APPDATA%\app.concat.editor\locales\` |
+| macOS | `~/Library/Application Support/app.pao.editor/locales/` |
+| Linux | `~/.config/app.pao.editor/locales/` |
+| Windows | `%APPDATA%\app.pao.editor\locales\` |
 
 A file there with the code of a language Concat ships lays its lines over
 the shipped ones, so a correction is a file holding only the lines that

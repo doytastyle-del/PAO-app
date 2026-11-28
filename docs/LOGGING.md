@@ -51,7 +51,7 @@ CONCAT_LOG=all=debug                   everything, the libraries included
 
 ```text
 PAO log · 2026-11-11 · times are UTC
-05:22:31.004 INFO  build      Concat 0.2.10 · macos-aarch64 · commit 784021e7d9d7 · optimised build  [concat_host::logs, main]
+05:22:31.004 INFO  build      PAO 0.2.10 · macos-aarch64 · commit 784021e7d9d7 · optimised build  [concat_host::logs, main]
 05:22:31.004 INFO  system     macOS 26.1  [concat_host::logs, main]
 05:22:31.005 INFO  cpu        Apple M5 · 10 threads  [concat_host::logs, main]
 05:22:31.005 INFO  memory     32.00 GB  [concat_host::logs, main]

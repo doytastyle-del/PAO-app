@@ -22,7 +22,7 @@
 #      failures (could not start, an event loop that ended in an error),
 #      or a preview that failed ("Preview failed", logged as
 #      `preview: ...`, #312); and failing at the end unless the app's
-#      first log line (the logger's "Concat <version> · ios ...") is there.
+#      build line (the logger's "PAO <version> · ios ...") is there.
 #
 # --no-smoke leaves out the first part. Whatever the outcome it leaves in
 # DIR (smoke-ios by default): the app's own output and log from both runs
@@ -243,15 +243,15 @@ while [ "$SECONDS" -lt "$deadline" ]; do
 done
 
 say "the outcome"
-# The logger's first line, written once the app's own code is running, in
+# The logger's build line, written once the app's own code is running, in
 # the run's own log (see app_log), and anything fatal the pty lost.
 app_log "$before" "$out/console.log" || fail "the app left no log of its own"
 rm -f "$before"
 if found=$(grep -E -m 5 "$fatal" "$out/console.log"); then
   fail "the app failed on start: $(head -n 1 <<< "$found")"
 fi
-grep -E -q 'Concat [0-9][^ ]* · ios' "$out/console.log" \
-  || fail "the app's log has no first line (\"Concat <version> · ios ...\")"
+grep -E -q 'PAO [0-9][^ ]* · ios' "$out/console.log" \
+  || fail "the app's log has no build line (\"PAO <version> · ios ...\")"
 echo "-- the run's log --"
 head -n 40 "$out/console.log"
 echo
