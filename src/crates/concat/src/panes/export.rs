@@ -413,8 +413,8 @@ impl ExportPane {
             // as an export was failing does not make its failure a cancel.
             ExportMsg::Finished(Err(Halt::Failed(error))) => {
                 self.phase = ExportPhase::Failed;
-                self.message = error.clone();
-                studio.notify(&tf("export.exportFailed", &[&error]), true);
+                self.message = tf("export.exportFailed", &[&error]);
+                studio.notify(&self.message, true);
             }
         }
     }
@@ -721,7 +721,7 @@ impl ExportPane {
             Ok(job) => job,
             Err(error) => {
                 self.phase = ExportPhase::Failed;
-                self.message = error;
+                self.message = tf("export.exportFailed", &[&error]);
                 return;
             }
         };

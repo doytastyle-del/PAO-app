@@ -60,17 +60,19 @@ impl Studio {
     /// Recents do. A folder that will not read says so in the log as
     /// [`Studio::open_project`] does for one that will not open.
     pub fn open_project_at(&mut self, path: &str) -> Result<(), String> {
-        let info = projects::open(path).inspect_err(|error| {
-            let left = if self.session.is_some() {
-                format!("{} stays open", self.project_name)
-            } else {
-                "the launch screen stays up".to_owned()
-            };
-            log::error!(
-                "project: reading {} failed: {error}; {left}",
-                file_name_of(path)
-            );
-        })?;
+        let info = projects::open(path)
+            .inspect_err(|error| {
+                let left = if self.session.is_some() {
+                    format!("{} stays open", self.project_name)
+                } else {
+                    "the launch screen stays up".to_owned()
+                };
+                log::error!(
+                    "project: reading {} failed: {error}; {left}",
+                    file_name_of(path)
+                );
+            })
+            .map_err(|error| tf("start.couldNotOpenProject", &[&error]))?;
         self.open_project(info)
     }
 
@@ -289,7 +291,7 @@ impl Studio {
             }
             Err(error) => {
                 self.host.open_projects.release(&info.path);
-                Err(error)
+                Err(tf("start.couldNotOpenProject", &[&error]))
             }
         }
     }

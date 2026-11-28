@@ -245,7 +245,7 @@ impl Studio {
             move || templates::save(&config, &document, &settings, &path, &name),
             |studio, _, _, result| match result {
                 Ok(info) => studio.notify(&tf("studio.savedTemplate", &[&info.name]), false),
-                Err(error) => studio.notify(&error, true),
+                Err(error) => studio.notify(&tf("studio.couldNotSaveTemplate", &[&error]), true),
             },
         );
     }

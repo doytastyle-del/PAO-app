@@ -321,7 +321,7 @@ impl VoiceoverPane {
                 );
                 self.stop(studio);
                 self.mic = None;
-                self.error = Some(error);
+                self.error = Some(tf("voiceover.failed", &[&error]));
             }
             VoiceoverMsg::Device(index) => {
                 let Some((index, name)) = usize::try_from(index)

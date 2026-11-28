@@ -3097,11 +3097,17 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         // launcher's working directory on a later run. Unlike canonicalize,
         // this does not introduce Windows verbatim paths into media tooling.
         let opened = std::path::absolute(&path)
-            .map_err(|error| format!("{}: {error}", path.display()))
+            .map_err(|error| {
+                let why = format!("{}: {error}", path.display());
+                i18n::tf("start.couldNotOpenProject", &[&why])
+            })
             .and_then(|path| {
-                let path = path
-                    .to_str()
-                    .ok_or_else(|| "project directory is not valid Unicode".to_string())?;
+                let path = path.to_str().ok_or_else(|| {
+                    i18n::tf(
+                        "start.couldNotOpenProject",
+                        &[&i18n::t("start.pathNotUnicode")],
+                    )
+                })?;
                 shell.studio.borrow_mut().open_project_at(path)
             });
         if let Err(error) = opened {

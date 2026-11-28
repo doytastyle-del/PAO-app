@@ -402,7 +402,7 @@ impl Studio {
             match media::freeze_still(session.path(), &media.path, &clip.id, source_time) {
                 Ok(still) => Some(still),
                 Err(error) => {
-                    self.notify(&error, true);
+                    self.notify(&tf("studio.couldNotFreeze", &[&error]), true);
                     return;
                 }
             }
