@@ -1321,9 +1321,7 @@ pub fn render_on(
     let _ = std::fs::remove_file(&silent);
     let _ = std::fs::remove_file(&mixed);
     let _ = std::fs::remove_file(&muxed);
-    for former in former_working_files(&output) {
-        let _ = std::fs::remove_file(former);
-    }
+    clear_former_working_files(&output);
     // The parts are kept only for an export that failed, which the next
     // export of the same edit takes up; one that finished or was stopped
     // on purpose leaves nothing behind.
@@ -1353,7 +1351,8 @@ fn sound_container(container: &str) -> &'static str {
 /// output with none - in every container an export is written in. An
 /// export such a build was running when it died left them behind, the
 /// picture often gigabytes, and the next export to the same file, whose
-/// own are `.{stem}.pao-*` now, clears them up besides its own.
+/// own are `.{stem}.pao-*` now, clears them up besides its own, once that
+/// export is over (see [`clear_former_working_files`]).
 fn former_working_files(output: &Path) -> Vec<PathBuf> {
     let stem = output
         .file_stem()
@@ -1374,6 +1373,55 @@ fn former_working_files(output: &Path) -> Vec<PathBuf> {
         }
     }
     files
+}
+
+/// An export that has written none of its working files for this long is
+/// over: a running one writes its picture, a part of it or their mux at
+/// every frame.
+const EXPORT_OVER_AFTER: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// Removes the working files under the former names beside `output` (see
+/// [`former_working_files`]), unless the export they are for may still be
+/// running. Concat, kept beside PAO on the same machine, still names its
+/// working files so: an export of its to `Shop.mov`, while PAO's wrote
+/// `Shop.mp4`, failed at its end, its whole render lost, when PAO's took
+/// them from under it.
+fn clear_former_working_files(output: &Path) {
+    if former_export_running(output) {
+        log::info!(
+            "export: Concat, or a build before PAO's names, is still exporting beside {} under its own names; its working files are left",
+            output.display()
+        );
+        return;
+    }
+    for former in former_working_files(output) {
+        let _ = std::fs::remove_file(former);
+    }
+}
+
+/// Whether an export under the former names may still be running beside
+/// `output`: one of its working files, its parts folder
+/// (`.{stem}.concat-parts`) or something in that folder was written within
+/// [`EXPORT_OVER_AFTER`]. The stem's files are one export's and go
+/// together. Its sound is one file for every container, mixed as the
+/// export begins, and an export in parts keeps its picture in the folder
+/// until the end, so for most of a long one the sound is its only working
+/// file, as old as a dead export's. A time after now counts as written
+/// now: a clock behind the one that dated a file is no sign that its
+/// export is over.
+fn former_export_running(output: &Path) -> bool {
+    let written_lately = |path: &Path| {
+        path.metadata()
+            .and_then(|meta| meta.modified())
+            .is_ok_and(|written| !written.elapsed().is_ok_and(|age| age >= EXPORT_OVER_AFTER))
+    };
+    let parts = parts::former_folder(output);
+    former_working_files(output)
+        .iter()
+        .any(|file| written_lately(file))
+        || written_lately(&parts)
+        || std::fs::read_dir(&parts)
+            .is_ok_and(|entries| entries.flatten().any(|entry| written_lately(&entry.path())))
 }
 
 /// The timeline's end and how many frames it runs for, on the frame grid the
@@ -4084,6 +4132,188 @@ mod tests {
         let nameless = former_working_files(Path::new("/films/.."));
         let file = Path::new("/films").join(".concat.concat-video.mp4");
         assert!(nameless.contains(&file), "{nameless:?}");
+    }
+
+    /// Dates `path` an hour back, and everything in it when it is a
+    /// folder: what an export left that is long over.
+    pub(crate) fn age(path: &Path) {
+        if let Ok(entries) = std::fs::read_dir(path) {
+            for entry in entries {
+                age(&entry.expect("an entry").path());
+            }
+        }
+        let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(60 * 60);
+        // On Windows a folder opens only with FILE_FLAG_BACKUP_SEMANTICS,
+        // and a time is set through write access.
+        #[cfg(windows)]
+        let file = {
+            use std::os::windows::fs::OpenOptionsExt;
+            std::fs::File::options()
+                .write(true)
+                .custom_flags(0x0200_0000)
+                .open(path)
+        };
+        #[cfg(not(windows))]
+        let file = std::fs::File::open(path);
+        file.and_then(|file| file.set_modified(hour_ago))
+            .unwrap_or_else(|error| panic!("could not date {}: {error}", path.display()));
+    }
+
+    /// The working files under the former names are cleared up only once
+    /// nothing of their export has been written for ten minutes: Concat,
+    /// beside PAO on the same machine, writes them as it exports. The
+    /// stem's files go together, so one written lately keeps the rest -
+    /// the sound, which every container shares, among them - and so does
+    /// anything in its parts folder, where an export in parts keeps its
+    /// picture until the end. The folder is not theirs to clear up.
+    #[test]
+    fn the_former_working_files_are_cleared_up_only_once_their_export_is_over() {
+        let dir =
+            std::env::temp_dir().join(format!("concat-former-running-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a folder");
+        let write = |path: &Path| std::fs::write(path, b"being written").expect("written");
+        let output = dir.join("Shop.mp4");
+        let video = dir.join(".Shop.concat-video.mov");
+        let sound = dir.join(".Shop.concat-audio.m4a");
+
+        // Concat exporting Shop.mov whole: its picture written just now.
+        write(&video);
+        write(&sound);
+        age(&sound);
+        clear_former_working_files(&output);
+        assert!(video.exists(), "a picture written lately is left");
+        assert!(sound.exists(), "and the sound with it");
+        // Its sound on its own, written just now.
+        std::fs::remove_file(&video).expect("removed");
+        write(&sound);
+        clear_former_working_files(&output);
+        assert!(sound.exists(), "a sound written lately is left on its own");
+        // An hour on, that export is over.
+        write(&video);
+        age(&video);
+        age(&sound);
+        clear_former_working_files(&output);
+        assert!(!video.exists() && !sound.exists(), "cleared up once over");
+        // Dated an hour ahead, by a clock this one is behind.
+        write(&video);
+        let hour_ahead = std::time::SystemTime::now() + std::time::Duration::from_secs(60 * 60);
+        std::fs::File::options()
+            .write(true)
+            .open(&video)
+            .and_then(|file| file.set_modified(hour_ahead))
+            .expect("dated ahead");
+        clear_former_working_files(&output);
+        assert!(video.exists(), "a time after now counts as written now");
+        std::fs::remove_file(&video).expect("removed");
+
+        // Concat exporting in parts, its sound an hour old: its parts
+        // folder made just now, before the first part is.
+        let parts = dir.join(".Shop.concat-parts");
+        let part = parts.join("part-00003.mov");
+        write(&sound);
+        age(&sound);
+        std::fs::create_dir_all(&parts).expect("a parts folder");
+        clear_former_working_files(&output);
+        assert!(sound.exists(), "a parts folder made lately keeps the sound");
+        // A part written again just now, in a folder an hour old: writing
+        // to a part leaves the folder's own time as it was.
+        write(&part);
+        age(&parts);
+        write(&part);
+        clear_former_working_files(&output);
+        assert!(sound.exists(), "a part written lately keeps the sound");
+        age(&parts);
+        clear_former_working_files(&output);
+        assert!(!sound.exists(), "cleared up once nothing of it is written");
+        assert!(part.exists(), "the parts are left");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An export that ends - here stopped before its first frame, which
+    /// clears up as one that finished does - leaves what an export Concat
+    /// is still running beside it wrote under the former names: Concat
+    /// exporting `Shop.mov` in parts, its sound mixed as it began and a part
+    /// written just now, while PAO exports the same edit to `Shop.mp4`, one
+    /// it could take up, as the window's are. Once that export is over, the
+    /// next export clears its sound up and takes its parts folder.
+    #[test]
+    fn an_export_leaves_what_an_export_still_running_wrote_under_the_former_names() {
+        use concat_core::frame::Frame;
+        use concat_media::{EncodeOptions, Encoder, FrameSink};
+
+        let dir = std::env::temp_dir().join(format!("concat-export-beside-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a temp dir");
+        let source = dir.join("source.mp4");
+        let Ok(mut encoder) = Encoder::create(
+            &source,
+            64,
+            64,
+            FrameRate::THIRTY,
+            &EncodeOptions::default(),
+        ) else {
+            return; // no ffmpeg here
+        };
+        for _ in 0..6 {
+            encoder.write_frame(&Frame::black(64, 64)).expect("writes");
+        }
+        encoder.finish().expect("finishes");
+        let mut footage = clip("video", 0, 0.0, 0.2, 0.0);
+        footage.path = source.to_string_lossy().into_owned();
+        footage.media_width = Some(64);
+        footage.media_height = Some(64);
+        let request = ExportRequest {
+            canvas: [0, 0, 0, 255],
+            output: dir.join("Shop.mp4").to_string_lossy().into_owned(),
+            width: 64,
+            height: 64,
+            rate_num: 30,
+            rate_den: 1,
+            crf: 30,
+            preset: "ultrafast".into(),
+            codec: VideoCodec::H264,
+            ten_bit: false,
+            rate_mode: RateMode::Vbr,
+            bitrate_kbps: 0,
+            color_range: concat_media::ColorRange::Limited,
+            color_space: ColorSpace::Sdr,
+            hdr: false,
+            effect_time_offset: 0.0,
+            clips: vec![footage],
+            resume: Some(parts::Resume {
+                key: "the edit".to_owned(),
+                ..parts::Resume::default()
+            }),
+        };
+        let export = || {
+            let cancel = AtomicBool::new(true);
+            let mut progress = |_: i64, _: i64, _: &'static str| {};
+            let reporter = Reporter {
+                progress: &mut progress,
+                cancel: &cancel,
+            };
+            // Stopped or, with nothing to draw on, failed: either way the
+            // export ends and clears up.
+            let _ = render_on(&request, None, reporter);
+        };
+
+        let sound = dir.join(".Shop.concat-audio.m4a");
+        let folder = dir.join(".Shop.concat-parts");
+        let part = folder.join("part-00004.mov");
+        std::fs::write(&sound, b"mixed as it began").expect("a sound");
+        age(&sound);
+        std::fs::create_dir_all(&folder).expect("a parts folder");
+        std::fs::write(&part, b"being written").expect("a part");
+        export();
+        assert!(sound.exists(), "the running export's sound is left");
+        assert!(part.exists(), "and its parts, where they are");
+
+        age(&folder);
+        export();
+        assert!(!sound.exists(), "cleared up once that export is over");
+        assert!(!folder.exists(), "its parts folder taken");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A still - a picture, a title - is read once and held, not paced: its

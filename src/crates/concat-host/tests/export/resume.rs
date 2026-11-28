@@ -158,6 +158,33 @@ fn first_rendered(request: &ExportRequest) -> Result<i64, Halt> {
     ended.map(|_| first)
 }
 
+/// Dates `path` an hour back, and everything in it when it is a folder:
+/// what an export under the former names left long enough ago to be over.
+/// Written within ten minutes, it may be Concat's export still running
+/// beside PAO, and an export leaves it alone.
+fn age(path: &Path) {
+    if let Ok(entries) = std::fs::read_dir(path) {
+        for entry in entries {
+            age(&entry.expect("an entry").path());
+        }
+    }
+    let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(60 * 60);
+    // On Windows a folder opens only with FILE_FLAG_BACKUP_SEMANTICS, and a
+    // time is set through write access.
+    #[cfg(windows)]
+    let file = {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::File::options()
+            .write(true)
+            .custom_flags(0x0200_0000)
+            .open(path)
+    };
+    #[cfg(not(windows))]
+    let file = std::fs::File::open(path);
+    file.and_then(|file| file.set_modified(hour_ago))
+        .unwrap_or_else(|error| panic!("could not date {}: {error}", path.display()));
+}
+
 #[test]
 fn an_export_that_stopped_is_taken_up_at_the_part_it_stopped_in() {
     let scratch = Scratch::new("resume-taken-up");
@@ -189,7 +216,7 @@ fn an_export_that_stopped_is_taken_up_at_the_part_it_stopped_in() {
 /// `.{stem}.concat-parts` is taken up at the part it stopped in: the
 /// folder is moved to its new name before the parts are counted. The
 /// working files that build named `.{stem}.concat-*`, which it left when
-/// it died, are cleared up with the export's own.
+/// it died, are cleared up with the export's own. It stopped an hour ago.
 #[test]
 fn an_export_stopped_with_its_parts_under_the_former_name_is_taken_up() {
     let scratch = Scratch::new("resume-former-name");
@@ -212,6 +239,9 @@ fn an_export_stopped_with_its_parts_under_the_former_name_is_taken_up() {
     .collect();
     for file in &left {
         std::fs::write(file, b"left by a build that died").expect("a working file");
+    }
+    for path in left.iter().chain([&former]) {
+        age(path);
     }
 
     let first = first_rendered(&in_parts(&request, None)).expect("taken up");
@@ -286,7 +316,7 @@ fn an_export_with_a_title_is_taken_up_wherever_its_paintings_are_kept() {
 /// is taken up at the part it stopped in once the data folder is PAO's
 /// own and the titles are painted again there, Concat's folder left as it
 /// was. From then on its parts are this build's, taken up with no former
-/// key to go by.
+/// key to go by. It stopped an hour ago.
 #[test]
 fn an_export_with_a_title_stopped_before_the_data_folder_moved_is_taken_up() {
     let scratch = Scratch::new("resume-title-moved");
@@ -303,6 +333,7 @@ fn an_export_with_a_title_stopped_before_the_data_folder_moved_is_taken_up() {
         output.with_file_name(".Moved.concat-parts"),
     )
     .expect("the parts where that build kept them");
+    age(&output.with_file_name(".Moved.concat-parts"));
 
     let pao = painted_in(
         &studio,
