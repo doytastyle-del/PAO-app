@@ -155,14 +155,11 @@ pub struct CaptionsPane {
     /// the sheet to the next.
     pub keywords: bool,
     pub running: bool,
-    /// Where the running transcription runs: raised while it is in a
-    /// worker of its own, down while it is in this process, through the
-    /// transcriber the API's servers share.
-    apart: Arc<AtomicBool>,
     /// The running transcription's own stop flag: raised by Cancel, it
-    /// stops the run still waiting its turn or hearing in this process,
-    /// and drops what it heard should it end anyway - never a hearing of
-    /// a server's sharing the transcriber.
+    /// stops the run still waiting its turn, hearing in this process or
+    /// in a worker of its own, which is handed the flag; and it drops what
+    /// the run heard should it end anyway, and every report of it still on
+    /// its way - never a hearing of a server's sharing the transcriber.
     stop: Arc<AtomicBool>,
     /// How far the running transcription looks.
     pub pace: Pace,
@@ -266,13 +263,10 @@ impl CaptionsPane {
             }
             CaptionsMsg::Cancel => {
                 // The transcriber is shared with the API's servers: only a
-                // run of the sheet's own is stopped - by its own flag, and
-                // in its worker by ending the worker.
+                // run of the sheet's own is stopped, by its own flag -
+                // wherever it runs, since a worker is handed the flag too.
                 if self.running {
                     self.stop.store(true, Ordering::Release);
-                    if self.apart.load(Ordering::Acquire) {
-                        studio.host.transcriber.cancel_worker();
-                    }
                 }
                 self.running = false;
                 self.open = false;
@@ -625,15 +619,12 @@ impl CaptionsPane {
     }
 
     /// The project closed: a run still waiting was dropped with it; one
-    /// under way is told to stop - in its worker by ending the worker - so
+    /// under way is told to stop by its own flag - in its worker too - so
     /// it does not hear on for minutes, holding a worker and the shared
     /// transcriber, for a result dropped as the project's anyway.
-    pub(crate) fn project_closed(&mut self, transcriber: &concat_speech::transcribe::Transcriber) {
+    pub(crate) fn project_closed(&mut self) {
         if self.running {
             self.stop.store(true, Ordering::Release);
-            if self.apart.load(Ordering::Acquire) {
-                transcriber.cancel_worker();
-            }
         }
         self.running = false;
         self.pace = Pace::default();
@@ -705,8 +696,6 @@ impl CaptionsPane {
         self.running = true;
         self.message.clear();
         let epoch = crate::host::project_epoch();
-        let apart = Arc::new(AtomicBool::new(false));
-        self.apart = Arc::clone(&apart);
         let stop = Arc::new(AtomicBool::new(false));
         self.stop = Arc::clone(&stop);
         let stopped = Arc::clone(&stop);
@@ -716,32 +705,39 @@ impl CaptionsPane {
                 if stop.load(Ordering::Acquire) {
                     return Err(Halt::Cancelled);
                 }
+                // A report lands, on the window's thread, only while this
+                // run has not been stopped: after a Cancel the sheet's bar
+                // may be a newer run's.
+                let halted = Arc::clone(&stop);
                 let report = move |stage: JobStage| {
+                    let halted = Arc::clone(&halted);
                     on_ui_in_project(epoch, move |studio, _, _| {
+                        if halted.load(Ordering::Acquire) {
+                            return;
+                        }
                         studio.handle(Msg::Captions(CaptionsMsg::Progress(stage)));
                     });
                 };
                 // In a process of its own where the machine can start one:
                 // whisper failing there costs the captions one run and never
                 // the editor (#673, #736, #715). CONCAT_TRANSCRIBE_IN_PROCESS
-                // keeps it here, as it always was, and so does a phone.
+                // keeps it here, as it always was, and so does a phone. The
+                // worker is stopped by this run's flag, as a run here is.
                 #[cfg(not(target_os = "ios"))]
                 if std::env::var_os("CONCAT_TRANSCRIBE_IN_PROCESS").is_none()
                     && let Ok(program) = std::env::current_exe()
+                    && let Some(heard) = concat_speech::apart::transcribe(
+                        &program,
+                        &dirs,
+                        &request,
+                        &stop,
+                        report.clone(),
+                    )
                 {
-                    apart.store(true, Ordering::Release);
-                    if stop.load(Ordering::Acquire) {
-                        return Err(Halt::Cancelled);
-                    }
-                    if let Some(heard) =
-                        concat_speech::apart::transcribe(&program, &dirs, &request, report)
-                    {
-                        return heard;
-                    }
+                    return heard;
                 }
                 // No worker: here, through the shared transcriber, stopped
                 // by this run's flag alone.
-                apart.store(false, Ordering::Release);
                 transcriber.transcribe_stopped_by(&dirs, &request, stop, report)
             },
             move |studio, _, _, result| {

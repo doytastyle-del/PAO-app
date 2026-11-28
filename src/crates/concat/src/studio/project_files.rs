@@ -458,7 +458,7 @@ impl Studio {
         self.art_failed.clear();
         self.art_stamp = None;
         self.proxied.clear();
-        self.captions.project_closed(&self.host.transcriber);
+        self.captions.project_closed();
         self.speech.project_closed();
         // A Read aloud under way stops at once, letting go of the voice the
         // next project's reads, and an agent's, would be refused for.
