@@ -469,7 +469,7 @@ mod tests {
         // second copy of the title style. 2026-11-27 (PAO): 73 KB a tool,
         // for the keepSpans command edit_apply now describes. 2026-11-28
         // (PAO): 74 KB a tool, for the placeFiles command a reading aloud
-        // lands as, and 191 KB in all.
+        // lands as, and 196 KB in all with the two tools that read aloud.
         let toolbox = crate::tools::Toolbox::new();
         let sizes: Vec<(String, usize)> = toolbox
             .list()
@@ -477,7 +477,7 @@ mod tests {
             .map(|tool| (tool["name"].to_string(), tool.to_string().len()))
             .collect();
         let total: usize = sizes.iter().map(|(_, size)| size).sum();
-        assert!(total < 191_000, "{total}: {sizes:?}");
+        assert!(total < 196_000, "{total}: {sizes:?}");
         for (name, size) in &sizes {
             assert!(*size < 74_000, "{name}: {size}");
         }

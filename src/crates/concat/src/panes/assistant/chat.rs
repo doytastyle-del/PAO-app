@@ -628,6 +628,9 @@ pub fn tool_label(tool: &str) -> String {
         "clip_frame" | "preview_frame" => t("assistant.toolPreview"),
         "title_add" => t("assistant.toolTitle"),
         "captions_add" => t("assistant.toolCaptions"),
+        // The window's own words for the same two readings.
+        "titles_read_aloud" => t("readAloud.menu"),
+        "voiceover_add" => t("speech.generateSpeech"),
         "keyframe_set" => t("assistant.toolKeyframe"),
         "keyframe_clear" => t("assistant.toolKeyframeClear"),
         "effect_layer_add" => t("assistant.toolEffect"),
@@ -1172,6 +1175,8 @@ mod tests {
             "clips_remove",
             "title_add",
             "captions_add",
+            "titles_read_aloud",
+            "voiceover_add",
             "keyframe_set",
             "effect_layer_add",
             "preview_frame",

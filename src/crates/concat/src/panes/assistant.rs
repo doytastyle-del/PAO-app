@@ -1078,6 +1078,10 @@ pub fn system_prompt(project: &str, exports: &Path, language: &str) -> String {
          - Do not export unless the user asks you to. An export goes in {exports}.\n\
          - When you are done, say in a sentence or two what you changed.\n\
          \n\
+         You can voice titles and scripts in Vietnamese: titles_read_aloud reads titles or \
+         captions aloud where they stand, and voiceover_add reads a script at a time on the \
+         timeline.\n\
+         \n\
          The project is live in the window: each edit appears on the user's screen at once and \
          the window saves it by itself. Edits do not wait in memory for project_save, so there \
          is no need to call it. The user can take any of your changes back with {undo}.\n\
@@ -1289,6 +1293,8 @@ mod tests {
         assert!(prompt.contains("timeline_read before you change anything"));
         assert!(prompt.contains("preview_frame"));
         assert!(prompt.contains("Do not export unless the user asks"));
+        assert!(prompt.contains("voice titles and scripts in Vietnamese"));
+        assert!(prompt.contains("titles_read_aloud") && prompt.contains("voiceover_add"));
         assert!(prompt.contains("/films/Reel/exports"));
         assert!(prompt.contains("saves it by itself"));
         assert!(prompt.contains("busy, nothing was changed"));
