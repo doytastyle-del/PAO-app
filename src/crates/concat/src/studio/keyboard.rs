@@ -175,6 +175,9 @@ impl Studio {
                 }
                 self.read_aloud_selection();
             }
+            // On the music right-clicked alone: see `studio::duck`.
+            "duck" => self.duck_under_speech(id),
+            "unduck" => self.unduck(id),
             // The clip right-clicked, or the selection when it is one of
             // it, as Delete takes it.
             "delete-left" | "delete-right" => {

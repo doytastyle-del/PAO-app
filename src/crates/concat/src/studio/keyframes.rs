@@ -2414,6 +2414,24 @@ impl Studio {
                 "",
                 self.clip_has_sound(clip),
             ));
+            // Music dipped wherever someone speaks over it, and the dips
+            // taken off again: its level's keys. See `studio::duck`.
+            if clip.kind == model::ClipKind::Audio {
+                rows.push(action(
+                    "duck",
+                    t("duck.menu"),
+                    Glyph::None,
+                    "",
+                    !locked && !self.duck_busy,
+                ));
+                rows.push(action(
+                    "unduck",
+                    t("duck.clear"),
+                    Glyph::None,
+                    "",
+                    !locked && clip.is_keyed(model::KeyProperty::Volume),
+                ));
+            }
             rows.push(rule());
             // Voice isolation, both ways, one click each: ticked when it is
             // what the clip plays, and chosen again to play it as recorded
