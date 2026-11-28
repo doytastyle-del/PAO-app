@@ -1100,6 +1100,12 @@ pub struct Studio {
     /// which its Stop in the clip menu raises, and closing its project,
     /// stopping it and freeing the voice for the next.
     pub(crate) read_aloud_stop: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// The voice held for the running Read aloud until its job begins,
+    /// which takes it from there: Stop lets go of it while the job still
+    /// waits its turn. Held weakly: the queued job owns it, so a job
+    /// dropped unrun lets go of the voice with it.
+    pub(crate) read_aloud_held:
+        Option<std::sync::Weak<std::sync::Mutex<Option<concat_speech::tts::Lease>>>>,
     /// Duck music under speech is listening to the clips heard with one;
     /// see `studio::duck`.
     pub duck_busy: bool,
@@ -3229,6 +3235,7 @@ impl Studio {
             silence_busy: false,
             read_aloud_busy: false,
             read_aloud_stop: None,
+            read_aloud_held: None,
             duck_busy: false,
             reframe_busy: false,
             strips: HashMap::new(),

@@ -83,6 +83,8 @@ impl Studio {
         };
         let stop = held.stop();
         self.read_aloud_stop = Some(Arc::clone(&stop));
+        let held = Arc::new(std::sync::Mutex::new(Some(held)));
+        self.read_aloud_held = Some(Arc::downgrade(&held));
         let dirs = self.host.dirs.clone();
         let count = lines.len();
         self.read_aloud_busy = true;
@@ -90,6 +92,11 @@ impl Studio {
         log::info!("read aloud: {count} title(s) in {model_id}, voice {voice}");
         crate::host::spawn_long_in_project(
             move || -> Result<Vec<Read>, Halt> {
+                // Taken from Studio as the run begins; gone means it was
+                // stopped while it waited its turn.
+                let Some(held) = held.lock().ok().and_then(|mut slot| slot.take()) else {
+                    return Err(Halt::Cancelled);
+                };
                 let speak = |text: &str, speed: f32| {
                     let request = concat_speech::tts::SpeakRequest {
                         model_id: model_id.clone(),
@@ -137,12 +144,20 @@ impl Studio {
         if let Some(stop) = &self.read_aloud_stop {
             stop.store(true, Ordering::Relaxed);
         }
+        // Still waiting its turn: the voice goes back now, not when the
+        // run reaches a worker only to find itself stopped.
+        if let Some(held) = self.read_aloud_held.take().and_then(|held| held.upgrade())
+            && let Ok(mut slot) = held.lock()
+        {
+            slot.take();
+        }
     }
 
     /// The end of the run whose flag is `stop`.
     fn read_aloud_done(&mut self, result: Result<Vec<Read>, Halt>, stop: &AtomicBool) {
         self.read_aloud_busy = false;
         self.read_aloud_stop = None;
+        self.read_aloud_held = None;
         // Stopped as its last title was read, a run comes back whole, and
         // is stopped all the same: the person asked for nothing to be
         // added. A failure is said as one, Stop or not.

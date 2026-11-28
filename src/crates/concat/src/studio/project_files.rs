@@ -465,6 +465,7 @@ impl Studio {
         if let Some(stop) = self.read_aloud_stop.take() {
             stop.store(true, std::sync::atomic::Ordering::Release);
         }
+        self.read_aloud_held = None;
         // A listen, a look or a read still running is dropped with the
         // project, so its row must not stay greyed for the next one.
         self.duck_busy = false;
