@@ -65,7 +65,9 @@ export struct CatalogueEntryData {
     name: string,
     /// Starred, so it shows under the star chip whatever shelf it is on.
     favourite: bool,
-    /// The shelf's label, and its index into the kind's group list.
+    /// The shelf's English name, which picks a sound card's glyph, and its
+    /// index into the kind's group list, which is in the interface's
+    /// language.
     category: string,
     group: int,
     description: string,

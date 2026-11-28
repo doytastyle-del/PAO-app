@@ -28,6 +28,7 @@ use concat_host::sounds::{self, Catalogue, Library, Sound};
 use concat_project::Command;
 use slint::SharedString;
 
+use crate::effect_names;
 use crate::i18n::{t, tf};
 use crate::panes::Msg;
 use crate::studio::Studio;
@@ -509,7 +510,7 @@ impl Studio {
                     .effects
                     .iter()
                     .filter_map(|id| catalogue.get(id))
-                    .map(|package| package.manifest.effect.name.clone())
+                    .map(|package| effect_names::name(package.id(), &package.manifest.effect.name))
                     .collect();
                 VoiceCardData {
                     id: format!("style-{row}").into(),

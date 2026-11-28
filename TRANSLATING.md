@@ -26,10 +26,11 @@ locale is a JSON file that maps each key to your language:
   keep the keys, replace the values.
 - A key is dotted lowerCamelCase: the part of the interface the string
   belongs to (`common` for one used all over), then a name for it.
-- Only the app's own interface is translated. Effects, filters,
-  transitions and text presets are data, and always read in English, as
-  their manifests write them: their names, descriptions and knob labels
-  have no lines here.
+- A locale holds the app's own interface only. Effects, filters,
+  transitions and text presets are data, and their names, descriptions
+  and knob labels have no lines here: they read in English, as their
+  manifests write them, unless their language has a table of its own for
+  effects (see the end of this page).
 - `{0}`, `{1}` and so on are filled in at run time: a count, a name, a
   file size, a shortcut. Keep them, and put them where your language wants them.
 - A key your file leaves out reads in English. Nothing breaks; the line is
@@ -83,7 +84,14 @@ the string lives in - `mediaPane`, `export`, `studio` - or `common` for a
 string used in several, and the string after what it says: `export.tenBitColour`.
 Write its English into `en.json` yourself; the source only holds the key.
 
-Names in effect manifests and text presets are never looked up, so add no
-key for them. Run `python3 scripts/locales.py` after adding strings;
+Names in effect manifests and text presets are never looked up by key, so
+add no key for them. Run `python3 scripts/locales.py` after adding strings;
 `--check` fails on a key with no English, English written where a key
 belongs, or a stale line.
+
+A language's words for the effects go in
+`src/crates/concat/locales/effects/<code>.json`, compiled in through `TABLES`
+in `src/crates/concat/src/effect_names.rs`: package names and descriptions
+by package id, and shelves, knob groups, knob labels and choices by the
+English they translate. Vietnamese has one. Its test fails on a package or a
+word a table lacks, and on one no manifest uses any more.

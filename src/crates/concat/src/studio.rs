@@ -83,6 +83,7 @@ use slint::{Model, ModelRc, SharedString, VecModel};
 use crate::dock::{
     Dock, DockLayout, SEAT_GAP, default_dock, lay_out, nearest_row, row_at, row_top,
 };
+use crate::effect_names;
 use crate::format::{
     WAVE_BAR, WAVE_PITCH, colour_of, frames_timecode, hex_of, hex_rgba, hex_with_alpha,
     running_time, wave_columns, wave_path, when_phrase,
@@ -1584,8 +1585,9 @@ fn is_lut(package: &concat_effects::catalogue::Package) -> bool {
 }
 
 /// One kind's shelves for the inspector: the shelf labels, in catalogue
-/// order, and every package on them with the index of its shelf. Only the
-/// packages `keep` takes are shelved at all.
+/// order, and every package on them with the index of its shelf, all in
+/// the interface's language (see `effect_names`). Only the packages `keep`
+/// takes are shelved at all.
 fn shelves(
     kind: PackageKind,
     view: &LibraryView,
@@ -1596,7 +1598,7 @@ fn shelves(
 ) -> (Vec<SharedString>, Vec<CatalogueEntryData>) {
     let mut groups: Vec<String> = Vec::new();
     let mut entries = Vec::new();
-    let query = view.query.trim().to_lowercase();
+    let query = view.query.trim();
     for package in Catalogue::builtin().of_kind(kind) {
         let meta = &package.manifest.effect;
         // The colour panel's own package: every picture clip can carry it,
@@ -1609,8 +1611,9 @@ fn shelves(
         } else {
             meta.category.clone()
         };
-        // Shelf and package names come from the manifests in English and
-        // are looked up like any other string, so a locale can carry them.
+        // A shelf is told apart by its English, the word the manifests file
+        // packages under and the category pills ask for; only the labels
+        // handed back are in the interface's language.
         let group = match groups.iter().position(|held| *held == category) {
             Some(index) => index,
             None => {
@@ -1621,16 +1624,26 @@ fn shelves(
         // The shelves are built from every package and only the entries are
         // narrowed: a strip that lost a segment because a search matched
         // nothing on it would move under the pointer as you typed.
-        let name = meta.name.clone();
-        let description = meta.description.clone();
+        let name = effect_names::name(&meta.id, &meta.name);
+        let description = effect_names::description(&meta.id, &meta.description);
         let starred = favourites.iter().any(|held| held == &meta.id);
         let shown = if view.favourites {
             starred
         } else if !query.is_empty() {
             // Across every shelf while a query is live. Someone typing
             // "echo" wants the echo, not the echo that happens to be filed
-            // where they were already looking.
-            name.to_lowercase().contains(&query) || description.to_lowercase().contains(&query)
+            // where they were already looking. By the words the card shows
+            // and the manifest's English both, so "mờ" and "blur" find the
+            // same card.
+            effect_names::found(
+                query,
+                &[
+                    name.as_str(),
+                    description.as_str(),
+                    meta.name.as_str(),
+                    meta.description.as_str(),
+                ],
+            )
         } else if !view.category.is_empty() {
             package.matches_category(&view.category)
         } else if view.group >= 0 {
@@ -1645,6 +1658,7 @@ fn shelves(
         entries.push(CatalogueEntryData {
             id: meta.id.as_str().into(),
             name: name.into(),
+            // In English: a sound card's glyph is picked by it.
             category: category.as_str().into(),
             group: group as i32,
             description: description.into(),
@@ -1653,7 +1667,10 @@ fn shelves(
         });
     }
     (
-        groups.into_iter().map(SharedString::from).collect(),
+        groups
+            .iter()
+            .map(|english| effect_names::shelf(english).into())
+            .collect(),
         entries,
     )
 }
@@ -2440,8 +2457,8 @@ fn adjust_rows(chain: &[AppliedFilter], at: Option<f64>) -> Vec<AppliedParamData
             AppliedParamData {
                 entry: -1,
                 key: param.key.as_str().into(),
-                label: param.label.as_str().into(),
-                group: param.group.as_str().into(),
+                label: effect_names::knob(&param.label).into(),
+                group: effect_names::group(&param.group).into(),
                 unit: param.unit.as_str().into(),
                 min: param.min as f32,
                 max: param.max as f32,
@@ -2513,7 +2530,7 @@ fn chain_colours(
                     ColourKnobData {
                         entry: index as i32,
                         key: param.key.as_str().into(),
-                        label: param.label.as_str().into(),
+                        label: effect_names::knob(&param.label).into(),
                         value: unpacked(value),
                         automatic: can_automatic && unpacked(value).alpha() == 0,
                         can_automatic,
@@ -2554,15 +2571,15 @@ fn chain_choices(chain: &[AppliedFilter]) -> Vec<ChainChoiceData> {
                     param
                         .labels
                         .get(at)
-                        .cloned()
-                        .unwrap_or_else(|| format!("{number}"))
+                        .map(String::as_str)
+                        .map_or_else(|| format!("{number}"), effect_names::choice)
                         .into()
                 })
                 .collect();
             choices.push(ChainChoiceData {
                 entry: index as i32,
                 key: param.key.as_str().into(),
-                label: param.label.as_str().into(),
+                label: effect_names::knob(&param.label).into(),
                 options: ModelRc::new(VecModel::from(options)),
                 values: ModelRc::new(VecModel::from(
                     param
@@ -2597,7 +2614,7 @@ fn chain_rows(chain: &[AppliedFilter]) -> (Vec<AppliedEntryData>, Vec<AppliedPar
         rows.push(AppliedEntryData {
             id: entry.id.as_str().into(),
             name: package
-                .map(|package| package.manifest.effect.name.clone())
+                .map(|package| effect_names::name(package.id(), &package.manifest.effect.name))
                 .unwrap_or_else(|| label_of(&entry.id))
                 .into(),
             on: entry.enabled,
@@ -2651,7 +2668,7 @@ fn chain_rows(chain: &[AppliedFilter]) -> (Vec<AppliedEntryData>, Vec<AppliedPar
             knobs.push(AppliedParamData {
                 entry: index as i32,
                 key: param.key.as_str().into(),
-                label: param.label.as_str().into(),
+                label: effect_names::knob(&param.label).into(),
                 group: "".into(),
                 unit: param.unit.as_str().into(),
                 min: param.min as f32,
@@ -2714,8 +2731,8 @@ fn grading_rows(
                 wheels.push(WheelData {
                     entry,
                     key: param.key.as_str().into(),
-                    label: param.label.as_str().into(),
-                    group: param.group.as_str().into(),
+                    label: effect_names::knob(&param.label).into(),
+                    group: effect_names::group(&param.group).into(),
                     x: value(&x, 0.0) as f32,
                     y: value(&y, 0.0) as f32,
                     master: value(&m, param.default) as f32,
@@ -2742,8 +2759,8 @@ fn grading_rows(
                     CurveData {
                         entry,
                         key: param.key.as_str().into(),
-                        label: param.label.as_str().into(),
-                        group: param.group.as_str().into(),
+                        label: effect_names::knob(&param.label).into(),
+                        group: effect_names::group(&param.group).into(),
                         points: ModelRc::default(),
                         path: grading::curve_path(params, &param.key).into(),
                     },
@@ -3078,7 +3095,7 @@ fn upgraded_effects(pairs: &[(String, String)]) -> Vec<String> {
         .map(|(old, new)| {
             let new = catalogue
                 .get(new)
-                .map(|package| package.manifest.effect.name.clone())
+                .map(|package| effect_names::name(package.id(), &package.manifest.effect.name))
                 .unwrap_or_else(|| label_of(new));
             format!("{} → {new}", label_of(old))
         })
@@ -3517,6 +3534,54 @@ mod tests {
             assert!(!ids.iter().any(|shown| shown == id), "{id} is not a card");
         }
         assert_eq!(ids.len(), audio.len() - super::TREATMENTS.len());
+    }
+
+    /// In a Vietnamese window a shelf's label and a card's name and
+    /// description are Vietnamese, while the card's category stays the
+    /// English its glyph is picked by; a search finds the card by its
+    /// Vietnamese name typed without marks and by its English one; and
+    /// back in English the shelves read as the manifests write them.
+    #[test]
+    fn the_shelves_read_in_the_interface_s_language() {
+        let _language = crate::i18n::language_lock();
+        let root = std::env::temp_dir().join(format!("concat-shelves-{}", std::process::id()));
+        let dirs = concat_host::AppDirs::under(&root);
+        let shelf = |query: &str| {
+            let view = super::LibraryView {
+                query: query.to_owned(),
+                ..Default::default()
+            };
+            super::shelves(
+                super::SHELF_KINDS[1],
+                &view,
+                &[],
+                &std::cell::RefCell::new(std::collections::HashMap::new()),
+                &std::collections::HashMap::new(),
+                |_| true,
+            )
+        };
+        let blur = |entries: &[crate::ui::CatalogueEntryData]| {
+            entries
+                .iter()
+                .find(|entry| entry.id == "concat.gaussian-blur")
+                .cloned()
+        };
+        crate::i18n::select("vi", &dirs);
+        let (labels, entries) = shelf("");
+        let (_, unmarked) = shelf("mo gauss");
+        let (_, english) = shelf("Gaussian");
+        crate::i18n::select(crate::i18n::ENGLISH, &dirs);
+        let card = blur(&entries).expect("on a shelf");
+        assert_eq!(card.name, "Làm mờ Gauss");
+        assert_eq!(card.description, "Làm mờ mềm và đều.");
+        assert_eq!(card.category, "Blur");
+        assert_eq!(labels[card.group as usize], "Làm mờ");
+        assert!(blur(&unmarked).is_some(), "found without its marks");
+        assert!(blur(&english).is_some(), "found by its English");
+        let (labels, entries) = shelf("");
+        let card = blur(&entries).expect("on a shelf");
+        assert_eq!(card.name, "Gaussian Blur");
+        assert_eq!(labels[card.group as usize], "Blur");
     }
 
     /// A text box's caret counts bytes and a run counts characters: an
