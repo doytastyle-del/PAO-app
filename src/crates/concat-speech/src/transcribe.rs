@@ -1128,6 +1128,11 @@ impl Transcriber {
         stop: Arc<AtomicBool>,
         mut progress: impl FnMut(JobStage) + Send + 'static,
     ) -> Result<Vec<Segment>, Halt> {
+        // Stopped while it waited its turn: a cancel, whoever holds the
+        // transcriber now - the slot being busy is no failure of this run.
+        if stop.load(Ordering::Relaxed) {
+            return Err(Halt::Cancelled);
+        }
         let job = self.gate.begin_with("transcription", stop)?;
         let cancel = job.cancel_handle();
         if cancel.load(Ordering::Relaxed) {
@@ -1805,6 +1810,28 @@ mod tests {
             stopped.err()
         );
         assert!(!transcriber.is_busy(), "the slot is free again");
+        let _ = std::fs::remove_dir_all(&scratch);
+    }
+
+    /// A run stopped while it waited its turn ends as a cancel even when
+    /// another run holds the transcriber by the time it gets a worker: the
+    /// slot being taken is no failure of a run nobody wants any more.
+    #[test]
+    fn a_transcription_stopped_while_the_transcriber_is_taken_is_a_cancel() {
+        let (scratch, dirs, request) = a_clip_under_a_folder_named_cancelled("taken");
+        let transcriber = Transcriber::new();
+        let _held = transcriber.gate.begin("transcription").expect("the slot");
+        let stopped = transcriber.transcribe_stopped_by(
+            &dirs,
+            &request,
+            Arc::new(AtomicBool::new(true)),
+            |_| {},
+        );
+        assert!(
+            matches!(stopped, Err(Halt::Cancelled)),
+            "{:?}",
+            stopped.err()
+        );
         let _ = std::fs::remove_dir_all(&scratch);
     }
 
