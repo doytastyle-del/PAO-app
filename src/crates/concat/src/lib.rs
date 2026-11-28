@@ -1354,13 +1354,16 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         else {
             return;
         };
-        // The tab shows a name given unasked in the window's language
-        // (`i18n::timeline_name`); typed back in those words it is stored
-        // in the English the document keeps, so the shown name handed back
-        // unchanged is no rename and the next timeline is still numbered
-        // after it.
+        // The shown name handed back unchanged - Escape, or the field
+        // losing focus - is no rename, whatever is stored. One typed in the
+        // window's own words for a name given unasked (`i18n::timeline_name`)
+        // is stored in the English the document keeps, so the next timeline
+        // is still numbered after it.
+        if trimmed.is_empty() || trimmed == i18n::timeline_name(&stored) {
+            return;
+        }
         let named = i18n::stored_timeline_name(&trimmed);
-        if !trimmed.is_empty() && named != stored {
+        if named != stored {
             state.apply(concat_project::Command::RenameTimeline {
                 timeline_id: id,
                 name: named,
