@@ -146,11 +146,13 @@ pub fn folded(text: &str) -> String {
 /// inside a word of it is found for no reason anyone can see; for that
 /// the manifest's description is not searched at all.
 pub fn found(query: &str, shown: &[&str], english: &str) -> bool {
-    let query = query.trim().to_lowercase();
+    // A mark typed as a character of its own after its letter - as some
+    // keyboards send "ậ", an a, a dot below and a hat - is put back on it.
+    let query = composed(&query.trim().to_lowercase());
     if query.chars().any(|letter| unmarked(letter) != letter) {
         let placed = tones_placed(&query);
         return shown.iter().any(|words| {
-            let words = tones_placed(&words.to_lowercase());
+            let words = tones_placed(&composed(&words.to_lowercase()));
             words.contains(&query) || words.contains(&placed)
         });
     }
@@ -180,6 +182,79 @@ const TONED: [[char; 6]; 5] = [
     ['u', 'ù', 'ú', 'ủ', 'ũ', 'ụ'],
     ['y', 'ỳ', 'ý', 'ỷ', 'ỹ', 'ỵ'],
 ];
+
+/// Every Vietnamese vowel, plain and with each tone in the order the
+/// combining marks name them: grave, acute, hook above, tilde, dot below.
+const VOWELS: [[char; 6]; 12] = [
+    ['a', 'à', 'á', 'ả', 'ã', 'ạ'],
+    ['ă', 'ằ', 'ắ', 'ẳ', 'ẵ', 'ặ'],
+    ['â', 'ầ', 'ấ', 'ẩ', 'ẫ', 'ậ'],
+    ['e', 'è', 'é', 'ẻ', 'ẽ', 'ẹ'],
+    ['ê', 'ề', 'ế', 'ể', 'ễ', 'ệ'],
+    ['i', 'ì', 'í', 'ỉ', 'ĩ', 'ị'],
+    ['o', 'ò', 'ó', 'ỏ', 'õ', 'ọ'],
+    ['ô', 'ồ', 'ố', 'ổ', 'ỗ', 'ộ'],
+    ['ơ', 'ờ', 'ớ', 'ở', 'ỡ', 'ợ'],
+    ['u', 'ù', 'ú', 'ủ', 'ũ', 'ụ'],
+    ['ư', 'ừ', 'ứ', 'ử', 'ữ', 'ự'],
+    ['y', 'ỳ', 'ý', 'ỷ', 'ỹ', 'ỵ'],
+];
+
+/// `text`, already in lower case, with each combining mark that follows a
+/// Vietnamese vowel put on it: a tone (grave, acute, hook above, tilde,
+/// dot below) or a hat, horn or breve, in whichever order they come - the
+/// decomposed form puts a dot below before a hat. What it cannot place is
+/// left as it was.
+fn composed(text: &str) -> String {
+    let split = |letter: char| {
+        VOWELS.iter().find_map(|row| {
+            let tone = row.iter().position(|held| *held == letter)?;
+            Some((row[0], tone))
+        })
+    };
+    let toned = |plain: char, tone: usize| {
+        VOWELS
+            .iter()
+            .find(|row| row[0] == plain)
+            .map_or(plain, |row| row[tone])
+    };
+    let tone_of = |mark: char| match mark {
+        '\u{300}' => Some(1),
+        '\u{301}' => Some(2),
+        '\u{309}' => Some(3),
+        '\u{303}' => Some(4),
+        '\u{323}' => Some(5),
+        _ => None,
+    };
+    let hatted = |plain: char, mark: char| match (plain, mark) {
+        ('a', '\u{306}') => Some('ă'),
+        ('a', '\u{302}') => Some('â'),
+        ('e', '\u{302}') => Some('ê'),
+        ('o', '\u{302}') => Some('ô'),
+        ('o', '\u{31b}') => Some('ơ'),
+        ('u', '\u{31b}') => Some('ư'),
+        _ => None,
+    };
+    let mut out: Vec<char> = Vec::with_capacity(text.len());
+    for letter in text.chars() {
+        if let Some(last) = out.last_mut()
+            && let Some((plain, tone)) = split(*last)
+        {
+            if let Some(mark) = tone_of(letter)
+                && tone == 0
+            {
+                *last = toned(plain, mark);
+                continue;
+            }
+            if let Some(hat) = hatted(plain, letter) {
+                *last = toned(hat, tone);
+                continue;
+            }
+        }
+        out.push(letter);
+    }
+    out.into_iter().collect()
+}
 
 /// `text`, already in lower case, with the tone of an open oa, oe or uy
 /// on its first vowel: "hoà" as "hòa", "khoẻ" as "khỏe", "thuỷ" as
@@ -237,6 +312,19 @@ fn unmarked(letter: char) -> char {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Marks typed as characters of their own are put on their letters,
+    /// whichever order they come in.
+    #[test]
+    fn marks_typed_apart_are_put_on_their_letters() {
+        assert_eq!(composed("nha\u{323}\u{302}t"), "nhật");
+        assert_eq!(composed("nha\u{302}\u{323}t"), "nhật");
+        assert_eq!(composed("vie\u{302}\u{323}t"), "việt");
+        assert_eq!(composed("tie\u{302}\u{301}ng"), "tiếng");
+        assert_eq!(composed("đo\u{31b}\u{300}i"), "đời");
+        assert_eq!(composed("cafe\u{301}"), "café");
+        assert_eq!(composed("ok"), "ok");
+    }
 
     /// Every table reads, names and describes every built-in package,
     /// names every retired one a package's `[[replaces]]` stands in for,

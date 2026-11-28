@@ -145,13 +145,13 @@ impl TextPreset {
     /// letters (see [`effect_names::found`]). Nothing typed finds every
     /// preset.
     pub fn matches_search(&self, query: &str) -> bool {
+        // The name is shown as its author wrote it, and the writing as the
+        // interface names it; the file's own English name for the writing
+        // counts from the start of a word, as a package's does.
         effect_names::found(
             query,
-            &[
-                self.name.as_str(),
-                self.language.as_str(),
-                self.writing().as_str(),
-            ],
+            &[self.name.as_str(), self.writing().as_str()],
+            self.language.as_str(),
         )
     }
 }
