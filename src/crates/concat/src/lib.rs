@@ -2066,6 +2066,11 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     // ── the context menu ──
     editor.on_clip_context(on_window!(|state, id: SharedString| {
         state.menu_token += 1;
+        // The stops this menu offers, fixed until another menu opens: a
+        // row that came or went as a run ended would move the rows under
+        // the pointer. See `Studio::menu_reverse_row`.
+        state.menu_reverse_row = state.reverse_stoppable();
+        state.menu_read_aloud_stop = state.read_aloud_stoppable();
         state.menu_media = None;
         if state.clip(id.as_str()).is_none() {
             state.menu_target = None;
@@ -2080,6 +2085,8 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     // one was asked for is what the two targets below remember.
     editor.on_media_context(on_window!(|state, row: i32| {
         state.menu_token += 1;
+        state.menu_reverse_row = false;
+        state.menu_read_aloud_stop = false;
         state.menu_target = None;
         state.menu_media = state
             .media
@@ -2928,6 +2935,15 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
                         "preview-full" => {
                             if !state.on_start {
                                 state.preview_full = !state.preview_full;
+                                // The library goes with the other panes
+                                // without a word for the page it showed:
+                                // nothing shows Captions or Audio until a
+                                // library comes back on its page and says
+                                // so (MediaPane's `init`).
+                                if state.preview_full {
+                                    state.captions.shown = false;
+                                    state.sounds.shown = false;
+                                }
                                 log::info!(
                                     "preview: full screen {}",
                                     if state.preview_full { "on" } else { "off" }
@@ -3411,9 +3427,11 @@ fn sync_full_screen(app: &App, studio: &mut Studio) {
 }
 
 /// Adds a pane of `kind` beside the largest seat: to its right when that
-/// seat is wide enough to halve across, else below it.
+/// seat is wide enough to halve across, else below it. The arrangement's
+/// seats, even under the full-screen preview, whose one seat stands in for
+/// them all: the pane lands where it will be when the panels come back.
 pub(crate) fn add_pane(state: &mut Studio, kind: PaneKind) {
-    let seats = state.dock_layout().seats;
+    let seats = state.arrangement_layout().seats;
     let Some(biggest) = seats
         .iter()
         .max_by(|a, b| (a.width * a.height).total_cmp(&(b.width * b.height)))

@@ -120,6 +120,8 @@ export component Seat inherits Rectangle {
             importing: Editor.importing;
             filter: Editor.media-filter;
             jump-token: Editor.media-jump-token;
+            last-page: Editor.library-page;
+            page-turned(page) => { Editor.library-page = page; }
             captions: Editor.captions-sheet;
             caption-models: Editor.caption-models;
             caption-languages: Editor.caption-languages;

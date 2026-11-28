@@ -1957,8 +1957,19 @@ export component MediaPane inherits Rectangle {
     /// languages only while it is, as it does for the phone's sheet.
     property <bool> showing-captions: root.tab == 9;
     changed showing-captions => { root.captions-shown(self.showing-captions); }
+    /// The page the last library turned to (see Editor.library-page), and
+    /// each page this one turns to: a library built again comes back on
+    /// its page rather than on Media. Read once, here; a library on screen
+    /// keeps its own page whatever another turns to.
+    in property <int> last-page;
+    callback page-turned(page: int);
+    // The page set before the `changed` handlers start watching it, so a
+    // library that opens on Captions or Audio says so here, and only here:
+    // the one it stands in for went without a word.
     init => {
+        root.tab = root.last-page;
         if (root.showing-captions) { root.captions-shown(true); }
+        if (root.tab == 8) { Sounds.shown(true); }
     }
     callback captions-shown(shown: bool);
     callback captions-voice-toggled(on: bool);
@@ -2070,7 +2081,10 @@ export component MediaPane inherits Rectangle {
     property <int> tab;
     /// The Audio page is up, or not: a drop of sound files on the window
     /// goes into the library while it is.
-    changed tab => { Sounds.shown(root.tab == 8); }
+    changed tab => {
+        Sounds.shown(root.tab == 8);
+        root.page-turned(root.tab);
+    }
     /// The Audio page's shelf: 0 = Mine, 10 = Voices, 11 = Styles. 1 was
     /// Concat's own sounds, off the page until their list is published (#60).
     property <int> audio-category;
