@@ -73,6 +73,9 @@ pub enum Action {
     TimelineRead,
     /// Titles at the given times, as one batch.
     Captions,
+    /// `captions.transcribe`, then its job's status until it ends or the
+    /// time is up: what was heard.
+    Transcribe,
     /// `export.status` until the job ends or the time is up.
     ExportWait,
     /// `updateClip` with only a mask.
@@ -402,6 +405,29 @@ pub fn catalogue() -> Vec<Tool> {
             idempotent: false,
             action: Action::Captions,
         },
+        // Hearing and placing are two tools, as they are two methods of the
+        // API, rather than one with a flag to place: whisper mishears the
+        // words a seller most needs right - a brand, a price, a phone
+        // number - so an assistant reads what was heard and corrects it
+        // before anything lands, and the captions then arrive as one undo
+        // step, in the length and word effect asked for. A wait that runs
+        // out is taken up again by its job, never heard twice.
+        Tool {
+            name: "captions_transcribe",
+            title: "Hear a clip's speech",
+            description: "Hears what is said in a video or sound clip (`clipId`, from `timeline_read`) and returns it as `segments`: each stretch of speech with its `start` and `end` in seconds into the clip's sound, its `text`, and its `words`, each with its own time - what `captions_place` takes. Nothing is placed: read the words and correct what was misheard first, a brand, a price or a phone number above all. With no `model` or `language`, it hears as the window's Captions sheet would: Vietnamese in a Vietnamese window. Waits up to `timeoutSeconds` (60 by default, 600 at most), reporting progress; if it is still hearing then, call it again with the same arguments and the `job` it gave rather than hearing the clip twice.",
+            read_only: true,
+            destructive: false,
+            idempotent: true,
+            action: Action::Transcribe,
+        },
+        method(
+            "captions_place",
+            "Place heard words as captions",
+            "Puts heard words on the timeline as captions over the clip they were heard in (`clipId`), each where it was said, on a caption lane of their own, in one undoable step (its id is `createdId`; restyle them all with `edit_apply` and `setCaptionLook`). `segments` are what `captions_transcribe` returned, corrected where it misheard: a word corrected in a segment's `text` keeps its time while the number of words stays the same. `length` cuts them into short runs (the default), whole lines or single words; `wordEffect` lights each word as it is said: karaoke, highlight, box or reveal.",
+            "captions.place",
+            Summary,
+        ),
         command(
             "keyframe_set",
             "Set a keyframe",
@@ -662,15 +688,18 @@ fn input_schema(schemas: &Schemas, tool: &Tool) -> Option<Value> {
         Action::Command { op } => schemas.command(op),
         Action::Version => schemas.method("version"),
         Action::TimelineRead => schemas.method("project.get"),
+        Action::Transcribe => {
+            let mut schema = schemas.method("captions.transcribe")?;
+            schema["properties"]["timeoutSeconds"] = wait_property();
+            schema["properties"]["job"] = json!({
+                "type": "string",
+                "description": "The job of a hearing an earlier call began and was still waiting on when its time ran out: it is waited on again rather than begun anew.",
+            });
+            Some(schema)
+        }
         Action::ExportWait => {
             let mut schema = schemas.method("export.status")?;
-            schema["properties"]["timeoutSeconds"] = json!({
-                "type": "number",
-                "minimum": 0,
-                "maximum": WAIT_LONGEST,
-                "default": WAIT_DEFAULT,
-                "description": "How long to wait, in seconds.",
-            });
+            schema["properties"]["timeoutSeconds"] = wait_property();
             Some(schema)
         }
         Action::PreviewFrame => schemas.method("preview.frame"),
@@ -732,6 +761,17 @@ fn input_schema(schemas: &Schemas, tool: &Tool) -> Option<Value> {
     }
 }
 
+/// The `timeoutSeconds` a wait takes.
+fn wait_property() -> Value {
+    json!({
+        "type": "number",
+        "minimum": 0,
+        "maximum": WAIT_LONGEST,
+        "default": WAIT_DEFAULT,
+        "description": "How long to wait, in seconds.",
+    })
+}
+
 /// A request from a method's arguments.
 fn request(method: &str, mut arguments: Value) -> Result<Request, ApiError> {
     let Some(fields) = arguments.as_object_mut() else {
@@ -782,6 +822,7 @@ fn run(tool: &Tool, arguments: Value, context: Context<'_>) -> Result<Outcome, A
             let result = backend.call(captions(arguments)?)?;
             Ok(Outcome::json(summary::view(&result)))
         }
+        Action::Transcribe => transcribe(arguments, backend, context.cancelled, context.progress),
         Action::ExportWait => export_wait(arguments, backend, context.cancelled, context.progress),
         Action::PreviewFrame => preview(arguments, backend),
         Action::Mask => {
@@ -886,6 +927,143 @@ fn captions(mut arguments: Value) -> Result<Request, ApiError> {
     )
 }
 
+/// `captions_transcribe`: the clip's speech heard - or a hearing an earlier
+/// call began, named by `job`, waited on again - until the job ends or the
+/// time is up, with progress reported on the way; what was heard, as
+/// `captions_place` takes it.
+fn transcribe(
+    mut arguments: Value,
+    backend: &mut dyn Backend,
+    cancelled: &AtomicBool,
+    progress: Option<&dyn Fn(f64, f64, String)>,
+) -> Result<Outcome, ApiError> {
+    let timeout = wait_seconds(&mut arguments)?;
+    let clip = arguments.get("clipId").cloned().unwrap_or(Value::Null);
+    let job = match arguments
+        .as_object_mut()
+        .and_then(|fields| fields.remove("job"))
+    {
+        None | Some(Value::Null) => {
+            let started = backend.call(request("captions.transcribe", arguments)?)?;
+            started["job"]
+                .as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| ApiError::failed("the hearing began without a job to follow"))?
+        }
+        Some(Value::String(job)) => job,
+        Some(_) => {
+            return Err(ApiError::invalid(
+                "invalid arguments: `job` is a job's name, such as \"j3\"",
+            ));
+        }
+    };
+    let status = request("export.status", json!({ "job": job }))?;
+    let until = Instant::now() + Duration::from_secs_f64(timeout);
+    let mut reported = -1.0_f64;
+    loop {
+        let current = backend.call(status.clone())?;
+        let stage = current["stage"].as_str().unwrap_or_default().to_owned();
+        match current["state"].as_str() {
+            Some("running") => {}
+            Some("done") => {
+                if let Some(progress) = progress {
+                    progress(100.0, 100.0, "heard".to_owned());
+                }
+                let segments = heard(&current["segments"]);
+                let mut result = json!({ "job": job, "clipId": clip, "segments": segments });
+                if segments.as_array().is_none_or(Vec::is_empty) {
+                    result["note"] = json!("nothing was said in the clip");
+                }
+                return Ok(Outcome::json(result));
+            }
+            _ => {
+                return Err(serde_json::from_value(current["error"].clone())
+                    .unwrap_or_else(|_| ApiError::failed("the hearing ended without its words")));
+            }
+        }
+        if let Some(progress) = progress {
+            // Reading the sound and loading the model are the first tenth
+            // of the bar; hearing is the rest. A value must rise.
+            let fraction = current["fraction"].as_f64().unwrap_or(0.0).clamp(0.0, 1.0);
+            let overall = match stage.as_str() {
+                "hearing" => (10.0 + 90.0 * fraction).min(99.9),
+                "loading" => 5.0,
+                _ => 0.0,
+            };
+            if overall > reported {
+                reported = overall;
+                progress(
+                    (overall * 10.0).round() / 10.0,
+                    100.0,
+                    format!("running {stage}").trim().to_owned(),
+                );
+            }
+        }
+        if cancelled.load(Ordering::Relaxed) {
+            return Err(ApiError::new(
+                ErrorCode::Cancelled,
+                format!("stopped waiting; the hearing goes on as job {job}"),
+            ));
+        }
+        if Instant::now() >= until {
+            return Ok(Outcome::json(json!({
+                "job": job,
+                "clipId": clip,
+                "state": "running",
+                "stage": stage,
+                "fraction": current["fraction"],
+                "note": format!(
+                    "still hearing: call captions_transcribe again with the same arguments and \"job\": \"{job}\""
+                ),
+            })));
+        }
+        std::thread::sleep(POLL);
+    }
+}
+
+/// What a transcription heard, as `captions_place` takes it: each stretch
+/// and each of its words timed to the millisecond, an agent's context
+/// being better spent on words than on digits.
+fn heard(segments: &Value) -> Value {
+    let timed = |part: &Value| {
+        let seconds = |key: &str| summary::round(part[key].as_f64().unwrap_or(0.0), 3);
+        json!({ "start": seconds("start"), "end": seconds("end"), "text": part["text"] })
+    };
+    segments
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|segment| {
+            let mut stretch = timed(segment);
+            if let Some(words) = segment["words"]
+                .as_array()
+                .filter(|words| !words.is_empty())
+            {
+                stretch["words"] = words.iter().map(timed).collect();
+            }
+            stretch
+        })
+        .collect()
+}
+
+/// How long a wait may last: its `timeoutSeconds`, taken out of the
+/// arguments, `WAIT_DEFAULT` when absent and `WAIT_LONGEST` at most.
+fn wait_seconds(arguments: &mut Value) -> Result<f64, ApiError> {
+    match arguments
+        .as_object_mut()
+        .and_then(|fields| fields.remove("timeoutSeconds"))
+    {
+        None | Some(Value::Null) => Ok(WAIT_DEFAULT),
+        Some(value) => value
+            .as_f64()
+            .filter(|seconds| seconds.is_finite() && *seconds >= 0.0)
+            .map(|seconds| seconds.min(WAIT_LONGEST))
+            .ok_or_else(|| {
+                ApiError::invalid("invalid arguments: `timeoutSeconds` is a number of seconds")
+            }),
+    }
+}
+
 /// `export_wait`: the job's status once it has ended, or when the time is
 /// up, with progress reported on the way.
 fn export_wait(
@@ -894,19 +1072,7 @@ fn export_wait(
     cancelled: &AtomicBool,
     progress: Option<&dyn Fn(f64, f64, String)>,
 ) -> Result<Outcome, ApiError> {
-    let timeout = match arguments
-        .as_object_mut()
-        .and_then(|fields| fields.remove("timeoutSeconds"))
-    {
-        None | Some(Value::Null) => WAIT_DEFAULT,
-        Some(value) => value
-            .as_f64()
-            .filter(|seconds| seconds.is_finite() && *seconds >= 0.0)
-            .ok_or_else(|| {
-                ApiError::invalid("invalid arguments: `timeoutSeconds` is a number of seconds")
-            })?
-            .min(WAIT_LONGEST),
-    };
+    let timeout = wait_seconds(&mut arguments)?;
     let status = request("export.status", arguments)?;
     let until = Instant::now() + Duration::from_secs_f64(timeout);
     let mut reported = -1.0_f64;
@@ -1094,6 +1260,14 @@ mod tests {
                 json!({ "path": "/tmp/Cut", "captions": [{ "start": 0.0, "end": 1.5, "text": "Hi" }], "style": { "color": "#ffff00" }, "offsetY": 0.3 }),
             ),
             (
+                "captions_transcribe",
+                json!({ "path": "/tmp/Cut", "clipId": "c1", "language": "vi", "timeoutSeconds": 120 }),
+            ),
+            (
+                "captions_place",
+                json!({ "path": "/tmp/Cut", "clipId": "c1", "segments": [{ "start": 0.0, "end": 1.2, "text": "Mua ngay", "words": [{ "start": 0.0, "end": 0.5, "text": "Mua" }, { "start": 0.5, "end": 1.2, "text": "ngay" }] }], "length": "short", "wordEffect": "karaoke", "placement": "bottom" }),
+            ),
+            (
                 "keyframe_set",
                 json!({ "path": "/tmp/Cut", "clipId": "c1", "property": "scale", "at": 0.0, "value": 1.0, "ease": [0.42, 0.0, 0.58, 1.0] }),
             ),
@@ -1211,6 +1385,14 @@ mod tests {
                 Action::Version => request("version", sample.clone()),
                 Action::TimelineRead => request("project.get", sample.clone()),
                 Action::Captions => captions(sample.clone()),
+                Action::Transcribe => {
+                    let mut sample = sample.clone();
+                    if let Some(fields) = sample.as_object_mut() {
+                        fields.remove("timeoutSeconds");
+                        fields.remove("job");
+                    }
+                    request("captions.transcribe", sample)
+                }
                 Action::ExportWait => {
                     let mut sample = sample.clone();
                     sample
@@ -1283,6 +1465,127 @@ mod tests {
             *seen.borrow(),
             vec![(50.0, 100.0), (60.0, 100.0), (99.9, 100.0), (100.0, 100.0)]
         );
+    }
+
+    /// A hearing is waited on to its end, its progress rising through the
+    /// stages the transcriber reports, and what was heard comes back timed
+    /// to the millisecond, as `captions_place` takes it.
+    #[test]
+    fn captions_transcribe_waits_for_the_words_and_hands_them_back_to_place() {
+        let running = |stage: &str, fraction: f64| json!({ "job": "j7", "state": "running", "stage": stage, "fraction": fraction });
+        let mut backend = Statuses(
+            [
+                json!({ "job": "j7", "path": "/p", "output": "" }),
+                running("reading", 0.0),
+                running("loading", 0.0),
+                running("hearing", 0.5),
+                json!({ "job": "j7", "state": "done", "stage": "hearing", "fraction": 1.0, "segments": [
+                    { "start": 0.123_456, "end": 1.000_000_1, "text": "Mua ngay", "words": [
+                        { "start": 0.123_456, "end": 0.5004, "text": "Mua" },
+                        { "start": 0.5004, "end": 1.000_000_1, "text": "ngay" }
+                    ] }
+                ] }),
+            ]
+            .into(),
+        );
+        let seen = std::cell::RefCell::new(Vec::new());
+        let report =
+            |progress: f64, total: f64, _: String| seen.borrow_mut().push((progress, total));
+        let cancelled = AtomicBool::new(false);
+        let outcome = transcribe(
+            json!({ "path": "/p", "clipId": "c1" }),
+            &mut backend,
+            &cancelled,
+            Some(&report),
+        )
+        .expect("waits");
+        assert!(!outcome.is_error);
+        assert_eq!(
+            *seen.borrow(),
+            vec![(0.0, 100.0), (5.0, 100.0), (55.0, 100.0), (100.0, 100.0)]
+        );
+        let heard = outcome.structured.expect("an object");
+        assert_eq!(
+            (&heard["job"], &heard["clipId"]),
+            (&json!("j7"), &json!("c1"))
+        );
+        assert_eq!(
+            heard["segments"],
+            json!([{ "start": 0.123, "end": 1.0, "text": "Mua ngay", "words": [
+                { "start": 0.123, "end": 0.5, "text": "Mua" },
+                { "start": 0.5, "end": 1.0, "text": "ngay" }
+            ] }])
+        );
+        let toolbox = Toolbox::new();
+        let (_, schema) = toolbox.find("captions_place").expect("a tool");
+        let place = json!({ "path": "/p", "clipId": heard["clipId"], "segments": heard["segments"], "wordEffect": "karaoke" });
+        check(schema, &place, schema, "captions_place").unwrap_or_else(|why| panic!("{why}"));
+        request("captions.place", place).expect("reads as captions.place");
+    }
+
+    /// A backend that answers every request with `answer`, and keeps what
+    /// it was asked.
+    struct Recording {
+        asked: Vec<Request>,
+        answer: Value,
+    }
+
+    impl Backend for Recording {
+        fn call(&mut self, request: Request) -> Result<Value, ApiError> {
+            self.asked.push(request);
+            Ok(self.answer.clone())
+        }
+
+        fn describe(&self) -> Value {
+            json!({ "mode": "test" })
+        }
+    }
+
+    /// A hearing still going when the wait runs out says how to take it up
+    /// again; taking it up by its job begins no second one; and one that
+    /// failed says why.
+    #[test]
+    fn a_hearing_outlasting_the_wait_is_taken_up_again_by_its_job() {
+        let cancelled = AtomicBool::new(false);
+        let mut backend = Recording {
+            asked: Vec::new(),
+            answer: json!({ "job": "j3", "state": "running", "stage": "hearing", "fraction": 0.25 }),
+        };
+        let outcome = transcribe(
+            json!({ "path": "/p", "clipId": "c1", "job": "j3", "timeoutSeconds": 0 }),
+            &mut backend,
+            &cancelled,
+            None,
+        )
+        .expect("answers");
+        let still = outcome.structured.expect("an object");
+        assert_eq!(still["state"], "running");
+        assert!(
+            still["note"]
+                .as_str()
+                .is_some_and(|note| note.contains("\"job\": \"j3\"")),
+            "{still}"
+        );
+        assert!(
+            backend
+                .asked
+                .iter()
+                .all(|asked| matches!(asked, Request::ExportStatus { job } if job == "j3")),
+            "{:?}",
+            backend.asked
+        );
+
+        backend.answer = json!({ "job": "j3", "state": "failed",
+                                 "error": { "code": "failed", "message": "the model would not load" } });
+        let Err(failed) = transcribe(
+            json!({ "path": "/p", "clipId": "c1", "job": "j3" }),
+            &mut backend,
+            &cancelled,
+            None,
+        ) else {
+            panic!("a failed hearing answered as heard");
+        };
+        assert_eq!(failed.message, "the model would not load");
     }
 
     #[test]
