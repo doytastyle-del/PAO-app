@@ -54,7 +54,7 @@ Tools are named for what they do, and their argument schemas are generated from 
 | Area | Tools |
 | --- | --- |
 | Projects | `project_list`, `project_create`, `project_open`, `project_save`, `project_close`, `project_set_video` |
-| Reading | `timeline_read` (compact: lanes, clips in time order, media, ids; a caption lane of more than 30 captions is summed up on its lane - their span, the first and last few with their ids - and `lane` reads its clips a page at a time), `project_get` (everything), `concat_version` |
+| Reading | `timeline_read` (compact: lanes, clips in time order, media, ids; a caption lane of more than 30 captions is summed up on its lane - their span, the first and last few with their ids - and `lane` reads its clips a page at a time, each page going on `after` the last clip the one before listed, so an edit between pages skips nothing), `project_get` (everything), `concat_version` |
 | Media | `media_probe`, `media_import` |
 | Editing | `clip_add`, `clips_add_sequence`, `clip_trim`, `clips_split`, `clips_move`, `clips_move_to_new_lane`, `clips_remove`, `clip_update`, `clip_transform`, `clip_speed`, `clip_frame`, `track_add`, `timeline_linkage` |
 | Picture | `clip_masks`, `mask_key_set`, `clip_stabilize`, `clip_reframe` (a wide take filling a tall frame and following the person in it), `timeline_background` |
