@@ -13,10 +13,10 @@
 //! someone's own package, a word not yet translated - stays as its
 //! manifest says it, so a new package is never nameless.
 //!
-//! The library's search reads both: what a card shows and what its
-//! manifest says, each [`folded`] as what is typed is (see [`found`]), so
-//! a word is found whichever language it was typed in and whether or not
-//! its marks were.
+//! The library's search reads a card's words in the interface's language
+//! and its manifest's name (see [`found`]). Typed with its marks, a word
+//! is looked for as it is written; typed without them, [`folded`], so it
+//! is found whichever language it was typed in.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -128,12 +128,93 @@ pub fn folded(text: &str) -> String {
         .collect()
 }
 
-/// Whether what was typed into a library's search, `query`, is in any of
-/// `words` - a card's name and description as it shows them and as its
-/// manifest gives them - once both are [`folded`].
-pub fn found(query: &str, words: &[&str]) -> bool {
-    let query = folded(query.trim());
-    words.iter().any(|word| folded(word).contains(&query))
+/// Whether what was typed into a library's search, `query`, finds a card:
+/// in `shown`, its name and description in the interface's language, or
+/// in `english`, the name its manifest gives it.
+///
+/// Typed with marks - a tone, a hat, a horn or a breve on a vowel, or đ -
+/// a query says which word it means, and is looked for as it is written,
+/// in `shown` alone: "mờ" finds "Làm mờ" and not "một", "đen" finds "Đen
+/// trắng" and not a lamp's "đèn". The one difference let through is where
+/// a tone sits on an open oa, oe or uy, written either way (see
+/// [`tones_placed`]). Typed without marks - or with marks that come as
+/// characters of their own after their letters, as some keyboards send
+/// them - a query is [`folded`] and looked for in `shown` folded the same
+/// way, and at the start of a word of `english`: "mo" finds "Làm mờ" and
+/// "blur" finds "Gaussian Blur", but "den" does not find "Golden Hour". A
+/// Vietnamese window shows no English, and a card found by letters hidden
+/// inside a word of it is found for no reason anyone can see; for that
+/// the manifest's description is not searched at all.
+pub fn found(query: &str, shown: &[&str], english: &str) -> bool {
+    let query = query.trim().to_lowercase();
+    if query.chars().any(|letter| unmarked(letter) != letter) {
+        let placed = tones_placed(&query);
+        return shown.iter().any(|words| {
+            let words = tones_placed(&words.to_lowercase());
+            words.contains(&query) || words.contains(&placed)
+        });
+    }
+    let query = folded(&query);
+    shown.iter().any(|words| folded(words).contains(&query))
+        || starts_a_word(&folded(english), &query)
+}
+
+/// Whether `query` comes at the start of one of `text`'s words.
+fn starts_a_word(text: &str, query: &str) -> bool {
+    let mut at_start = true;
+    for (at, letter) in text.char_indices() {
+        if at_start && text[at..].starts_with(query) {
+            return true;
+        }
+        at_start = !letter.is_alphanumeric();
+    }
+    false
+}
+
+/// Each vowel of an oa, oe or uy: plain, then under each of the five
+/// tones - grave, acute, hook, tilde and dot.
+const TONED: [[char; 6]; 5] = [
+    ['a', 'à', 'á', 'ả', 'ã', 'ạ'],
+    ['e', 'è', 'é', 'ẻ', 'ẽ', 'ẹ'],
+    ['o', 'ò', 'ó', 'ỏ', 'õ', 'ọ'],
+    ['u', 'ù', 'ú', 'ủ', 'ũ', 'ụ'],
+    ['y', 'ỳ', 'ý', 'ỷ', 'ỹ', 'ỵ'],
+];
+
+/// `text`, already in lower case, with the tone of an open oa, oe or uy
+/// on its first vowel: "hoà" as "hòa", "khoẻ" as "khỏe", "thuỷ" as
+/// "thủy". Both ways of writing them are taught and typed - the newer puts
+/// the tone on the second vowel - while the tables write the older. A
+/// syllable that goes on after them has it on the second either way
+/// ("hoàng"), and so does the y after a qu ("quý").
+fn tones_placed(text: &str) -> String {
+    let toned = |letter: char| {
+        TONED.iter().find_map(|vowel| {
+            let tone = vowel[1..].iter().position(|held| *held == letter)?;
+            Some((vowel[0], tone + 1))
+        })
+    };
+    let under = |plain: char, tone: usize| {
+        TONED
+            .iter()
+            .find(|vowel| vowel[0] == plain)
+            .map_or(plain, |vowel| vowel[tone])
+    };
+    let mut letters: Vec<char> = text.chars().collect();
+    for at in 1..letters.len() {
+        let Some((second, tone)) = toned(letters[at]) else {
+            continue;
+        };
+        let first = letters[at - 1];
+        let open = letters.get(at + 1).is_none_or(|next| !next.is_alphabetic());
+        let pair = (first == 'o' && matches!(second, 'a' | 'e'))
+            || (first == 'u' && second == 'y' && (at < 2 || letters[at - 2] != 'q'));
+        if open && pair {
+            letters[at - 1] = under(first, tone);
+            letters[at] = second;
+        }
+    }
+    letters.into_iter().collect()
 }
 
 /// A lower-case Vietnamese letter without its marks; anything else as it
@@ -336,32 +417,82 @@ mod tests {
         assert!(folded("Làm mờ").contains(&folded("MỜ")));
     }
 
-    /// A search finds a card by what it shows or by what its manifest
-    /// says, typed with its marks or without, in either case, and with
-    /// the spaces around it that a search box keeps.
+    /// A search finds a card by its words in the interface's language,
+    /// typed with their marks or without - the marks on their letters or
+    /// after them - in either case and with the spaces around it that a
+    /// search box keeps, and by its manifest's name from the start of a
+    /// word of it.
     #[test]
     fn a_search_finds_a_card_by_its_words_in_either_language() {
-        let words = [
-            "Làm mờ Gauss",
-            "Làm mờ mềm và đều.",
-            "Gaussian Blur",
-            "A soft, even blur.",
-        ];
+        let shown = ["Làm mờ Gauss", "Làm mờ mềm và đều."];
+        let english = "Gaussian Blur";
         for typed in [
             "mo",
             "MỜ",
+            "mo\u{31b}\u{300}",
             "lam mo",
             "Làm mờ",
             " gauss ",
             "blur",
             "deu",
-            "soft, even",
+            "gaussian bl",
         ] {
-            assert!(found(typed, &words), "{typed:?} finds it");
+            assert!(found(typed, &shown, english), "{typed:?} finds it");
         }
-        for typed in ["echo", "mờ gausss", "đều đều"] {
-            assert!(!found(typed, &words), "{typed:?} does not");
+        for typed in ["echo", "mờ gausss", "đều đều", "ussian", "lur"] {
+            assert!(!found(typed, &shown, english), "{typed:?} does not");
         }
-        assert!(found("duong", &["Đường cong", "Curves"]));
+        assert!(found("duong", &["Đường cong"], "Curves"));
+    }
+
+    /// A query typed with its marks finds the words that carry them, and
+    /// not those that only share its letters once the marks are off, nor
+    /// an English name that holds them: black is not a lamp, blurred is not
+    /// one, old is not cool. Typed without marks the same letters are
+    /// anyone's, but still not from inside an English word.
+    #[test]
+    fn a_search_typed_with_marks_finds_only_the_words_that_carry_them() {
+        let mono = ["Đen trắng gắt", "Trắng đen, tương phản gắt."];
+        let neon = ["Cyberpunk", "Rực như đèn neon."];
+        let golden = ["Giờ vàng", "Nắng chiều muộn."];
+        let gaussian = ["Làm mờ Gauss", "Làm mờ mềm và đều."];
+        let mirror = ["Gương", "Một nửa hình phản chiếu sang nửa kia."];
+        let vintage = ["Cổ điển", "Ảnh in thập niên 70."];
+        let cool = ["Lạnh", "Đưa hình về tông lạnh."];
+        let keyer = ["Bỏ nền đen", "Xóa nền đen."];
+        assert!(found("đen", &mono, "High Contrast Mono"));
+        assert!(found("ĐEN", &mono, "High Contrast Mono"));
+        assert!(!found("đen", &neon, "Cyberpunk"), "đèn is a lamp");
+        assert!(!found("đen", &golden, "Golden Hour"));
+        assert!(found("mờ", &gaussian, "Gaussian Blur"));
+        assert!(!found("mờ", &mirror, "Mirror"), "một is one");
+        assert!(!found("mờ", &keyer, "Remove Black"));
+        assert!(found("cổ", &vintage, "Vintage"));
+        assert!(!found("cổ", &cool, "Cool"));
+        assert!(found("den", &neon, "Cyberpunk"));
+        assert!(found("mo", &mirror, "Mirror"));
+        assert!(found("co", &cool, "Cool"));
+        assert!(!found("den", &golden, "Golden Hour"));
+        assert!(!found("mo", &keyer, "Remove Black"));
+    }
+
+    /// Where the tone of an open oa, oe or uy sits is the one difference a
+    /// query with marks is let have, since both ways are written: "hoà"
+    /// finds "Hòa tan", and "hòa" a table written the newer way. A tone
+    /// that differs is a different word.
+    #[test]
+    fn a_tone_on_either_vowel_of_an_open_oa_oe_or_uy_is_one_word() {
+        assert_eq!(
+            tones_placed("hoà tan, khoẻ, thuỷ, quý, hoàng, khoét, uỷ"),
+            "hòa tan, khỏe, thủy, quý, hoàng, khoét, ủy"
+        );
+        assert_eq!(tones_placed("hòa tan, oa"), "hòa tan, oa");
+        let dissolve = ["Hòa tan", "Cảnh này tan dần đều vào cảnh sau."];
+        assert!(found("hoà tan", &dissolve, "Dissolve"));
+        assert!(found("Khoá phông", &["Khóa phông xanh"], "Chroma Key"));
+        assert!(found("hòa", &["Hoà tan"], "Dissolve"));
+        // On the way to "hoàng", "hoà" is in it as typed.
+        assert!(found("hoà", &["Hoàng hôn"], "Sunset"));
+        assert!(!found("hoá", &dissolve, "Dissolve"));
     }
 }

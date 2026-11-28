@@ -1639,18 +1639,11 @@ fn shelves(
         } else if !query.is_empty() {
             // Across every shelf while a query is live. Someone typing
             // "echo" wants the echo, not the echo that happens to be filed
-            // where they were already looking. By the words the card shows
-            // and the manifest's English both, so "mờ" and "blur" find the
-            // same card.
-            effect_names::found(
-                query,
-                &[
-                    name.as_str(),
-                    description.as_str(),
-                    meta.name.as_str(),
-                    meta.description.as_str(),
-                ],
-            )
+            // where they were already looking. By the card's words in the
+            // interface's language and its manifest's English name, so
+            // "mờ" and "blur" find the same card; see `found` for what a
+            // query with marks keeps to.
+            effect_names::found(query, &[name.as_str(), description.as_str()], &meta.name)
         } else if !view.category.is_empty() {
             package.matches_category(&view.category)
         } else if view.group >= 0 {
@@ -3594,6 +3587,75 @@ mod tests {
         let card = blur(&entries).expect("on a shelf");
         assert_eq!(card.name, "Gaussian Blur");
         assert_eq!(labels[card.group as usize], "Blur");
+    }
+
+    /// In a Vietnamese window a search typed with its marks keeps to the
+    /// cards whose own words carry them. Black (đen) does not bring the
+    /// looks whose descriptions only mention a lamp (đèn); old (cổ) does
+    /// not bring the cards the window calls Lạnh or Mùa đông for an
+    /// English Cool behind them; blurred (mờ) does not bring Mirror for a
+    /// "một" (one) in its description. A tone on either vowel of "hoà" is
+    /// the one word.
+    #[test]
+    fn a_search_typed_with_marks_keeps_to_the_cards_that_say_it() {
+        let _language = crate::i18n::language_lock();
+        let root = std::env::temp_dir().join(format!("concat-marked-{}", std::process::id()));
+        let dirs = concat_host::AppDirs::under(&root);
+        let found = |kind: usize, query: &str| -> Vec<String> {
+            let view = super::LibraryView {
+                query: query.to_owned(),
+                ..Default::default()
+            };
+            let (_, entries) = super::shelves(
+                super::SHELF_KINDS[kind],
+                &view,
+                &[],
+                &std::cell::RefCell::new(std::collections::HashMap::new()),
+                &std::collections::HashMap::new(),
+                |_| true,
+            );
+            entries.iter().map(|entry| entry.id.to_string()).collect()
+        };
+        crate::i18n::select("vi", &dirs);
+        let black = found(0, "đen");
+        let old = found(0, "cổ");
+        let blurred = found(1, "mờ");
+        let dissolving = found(3, "hoà tan");
+        crate::i18n::select(crate::i18n::ENGLISH, &dirs);
+        let has = |ids: &[String], id: &str| ids.iter().any(|held| held == id);
+        assert!(has(&black, "concat.high-contrast-mono"));
+        for lamp in [
+            "concat.cyberpunk",
+            "concat.neon",
+            "concat.point-and-shoot",
+            "concat.film",
+        ] {
+            assert!(!has(&black, lamp), "{lamp} only has a lamp");
+        }
+        assert!(has(&old, "concat.vintage"));
+        assert!(has(&old, "concat.retro-cartoon"));
+        for cool in [
+            "concat.cool",
+            "concat.cool-blue",
+            "concat.winter-cool",
+            "concat.contrast-pop",
+        ] {
+            assert!(!has(&old, cool), "{cool} is old only in English");
+        }
+        assert!(has(&blurred, "concat.gaussian-blur"));
+        assert!(has(&blurred, "concat.motion-blur"));
+        for sharp in [
+            "concat.remove-black",
+            "concat.contrast",
+            "concat.curves",
+            "concat.mirror",
+            "concat.impact",
+            "concat.color-wheels",
+        ] {
+            assert!(!has(&blurred, sharp), "{sharp} is not blurred");
+        }
+        assert!(has(&dissolving, "concat.dissolve"));
+        assert!(has(&dissolving, "concat.blur-dissolve"));
     }
 
     /// A text box's caret counts bytes and a run counts characters: an
