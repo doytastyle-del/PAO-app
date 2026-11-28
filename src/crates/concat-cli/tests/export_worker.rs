@@ -25,14 +25,22 @@ struct Cli {
 
 impl Cli {
     /// The binary in `api` mode, with `abort` as the export worker's test
-    /// hook when given.
-    fn start(abort: Option<&str>) -> Cli {
+    /// hook when given, and the scratch folder `home` for a home: the
+    /// project it makes goes in that home's recents, not the person's.
+    fn start(home: &Path, abort: Option<&str>) -> Cli {
+        std::fs::create_dir_all(home).expect("a scratch home");
         let mut command = Command::new(env!("CARGO_BIN_EXE_concat-cli"));
         command
             .arg("api")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
+            .env("HOME", home)
+            .env("USERPROFILE", home)
+            .env("APPDATA", home.join("AppData"))
+            .env("LOCALAPPDATA", home.join("LocalAppData"))
+            .env("XDG_CONFIG_HOME", home.join(".config"))
+            .env("XDG_DATA_HOME", home.join(".local/share"))
             .env_remove("CONCAT_EXPORT_IN_PROCESS");
         match abort {
             Some(abort) => command.env("CONCAT_TEST_EXPORT_WORKER_ABORT", abort),
@@ -163,10 +171,19 @@ fn folder(name: &str) -> std::path::PathBuf {
 #[test]
 fn an_api_export_runs_in_a_worker_to_its_end() {
     let folder = folder("done");
-    let mut cli = Cli::start(None);
+    let mut cli = Cli::start(&folder.join("home"), None);
     let end = export(&mut cli, &folder);
     assert_eq!(end["method"], "export.done", "{end}");
     assert!(folder.join("out.mp4").is_file(), "no file written: {end}");
+    // The project is the one in the scratch home's recents.
+    let recents = cli.call("project.list", json!({}));
+    let names: Vec<&str> = recents
+        .as_array()
+        .expect("a list")
+        .iter()
+        .filter_map(|project| project["name"].as_str())
+        .collect();
+    assert_eq!(names, ["Worker"], "{recents}");
     let _ = std::fs::remove_dir_all(&folder);
 }
 
@@ -176,7 +193,7 @@ fn an_api_export_runs_in_a_worker_to_its_end() {
 #[test]
 fn a_worker_that_crashes_is_an_export_failed_and_the_process_answers_on() {
     let folder = folder("crash");
-    let mut cli = Cli::start(Some("elsewhere"));
+    let mut cli = Cli::start(&folder.join("home"), Some("elsewhere"));
     let end = export(&mut cli, &folder);
     assert_eq!(end["method"], "export.failed", "{end}");
     let message = end["params"]["error"]["message"]
@@ -197,7 +214,7 @@ fn a_worker_that_crashes_is_an_export_failed_and_the_process_answers_on() {
 #[test]
 fn a_worker_that_crashes_in_the_driver_is_drawn_again_on_the_cpu() {
     let folder = folder("driver");
-    let mut cli = Cli::start(Some("1"));
+    let mut cli = Cli::start(&folder.join("home"), Some("1"));
     let end = export(&mut cli, &folder);
     assert_eq!(end["method"], "export.done", "{end}");
     assert!(folder.join("out.mp4").is_file(), "no file written: {end}");
