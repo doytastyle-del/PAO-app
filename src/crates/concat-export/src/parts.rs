@@ -76,27 +76,46 @@ pub(crate) fn ranges(total: i64, rate: FrameRate, part_frames: Option<i64>) -> V
 
 /// The folder an export to `output` keeps its parts in, `.{stem}.pao-parts`
 /// beside it. The parts an earlier build kept for the same file, under the
-/// name it gave the folder (`.{stem}.concat-parts`), are moved into it
-/// first, before anything counts them: an export that stopped then is
-/// taken up where it stopped all the same.
+/// name it gave the folder ([`former_folder`]), are moved into it first,
+/// before anything counts them: an export that stopped then is taken up
+/// where it stopped all the same. Not while the export they are for may
+/// still be running (see `former_export_running`): Concat, kept beside PAO
+/// on the same machine, writes its parts there as it exports, and an
+/// export of its whose folder was moved failed at its next part or at its
+/// end.
 pub(crate) fn folder_for(output: &Path) -> PathBuf {
     let folder = beside(output, "pao", "pao-parts");
-    let former = beside(output, "concat", "concat-parts");
+    let former = former_folder(output);
     if former.is_dir() && !folder.exists() {
-        match std::fs::rename(&former, &folder) {
-            Ok(()) => log::info!(
-                "export: the parts an earlier build kept in {} are now in {}",
+        if crate::former_export_running(output) {
+            log::info!(
+                "export: {} is still being written, by Concat or a build before PAO's names; it is left, and this export's parts go in {}",
                 former.display(),
                 folder.display()
-            ),
-            Err(error) => log::warn!(
-                "export: could not move the parts in {} to {}: {error}; the export starts afresh",
-                former.display(),
-                folder.display()
-            ),
+            );
+        } else {
+            match std::fs::rename(&former, &folder) {
+                Ok(()) => log::info!(
+                    "export: the parts an earlier build kept in {} are now in {}",
+                    former.display(),
+                    folder.display()
+                ),
+                Err(error) => log::warn!(
+                    "export: could not move the parts in {} to {}: {error}; the export starts afresh",
+                    former.display(),
+                    folder.display()
+                ),
+            }
         }
     }
     folder
+}
+
+/// The folder the builds before PAO's names kept an export's parts in,
+/// `.{stem}.concat-parts` beside `output`, the stem "concat" for an output
+/// with none.
+pub(crate) fn former_folder(output: &Path) -> PathBuf {
+    beside(output, "concat", "concat-parts")
 }
 
 /// `.{stem}.{suffix}` beside `output`, the stem `fallback` when it has none.
@@ -525,9 +544,11 @@ mod tests {
     }
 
     /// Parts an earlier build kept under the folder's former name are moved
-    /// to the new one, where their manifest still counts them; a folder
-    /// already under the new name is this build's, and the former one
-    /// beside it is left as it is.
+    /// to the new one, where their manifest still counts them, once nothing
+    /// of their export has been written for ten minutes: until then it may
+    /// be Concat's, still exporting beside PAO, and the folder is left where
+    /// it is. A folder already under the new name is this build's, and the
+    /// former one beside it is left as it is.
     #[test]
     fn parts_kept_under_the_former_name_are_moved_to_the_new_one() {
         let dir = std::env::temp_dir().join(format!("concat-parts-former-{}", std::process::id()));
@@ -538,8 +559,22 @@ mod tests {
         record(&former, "this", 1).expect("a manifest");
 
         let output = dir.join("Shop.mp4");
-        let folder = folder_for(&output);
-        assert_eq!(folder, dir.join(".Shop.pao-parts"));
+        let folder = dir.join(".Shop.pao-parts");
+        assert_eq!(folder_for(&output), folder);
+        assert!(former.is_dir(), "written just now: left where it is");
+        assert!(!folder.exists());
+        crate::tests::age(&former);
+        let sound = dir.join(".Shop.concat-audio.m4a");
+        std::fs::write(&sound, b"x").expect("a sound");
+        assert_eq!(folder_for(&output), folder);
+        assert!(
+            former.is_dir(),
+            "its sound written just now: left all the same"
+        );
+        assert!(!folder.exists());
+        crate::tests::age(&sound);
+
+        assert_eq!(folder_for(&output), folder);
         assert!(!former.exists(), "moved, not copied");
         assert_eq!(finished(&folder, "mp4", "this", 3), 1);
 
