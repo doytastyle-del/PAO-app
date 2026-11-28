@@ -26,6 +26,9 @@ export struct TextPresetData {
     name: string,
     /// The writing its face is made for: "Latin", "Japanese", "Hebrew".
     language: string,
+    /// That writing as the interface's language names it: "Tiếng Nhật"
+    /// in a Vietnamese window.
+    writing: string,
     /// What the card draws in the look: "Aa", or a word of its own writing.
     sample: string,
     family: string,
@@ -203,7 +206,7 @@ export component StylePicker inherits Rectangle {
                             // The writing, for a face made for one other
                             // than the Latin most of the list is in.
                             if !(preset.language == "Latin" || preset.language == "latin"): Text {
-                                text: preset.language;
+                                text: preset.writing;
                                 color: Theme.fg-dim;
                                 font-size: Theme.fs-sm;
                                 vertical-alignment: center;

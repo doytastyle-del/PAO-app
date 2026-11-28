@@ -52,6 +52,9 @@ use concat_host::AppDirs;
 use concat_project::model::{TextAlign, TextStyle};
 use serde::Deserialize;
 
+use crate::effect_names;
+use crate::i18n::t;
+
 /// One look a title can be given.
 pub struct TextPreset {
     /// Stable for ever; "default" is the plain title.
@@ -111,6 +114,45 @@ impl TextPreset {
         } else {
             Shelf::Languages
         }
+    }
+
+    /// The writing it is made for, as the interface's language names it:
+    /// each one the shipped presets are made for by its name there, and
+    /// any other - a person's own preset's - as its file gives it.
+    pub fn writing(&self) -> String {
+        match self.language.to_ascii_lowercase().as_str() {
+            "arabic" => t("mediaPane.arabic"),
+            "bengali" => t("mediaPane.bengali"),
+            "chinese" => t("mediaPane.chinese"),
+            "cyrillic" => t("mediaPane.cyrillic"),
+            "greek" => t("mediaPane.greek"),
+            "hebrew" => t("mediaPane.hebrew"),
+            "hindi" => t("mediaPane.hindi"),
+            "japanese" => t("mediaPane.japanese"),
+            "korean" => t("mediaPane.korean"),
+            "persian" => t("mediaPane.persian"),
+            "thai" => t("mediaPane.thai"),
+            "urdu" => t("mediaPane.urdu"),
+            "vietnamese" => t("mediaPane.vietnamese"),
+            _ => self.language.clone(),
+        }
+    }
+
+    /// Whether what was typed into a search of the presets, `query`, finds
+    /// it: by its name, or by the writing it is made for as the interface
+    /// names it ([`TextPreset::writing`]) or as its file does, read the way
+    /// the library's searches read, past case and the marks on Vietnamese
+    /// letters (see [`effect_names::found`]). Nothing typed finds every
+    /// preset.
+    pub fn matches_search(&self, query: &str) -> bool {
+        effect_names::found(
+            query,
+            &[
+                self.name.as_str(),
+                self.language.as_str(),
+                self.writing().as_str(),
+            ],
+        )
     }
 }
 
@@ -669,6 +711,99 @@ mod tests {
         ]
         .map(|name| format!("concat.{name}"));
         assert_eq!(lacking, expected);
+    }
+
+    /// Every writing a shipped preset is made for has its own name in a
+    /// Vietnamese window, where the caption style list shows it beside
+    /// the preset, and reads in an English one as the files write it. A
+    /// writing nothing ships - a person's own preset's - reads as its file
+    /// gives it in either.
+    #[test]
+    fn every_shipped_writing_is_named_in_the_interface_s_language() {
+        let _language = crate::i18n::language_lock();
+        let root =
+            std::env::temp_dir().join(format!("concat-preset-writing-{}", std::process::id()));
+        let dirs = AppDirs::under(&root);
+        let shipped: Vec<TextPreset> = builtin()
+            .into_iter()
+            .filter(|preset| preset.language != "Latin")
+            .collect();
+        let (_, own) =
+            parse("id = \"own\"\nname = \"Own\"\nlanguage = \"Tengwar\"", None).expect("parses");
+        crate::i18n::select("vi", &dirs);
+        let vietnamese: Vec<String> = shipped.iter().map(TextPreset::writing).collect();
+        let own_in_vietnamese = own.writing();
+        crate::i18n::select(crate::i18n::ENGLISH, &dirs);
+        for (preset, writing) in shipped.iter().zip(&vietnamese) {
+            assert_ne!(
+                writing, &preset.language,
+                "{}: {} has no Vietnamese name",
+                preset.id, preset.language
+            );
+            assert_eq!(
+                preset.writing(),
+                preset.language,
+                "{} in English",
+                preset.id
+            );
+        }
+        let japanese = shipped
+            .iter()
+            .position(|preset| preset.id == "concat.japanese");
+        assert_eq!(
+            japanese.map(|at| vietnamese[at].as_str()),
+            Some("Tiếng Nhật")
+        );
+        assert_eq!(own_in_vietnamese, "Tengwar");
+        assert_eq!(own.writing(), "Tengwar");
+    }
+
+    /// The caption style search finds a preset by its name, or by its
+    /// writing as a Vietnamese window names it or as its file does, typed
+    /// with its marks, without them, or with a tone sent after its letter
+    /// as some keyboards send it. An English window's search knows the
+    /// writing by its English name alone.
+    #[test]
+    fn a_preset_is_found_by_its_name_or_writing_typed_with_or_without_marks() {
+        let _language = crate::i18n::language_lock();
+        let root =
+            std::env::temp_dir().join(format!("concat-preset-search-{}", std::process::id()));
+        let dirs = AppDirs::under(&root);
+        let shipped = builtin();
+        let preset = |id: &str| {
+            shipped
+                .iter()
+                .find(|preset| preset.id == id)
+                .expect("ships")
+        };
+        let (japanese, price) = (preset("concat.japanese"), preset("concat.vi-price"));
+        // What is typed, and whether it finds the Japanese preset and the
+        // Giá sốc label, which is made for Vietnamese.
+        let searches = [
+            ("Tiếng Nhật", [true, false]),
+            ("tieng nhat", [true, false]),
+            ("NHAT", [true, false]),
+            ("japanese", [true, false]),
+            ("Giá sốc", [false, true]),
+            ("gia soc", [false, true]),
+            // "Nhật" and "việt" as some keyboards send them: the letter
+            // with its hat, then its tone as a character of its own.
+            ("Nhâ\u{323}t", [true, false]),
+            ("viê\u{323}t", [false, true]),
+            ("tieng", [true, true]),
+            ("  ", [true, true]),
+            ("korean", [false, false]),
+        ];
+        let finds = |typed: &str| [japanese.matches_search(typed), price.matches_search(typed)];
+        crate::i18n::select("vi", &dirs);
+        let in_vietnamese: Vec<[bool; 2]> =
+            searches.iter().map(|&(typed, _)| finds(typed)).collect();
+        crate::i18n::select(crate::i18n::ENGLISH, &dirs);
+        for ((typed, expected), found) in searches.iter().zip(&in_vietnamese) {
+            assert_eq!(found, expected, "{typed:?} in Vietnamese");
+        }
+        assert_eq!(finds("japanese"), [true, false]);
+        assert_eq!(finds("tieng"), [false, false]);
     }
 
     #[test]

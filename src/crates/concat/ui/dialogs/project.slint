@@ -112,7 +112,7 @@ export component ProjectDialog inherits Modal {
                         minimum: 16;
                         maximum: 8192;
                         step: 2;
-                        unit: "W";
+                        unit: I18n.t("common.widthShort");
                         changed(value) => { root.custom-width-edited(value); }
                     }
 
@@ -127,7 +127,7 @@ export component ProjectDialog inherits Modal {
                         minimum: 16;
                         maximum: 8192;
                         step: 2;
-                        unit: "H";
+                        unit: I18n.t("common.heightShort");
                         changed(value) => { root.custom-height-edited(value); }
                     }
                 }

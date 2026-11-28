@@ -131,9 +131,9 @@ component LibraryTab inherits Rectangle {
 
     drag := DragArea {
         // The one style there is, so the payload names no preset — only what
-        // the drop should build.
-        data: Payload.of("text:default:Title");
-        drag-image: Payload.preview("text:default:Title");
+        // the drop should build, and the word its chip and ghost show.
+        data: Payload.of("text:default:" + I18n.t("mediaPane.title"));
+        drag-image: Payload.preview("text:default:" + I18n.t("mediaPane.title"));
         drag-image-offset-x: -8;
         drag-image-offset-y: -4;
         allow-copy: true;
@@ -573,7 +573,7 @@ export component MediaCard inherits Rectangle {
                         x: (parent.width - self.width) / 2;
                         y: (parent.height - self.height) / 2;
                         text: root.item.kind == MediaKind.image
-                            ? (root.item.format == "" ? "still" : root.item.format)
+                            ? (root.item.format == "" ? I18n.t("mediaPane.still") : root.item.format)
                             : Fmt.short-duration(root.item.duration);
                         color: Theme.on-scrim;
                         font-family: Theme.font-technical;
@@ -2597,7 +2597,7 @@ export component MediaPane inherits Rectangle {
 
                             Text {
                                 horizontal-stretch: 1;
-                                text: "\{root.selected-count} selected";
+                                text: I18n.t1("mediaPane.selectedCount", root.selected-count);
                                 color: Theme.fg-muted;
                                 font-size: Theme.fs-sm;
                                 vertical-alignment: center;
