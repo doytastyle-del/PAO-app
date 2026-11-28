@@ -80,7 +80,7 @@ concat-cli / concat-mcp -> concat-server / concat-api -> concat-host
 - **Time.** The engine uses exact `concat_core::time::Rational`, never `f64`. The saved document (`concat-project`, `concat.json`) deliberately uses f64 seconds and String ids. The document format is frozen by existing user projects: old projects must always load, and format changes go through `DOCUMENT_VERSION`.
 - Graphs use arena handles, not pointers (`concat_core::arena`). Use threads, not async, on the render path. Keep generics shallow until three call sites need them. The engine avoids cleverness on purpose.
 - Log through the `log` facade (`log::info!`, etc.), never stdout/stderr. Logs go to `<app data>/logs/`; `CONCAT_LOG=debug` raises the level.
-- Every UI string goes through `I18n.t("key")` with dotted lowerCamelCase keys. Add the English to `src/crates/concat/locales/en.json`, then run `scripts/locales.py`. Effect, filter and preset names are not localised.
+- Every UI string goes through `I18n.t("key")` with dotted lowerCamelCase keys. Add the English to `src/crates/concat/locales/en.json`, then run `scripts/locales.py`. Text preset names are not localised. Effect, filter and transition words (names, descriptions, shelves, knob labels, choices) stay English in their manifests; PAO shows them in Vietnamese from `src/crates/concat/locales/effects/vi.json` via `effect_names.rs`, whose test fails when a package or a knob has no Vietnamese, so a new package needs its words added there.
 - New downloadable models go in `models/manifest.toml` as well as their engine table.
 - Every new source file starts with:
   ```rust

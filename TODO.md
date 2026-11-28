@@ -22,8 +22,15 @@
 | 6 | Mốc thời gian từng chữ, phụ đề cụm ngắn kiểu TikTok | xong: mốc từng từ từ token Whisper (ghép theo byte, đúng chữ có dấu); bảng Phụ đề có Độ dài: Cả câu / Cụm ngắn (mặc định) / Từng từ |
 | 7 | Hiệu ứng chữ karaoke, hiện dần | xong: gói `concat.word-highlight` (tô chữ đang đọc, karaoke tô dần, hộp màu sau chữ) và `concat.word-appear` (hiện dần, chữ chưa tới có thể mờ); bảng Phụ đề có Hiệu ứng chữ, khớp mốc từng từ; khung chữ ôm cả dấu chồng tiếng Việt, viền và bóng; nền chữ không bị khoét |
 | 8 | Tự cắt khoảng lặng | xong: lệnh `keepSpans`, dò tiếng nói bằng Silero, `clips.cutSilences` cho API và Trợ lý, nút trong Thuộc tính › Âm thanh |
-| 9 | Tên hiệu ứng, bộ lọc, chuyển cảnh bằng tiếng Việt | đang làm: bảng `locales/effects/vi.json` (156 tên, 39 kệ, 127 nhãn núm, 52 lựa chọn), thiếu thì giữ tiếng Anh của manifest |
-| 10 | Trợ lý Claude tự làm phụ đề từ giọng nói (kèm karaoke) | chưa: MCP chưa có `captions.transcribe`/`captions.place` |
+| 9 | Tên hiệu ứng, bộ lọc, chuyển cảnh bằng tiếng Việt | xong: bảng `locales/effects/vi.json` (156 tên và mô tả, 40 kệ, 130 nhãn núm, 54 lựa chọn), tìm kiếm không dấu ("mo" ra "Làm mờ", gõ tiếng Anh cũng ra) |
+| 10 | Trợ lý Claude tự làm phụ đề từ giọng nói (kèm karaoke) | đang làm (nhánh `pao/assistant-captions`) |
+| 11 | Tự giảm nhạc khi có giọng | xong: menu chuột phải trên clip âm thanh "Tự giảm nhạc khi có giọng" / "Bỏ tự giảm nhạc" (dò giọng bằng Silero, giảm còn 0,25 ≈ -12 dB, vào 0,15 s, ra 0,4 s, một lần hoàn tác); API `clips.autoDuck`, MCP `clip_auto_duck` |
+| 12 | Hoạt ảnh vào/ra/lặp | xong: upstream đã có (#369, vẽ giống nhau ở xem trước và xuất); PAO thêm lệnh `setClipMotion` và MCP `clip_animate` cho Trợ lý, cắt/gộp clip giữ đúng hoạt ảnh vào ở mảnh đầu, ra ở mảnh cuối |
+| 13 | Preset xuất TikTok/Reels/Shorts, nhớ thư mục xuất, vùng an toàn TikTok | đang làm: preset và nhớ thư mục xong (nhánh `pao/export-presets`), còn vùng an toàn |
+| 14 | Tô màu từ khoá bán hàng trong phụ đề | đang làm (nhánh `pao/caption-keywords`) |
+| 15 | Kệ "Nhãn bán hàng" (SALE, FREESHIP, -50%…) | đang làm (nhánh `pao/sales-labels`) |
+| 16 | Trợ lý Claude lồng tiếng (đọc tiêu đề, đọc kịch bản) | đang làm (nhánh `pao/assistant-voice`) |
+| 17 | Dịch nốt 303 chuỗi tiếng Anh còn lộ trong giao diện | đã rà xong (Slint, cửa sổ, thông báo lỗi từ crate dưới); sửa sau khi gộp các nhánh |
 
 **Hoãn:** cập nhật lên upstream sau 0.2.12. Upstream đã thay mô hình dự án bằng `concat-doc`, nên phải chuyển live mode và Trợ lý sang mô hình mới. Việc này làm thành một đợt riêng.
 
@@ -80,7 +87,7 @@ Ký hiệu: ✅ có · 🟡 có một phần hoặc yếu · ❌ chưa có · �
 | Chống rung, làm nét (enhance) | ✅ | `SetClipStabilize`; `concat-vision` (realesr) | — |
 | Bộ lọc, hiệu ứng | ✅ | `concat-effects/packages/` (57 filter, 24 effect, 25 audio) | Hiệu ứng rung (shake, #555), hiệu ứng cơ thể, ít hiệu ứng "trend" |
 | Chuyển cảnh | 🚧 | 22 gói transition; owner đang làm "transition là một clip" (`f2a26081` wip, #621) | Để owner làm xong |
-| **Hoạt ảnh vào/ra/lặp cho chữ và clip** | ❌ | Mới có keyframe tay. Bản đồ thứ tự từng chữ (`RevealMap`) có sẵn nhưng **chưa gói nào dùng** (`concat-effects/src/shader.rs:86-93`, `concat-core/src/shader.rs:222-243`) | Gói hoạt ảnh chữ; video fade in/out (#481) |
+| **Hoạt ảnh vào/ra/lặp cho chữ và clip** | ✅ | Upstream #369 đã merge; PAO thêm `setClipMotion`/`clip_animate` và hiệu ứng chữ theo từng chữ (việc 7) | Hoạt ảnh từng chữ cái |
 | Fade video | 🟡 | `Clip.fade_in/out` chỉ làm mờ âm thanh (`model.rs:1940-1943`); fade hình phải dùng transition `fade-black/white` | Fade hình riêng (#481) |
 | Chữ: font, viền, bóng, nền, đổi kiểu từng đoạn, 32 mẫu | ✅ | `concat-text`; `concat/text-presets/`; `StyleTextRange` | **18/30 mẫu Latin dùng font thiếu dấu tiếng Việt**; không có mẫu chữ động; chưa lưu được kiểu chữ riêng (#169) |
 | **Phụ đề tự động** | 🟡 | whisper tiny/base/small (`concat-speech/src/transcribe.rs:177-226`); chọn được "vi" (`:101`); canh giờ bằng Silero VAD; nhập/xuất SRT (`concat/src/panes/captions.rs`) | Model lớn nhất mới là `small`, yếu với tiếng Việt (#325); chưa có mốc từng chữ, karaoke, cụm ngắn kiểu TikTok, mẫu phụ đề (#435); chưa phụ đề được nhiều clip một lần (#459) |
@@ -415,8 +422,8 @@ Chọn theo thứ tự: giá trị riêng cho người Việt trước, rồi đ
 - **Giọng Việt thứ hai trở đi** (nam, miền Nam): VieNeu-TTS có trọng số Apache-2.0, nhưng bộ dữ liệu `VieNeu-TTS-1000h` bị khoá, phải hỏi. Model là Qwen GGUF cộng NeuCodec, cần thêm llama.cpp hoặc `ort`. Cách khác: huấn luyện Piper từ đầu trên dữ liệu CC BY. **L**
 - **PhoWhisper (VinAI, BSD-3-Clause)** cho phụ đề tiếng Việt: cần xét dữ liệu huấn luyện (có VIVOS, CC BY-NC-SA) và tự chuyển sang GGML trên mirror, không dùng bản chuyển của người lạ.
 - **Tự canh khung 9:16 theo chủ thể:** tính tâm từ mặt nạ người (RVM có sẵn trong `concat-vision`), rồi đặt keyframe `offset_x`. PR #460 có "smart reframe".
-- **Hoạt ảnh vào/ra/lặp** dạng preset keyframe cho clip và chữ (fade, trượt, phóng, nảy) (#369, #483); fade hình (#481).
-- **Tự giảm nhạc nền khi có giọng** (auto-duck) bằng Silero VAD (#282). Trùng PR #460.
+- ~~**Hoạt ảnh vào/ra/lặp**~~: xong (việc 12).
+- ~~**Tự giảm nhạc nền khi có giọng**~~: xong (việc 11).
 - **Tự tô màu từ khoá** trong phụ đề bằng `StyleTextRange` có sẵn, cộng danh sách từ khoá bán hàng ("giảm giá", "freeship", "chỉ hôm nay").
 - **Xoá từ đệm** ("ờ", "à", "ừm") và chỉnh sửa theo bản ghi chữ. Làm sau việc 6 và 8.
 - **Thư viện nhạc và âm thanh:** lấp `concatapp/assets/audio/manifest.json` (đang 404) bằng tài sản CC0. Việc tuyển nội dung, cần quyền ghi repo `concatapp/assets`.
