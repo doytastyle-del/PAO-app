@@ -7,7 +7,13 @@ PAO là bản Concat tiếng Việt, dành cho người làm video ngắn TikTok
 Bấm ⌘J để mở khung chat. Trợ lý chạy bằng Claude Code trên máy, dùng gói Claude anh đang có, không cần API key. Trợ lý sửa thẳng dự án đang mở. Mỗi lần nó sửa là một bước hoàn tác, nên bấm ⌘Z là quay lại được.
 
 - **Chọn model:** Sonnet, Opus, Haiku, Fable, mặc định theo gói Claude, hoặc gõ ID tuỳ ý.
-- **Việc trợ lý làm được:** cắt, ghép, thêm chữ, thêm hiệu ứng, tự xoá khoảng lặng, tự giảm nhạc khi có giọng, thêm hoạt ảnh vào/ra/lặp, xuất video.
+- **Việc trợ lý làm được:** cắt, ghép, thêm chữ, thêm hiệu ứng, tự xoá khoảng lặng, tự giảm nhạc khi có giọng, thêm hoạt ảnh vào/ra/lặp, tự canh khung theo người, xuất video.
+
+## Mẫu có sẵn
+
+Trong thư viện, mở trang **Mẫu**. Kệ **Mẫu có sẵn** có bốn mẫu video bán hàng 9:16 đi kèm app: *Flash sale*, *Giới thiệu sản phẩm*, *Review nhanh* và *Đập hộp*. Mỗi mẫu ghi số clip cần và độ dài.
+
+Bấm **Dùng mẫu**, rồi chọn các clip của anh theo thứ tự mẫu gợi ý. App tạo ngay một dự án mới: clip vào đúng chỗ, có sẵn chữ và hiệu ứng, chỉ việc sửa chữ rồi xuất video. Chọn ít clip hơn mẫu cần thì có clip được dùng lại.
 
 ## Phụ đề
 
@@ -48,6 +54,12 @@ Hiệu ứng chữ còn nằm trong mục **Hiệu ứng › Chữ**: *Tô sáng
 - **Preset TikTok / Reels / Shorts:** chọn ngay đầu nhóm Output trong bảng Xuất. Video ra cỡ 1080×1920, giữ nhịp khung hình của timeline, nén H.264 khoảng 10 Mbps, tiếng AAC. Như vậy app đăng lên nén lại lần nữa vẫn còn đẹp, mà một phút video chỉ khoảng 75 MB. Có thêm preset YouTube 16:9. Preset không hợp với khung hình của timeline thì hiện mờ, và app ghi rõ lý do.
 - **Nhớ thư mục xuất:** thư mục anh chọn lần trước sẽ là nơi lưu mặc định cho các lần xuất sau, kể cả sau khi mở lại app.
 
+## Tự canh khung theo người
+
+Quay ngang 16:9 mà đăng dọc 9:16: chuột phải vào clip video trên timeline dọc › **Tự canh khung theo người**. App phóng clip cho kín chiều cao khung, tìm người trong clip vài lần mỗi giây, rồi đặt keyframe vị trí ngang để khung lướt theo người, không giật và không lộ mép. Việc tìm người chạy trên máy bằng model có sẵn trong app, không tải gì thêm.
+
+Cả việc là một bước hoàn tác. Muốn bỏ thì chuột phải › **Bỏ canh khung**. Clip đang xoay, hoặc đã có keyframe tỷ lệ, vị trí dọc hay kéo giãn, thì không canh được: bỏ các keyframe đó trước.
+
 ## Vùng an toàn TikTok/Reels
 
 Với timeline 9:16, bấm nút vùng an toàn trên khung xem trước. App tô mờ những chỗ giao diện TikTok/Reels che mất: cột nút bên phải, dải chú thích phía dưới, thanh trên cùng. Chữ và sản phẩm nên đặt trong khung an toàn còn lại.
@@ -55,6 +67,10 @@ Với timeline 9:16, bấm nút vùng an toàn trên khung xem trước. App tô
 ## Hoạt ảnh
 
 Trong phần Thuộc tính của clip, mục **Hoạt ảnh** có ba trang: Vào, Ra và Lặp. Một số kiểu có sẵn: Hiện dần, Trượt từ phải, Trượt từ trái, Phóng to, Xoay vào, Nhịp đập, Bồng bềnh, Nhấp nháy.
+
+## Giao diện tiếng Việt
+
+Toàn bộ chữ trên giao diện là tiếng Việt, kể cả thông báo, lỗi và lý do một thao tác không làm được. Lỗi do bộ phận xử lý bên dưới báo ra (FFmpeg, ổ đĩa, model) cũng được dịch: thay vì "permission denied", anh đọc thấy "không có quyền truy cập". Những chữ giữ tiếng Anh là có chủ ý: đơn vị (px, fps, dB), tên định dạng (H.264, ProRes), tên thương hiệu và tên các mẫu chữ.
 
 ## Riêng tư
 

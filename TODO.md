@@ -1,6 +1,6 @@
 # TODO: tính năng CapCut cho người làm video ngắn Việt Nam
 
-## Trạng thái (cập nhật 2026-11-27, nhánh `vi-capcut`, app tên PAO)
+## Trạng thái (cập nhật 2026-11-28, nhánh `vi-capcut`, app tên PAO)
 
 **Đã xong (ngoài danh sách gốc):**
 - Giao diện tiếng Việt hoàn chỉnh; app tự mở theo ngôn ngữ hệ thống.
@@ -30,9 +30,9 @@
 | 14 | Tô màu từ khoá bán hàng trong phụ đề | đang làm (nhánh `pao/caption-keywords`) |
 | 15 | Kệ "Nhãn bán hàng" (SALE, FREESHIP, -50%…) | xong: 15 nhãn, kệ riêng trong trang Chữ |
 | 16 | Trợ lý Claude lồng tiếng (đọc tiêu đề, đọc kịch bản) | đang làm (nhánh `pao/assistant-voice`) |
-| 17 | Dịch nốt 303 chuỗi tiếng Anh còn lộ trong giao diện | đã rà xong (Slint, cửa sổ, thông báo lỗi từ crate dưới); sửa sau khi gộp các nhánh |
-| 18 | Mẫu dựng video bán hàng 9:16 đi kèm app | đang làm (nhánh `pao/sales-templates`) |
-| 19 | Tự canh khung 9:16 theo người (video quay ngang) | đang làm (nhánh `pao/reframe`) |
+| 17 | Dịch nốt 303 chuỗi tiếng Anh còn lộ trong giao diện | xong: chữ trong Slint (tên hệ chữ của mẫu chữ, tìm được bằng tên Việt), thông báo và lỗi của cửa sổ, lệnh bị từ chối; lỗi từ crate dưới dịch qua bảng `locales/messages/vi.json` (277 mẫu) mà không sửa crate đó. Giữ tiếng Anh có chủ ý: đơn vị, tên định dạng, thương hiệu, tên mẫu chữ |
+| 18 | Mẫu dựng video bán hàng 9:16 đi kèm app | xong: 4 mẫu biên dịch sẵn trong app (Flash sale, Giới thiệu sản phẩm, Review nhanh, Đập hộp), kệ "Mẫu có sẵn" trong trang Mẫu: chọn mẫu, chọn clip là ra dự án mới |
+| 19 | Tự canh khung 9:16 theo người (video quay ngang) | xong: menu chuột phải "Tự canh khung theo người" / "Bỏ canh khung" trên clip video; tìm người bằng model selfie có sẵn (không tải gì), keyframe vị trí ngang lướt mượt; `clips.reframe` cho API, MCP `clip_reframe` cho Trợ lý |
 | 20 | Hướng dẫn dùng PAO bằng tiếng Việt | xong: `docs/HUONG-DAN-PAO.md` |
 
 **Hoãn:** cập nhật lên upstream sau 0.2.12. Upstream đã thay mô hình dự án bằng `concat-doc`, nên phải chuyển live mode và Trợ lý sang mô hình mới. Việc này làm thành một đợt riêng.
