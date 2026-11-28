@@ -2405,15 +2405,23 @@ impl Studio {
                 "",
                 self.clip_has_sound(clip),
             ));
-            // Music dipped wherever someone speaks over it, and the dips
-            // taken off again: its level's keys. See `studio::duck`.
+            // This clip dipped wherever someone speaks over it - music,
+            // most often - and the keys on its level taken off again: the
+            // dips, and any set by hand. See `studio::duck`. Greyed on a
+            // voice Read aloud made, which is the speech and not something
+            // to lower under it; a detached voice keeps it, since an
+            // original take ducked under a dub is a use of it.
             if clip.kind == model::ClipKind::Audio {
+                let read_aloud = self
+                    .project()
+                    .media_by_id(&clip.media_id)
+                    .is_some_and(|media| media.origin == Some(model::MediaOrigin::Speech));
                 rows.push(action(
                     "duck",
                     t("duck.menu"),
                     Glyph::None,
                     "",
-                    !locked && !self.duck_busy,
+                    !locked && !self.duck_busy && !read_aloud,
                 ));
                 rows.push(action(
                     "unduck",
