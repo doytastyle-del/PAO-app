@@ -92,7 +92,7 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         }
         return concat_mcp::run(mode).map_err(|error| {
-            log::error!("api: the MCP server for an agent stopped: {error}; Concat exits");
+            log::error!("api: the MCP server for an agent stopped: {error}; PAO exits");
             slint::PlatformError::Other(error)
         });
     }

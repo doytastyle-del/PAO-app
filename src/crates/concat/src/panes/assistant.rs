@@ -341,7 +341,7 @@ impl AssistantPane {
                             // The turn would run on without a single tool
                             // and answer as if it could edit; it is stopped,
                             // and nothing more is taken.
-                            log::warn!("assistant: Concat's tools did not connect");
+                            log::warn!("assistant: PAO's tools did not connect");
                             self.phase = Phase::Problem(Problem::ToolsMissing);
                             if let Some(session) = &self.session {
                                 let _ = session.interrupt();
