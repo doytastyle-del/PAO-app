@@ -1736,6 +1736,14 @@ export component SettingsDialog inherits Sheet {
                     VerticalLayout {
                         spacing: 8px;
 
+                        // PAO's mark above its name and build.
+                        Image {
+                            source: @image-url("../assets/pao-logo.png");
+                            width: 72px;
+                            height: 72px;
+                            image-fit: contain;
+                        }
+
                         Text {
                             text: I18n.t1("settings.concat", "\{root.data.version}");
                             color: Theme.fg;

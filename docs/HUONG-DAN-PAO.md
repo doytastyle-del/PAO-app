@@ -1,5 +1,7 @@
 # Hướng dẫn dùng PAO
 
+<img src="../assets/brand/pao-logo.png" alt="PAO" width="160">
+
 PAO là trình dựng video tiếng Việt cho người làm video ngắn TikTok, Reels và Shorts để bán hàng, xây dựng trên Concat (phần mềm tự do, giấy phép AGPL-3.0). Tài liệu này nói những gì PAO thêm vào; phần còn lại như cắt ghép, hiệu ứng hay xuất video dùng như bình thường.
 
 ## Trợ lý Claude trong app

@@ -1820,6 +1820,21 @@ component WideHome inherits Rectangle {
             padding: 12px;
             spacing: 8px;
 
+            // PAO's mark at the head of the sidebar, while the sidebar is
+            // tall enough to keep its verbs and links beside it.
+            if side.height >= 520px: HorizontalLayout {
+                alignment: center;
+                padding-top: 4px;
+                padding-bottom: 6px;
+
+                Image {
+                    source: @image-url("assets/pao-logo.png");
+                    width: 112px;
+                    height: 112px;
+                    image-fit: contain;
+                }
+            }
+
             SideButton {
                 primary: true;
                 glyph: Glyph.plus;
