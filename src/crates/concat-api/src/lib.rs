@@ -62,8 +62,8 @@ use concat_project::model::{Cover, MediaOrigin, VideoSettings};
 pub use message::{
     API_VERSION, ApiError, CaptionSegment, CaptionWord, ClipBounds, Dirs, Done, ErrorCode, Event,
     ExportSpec, Fill, JobState, JobStatus, ModelInfo, ModelsInfo, PackageInfo, ParamInfo,
-    PeaksInfo, Picture, ReadPlaced, Reply, Request, Response, ShapeCard, Started, VersionInfo,
-    VoiceItem, Written, WrittenCaption,
+    PeaksInfo, Picture, ReadPlaced, Reply, Request, Response, ShapeCard, SoundInfo, Started,
+    VersionInfo, VoiceItem, Written, WrittenCaption,
 };
 
 /// The export sheet's middle quality, and what an export gets when the
@@ -806,6 +806,12 @@ impl Api {
             Request::CatalogueList { kind } => Ok(Reply::Packages(catalogue(kind.as_deref())?)),
             Request::TemplateList => Ok(Reply::Templates(templates::list(&self.dirs.config))),
             Request::ShapesList => Ok(Reply::Shapes(shape_cards())),
+            Request::SoundsList => Ok(Reply::Sounds(builtin_sounds())),
+            Request::SoundsPlace {
+                path,
+                sound_id,
+                start,
+            } => view(self.place_sound(&path, &sound_id, start)?),
             Request::ClipsBounds { path } => Ok(Reply::Bounds(self.bounds(&path)?)),
             Request::ProjectCover {
                 path,
@@ -1904,6 +1910,98 @@ impl Api {
         self.apply(path, command)
     }
 
+    /// [`Request::SoundsPlace`]: one of the sounds the app carries, its
+    /// file copied into the project's `audio` folder as the Audio page's
+    /// plus copies it - under the same name, so either finds the other's
+    /// copy and the bin item already made from it - and laid at `start` on
+    /// the first lane with room; a new bin item and its clip as one step.
+    fn place_sound(&mut self, path: &str, id: &str, start: f64) -> Result<EditorView, ApiError> {
+        if !(start.is_finite() && start >= 0.0) {
+            return Err(ApiError::invalid(format!(
+                "a sound starts at 0 s or later, not {start} s"
+            )));
+        }
+        let sound = concat_host::sounds::builtin_catalogue()
+            .and_then(|catalogue| catalogue.get(id).cloned())
+            .ok_or_else(|| {
+                ApiError::invalid(format!(
+                    "no built-in sound {id:?}: sounds.list names the sounds this build carries"
+                ))
+            })?;
+        // The project's folder as its session has it - the window's own
+        // spelling in live mode - not the caller's, which may name the same
+        // folder another way: the bin item's path must be the one the
+        // window finds.
+        let (folder, known): (PathBuf, Vec<(String, String)>) = {
+            let session = self.session(path)?;
+            let folder = Path::new(session.path()).join("audio");
+            let known = session
+                .project()
+                .media
+                .iter()
+                .map(|item| (item.path.clone(), item.id.clone()))
+                .collect();
+            (folder, known)
+        };
+        let cached = concat_host::sounds::fetch_sound(
+            &self.dirs,
+            &sound,
+            &std::sync::atomic::AtomicBool::new(false),
+            &mut |_, _| {},
+        )
+        .map_err(|halt| ApiError::failed(halt.to_string()))?;
+        let size = std::fs::metadata(&cached)
+            .map_err(|error| ApiError::failed(format!("{}: {error}", cached.display())))?
+            .len();
+        let stem = cached
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+            .unwrap_or_else(|| sound.id.clone());
+        let extension = cached
+            .extension()
+            .map(|extension| format!(".{}", extension.to_string_lossy()))
+            .unwrap_or_default();
+        // A file of that name that is not this sound - another size -
+        // stays, and the copy takes a numbered name.
+        let mut target = folder.join(format!("{stem}{extension}"));
+        let mut n = 2;
+        while target.exists()
+            && std::fs::metadata(&target).map(|meta| meta.len()).ok() != Some(size)
+        {
+            target = folder.join(format!("{stem} {n}{extension}"));
+            n += 1;
+        }
+        let target_text = target.to_string_lossy().into_owned();
+        if let Some((_, media_id)) = known.iter().find(|(item, _)| *item == target_text) {
+            return self.apply(
+                path,
+                Command::AddClipAtFirstFree {
+                    media_id: media_id.clone(),
+                    start,
+                },
+            );
+        }
+        if !target.exists() {
+            std::fs::create_dir_all(&folder)
+                .and_then(|()| std::fs::copy(&cached, &target).map(drop))
+                .map_err(|error| {
+                    ApiError::failed(format!(
+                        "could not copy {} into the project: {error}",
+                        sound.name
+                    ))
+                })?;
+        }
+        let summary = media::probe(&target_text).map_err(ApiError::failed)?;
+        let mut item = summary.to_new_media();
+        item.name = format!("{}{extension}", sound.name);
+        self.apply(
+            path,
+            Command::PlaceFiles {
+                files: vec![FileCue { item, start }],
+            },
+        )
+    }
+
     /// [`Request::ModelsList`].
     fn models(&self) -> Result<ModelsInfo, ApiError> {
         let heard = concat_speech::Transcriber::status(&self.dirs).map_err(ApiError::failed)?;
@@ -2990,6 +3088,25 @@ fn halt_error(halt: Halt, cancelled: &str) -> ApiError {
         Halt::Cancelled => ApiError::new(ErrorCode::Cancelled, cancelled),
         Halt::Failed(message) => ApiError::failed(message),
     }
+}
+
+/// [`Request::SoundsList`]: the sounds the app carries, in the shelf's
+/// order.
+fn builtin_sounds() -> Vec<SoundInfo> {
+    concat_host::sounds::builtin_catalogue()
+        .map(|catalogue| {
+            catalogue
+                .sounds
+                .into_iter()
+                .map(|sound| SoundInfo {
+                    id: sound.id,
+                    name: sound.name,
+                    category: sound.category,
+                    duration: sound.duration,
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// The word effect `name`d, or the one `chosen` on the window's Captions
@@ -4857,6 +4974,76 @@ mod tests {
             texts(&view(ok(api.dispatch(named)))),
             [("Mua ngay".to_owned(), 0, 0)],
             "what the request names wins"
+        );
+    }
+
+    /// The sounds the app carries are listed as the Audio page lists them;
+    /// one placed lands at its start, its file copied into the project's
+    /// `audio` folder and brought into the bin, the two one undo step;
+    /// placed again it reuses the bin's item and its copy; an unknown sound
+    /// or a start before 0 is refused, nothing placed.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[test]
+    fn a_built_in_sound_is_listed_and_placed_as_the_audio_page_places_it() {
+        let (mut api, scratch, _) = api();
+        let path = project(&mut api, &scratch, "Sounds");
+        let Reply::Sounds(listed) = ok(api.dispatch(Request::SoundsList)) else {
+            panic!("a list of sounds");
+        };
+        let carried = concat_host::sounds::builtin_catalogue().expect("carried");
+        assert_eq!(listed.len(), carried.sounds.len());
+        let sound = listed
+            .iter()
+            .find(|sound| sound.category.eq_ignore_ascii_case("whoosh"))
+            .unwrap_or(&listed[0])
+            .clone();
+        let place = |id: &str, start: f64| Request::SoundsPlace {
+            path: path.clone(),
+            sound_id: id.to_owned(),
+            start,
+        };
+
+        let placed = view(ok(api.dispatch(place(&sound.id, 1.5))));
+        let clip_id = placed.created_id.clone().expect("a clip");
+        let clip = placed
+            .project
+            .active()
+            .clip(&clip_id)
+            .expect("on the timeline")
+            .clone();
+        assert_eq!(clip.start, 1.5);
+        assert_eq!(placed.project.media.len(), 1);
+        let item = &placed.project.media[0];
+        assert_eq!(clip.media_id, item.id);
+        assert!(
+            Path::new(&item.path).starts_with(Path::new(&path).join("audio")),
+            "{}",
+            item.path
+        );
+        assert!(Path::new(&item.path).is_file(), "copied in");
+        assert!(item.name.starts_with(&sound.name), "{}", item.name);
+
+        let undone = view(ok(api.dispatch(Request::EditUndo { path: path.clone() })));
+        assert!(undone.project.media.is_empty(), "one step with its clip");
+        assert!(undone.project.active().clips.is_empty());
+        ok(api.dispatch(Request::EditRedo { path: path.clone() }));
+
+        let again = view(ok(api.dispatch(place(&sound.id, 6.0))));
+        assert_eq!(again.project.media.len(), 1, "the bin's item reused");
+        assert_eq!(again.project.active().clips.len(), 2);
+
+        let unknown = err(api.dispatch(place("no-such-sound", 0.0)));
+        assert_eq!(unknown.code, ErrorCode::Invalid);
+        assert!(unknown.message.contains("sounds.list"), "{unknown}");
+        assert_eq!(
+            err(api.dispatch(place(&sound.id, -1.0))).code,
+            ErrorCode::Invalid
+        );
+        let still = view(ok(api.dispatch(Request::ProjectGet { path })));
+        assert_eq!(
+            still.project.active().clips.len(),
+            2,
+            "a refusal places nothing"
         );
     }
 

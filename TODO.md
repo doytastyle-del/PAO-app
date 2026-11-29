@@ -48,6 +48,11 @@
 - Đổi tên nốt: chữ của công cụ dòng lệnh `concat-cli` (PAO API), tên ứng dụng gửi kèm yêu cầu mạng, dòng nhật ký Android (và bài chạy thử Android tìm đúng dòng đó), thông báo của bài chạy thử Trợ lý.
 - Sửa theo vòng soát: trạng thái "đang xem Phụ đề / Âm thanh" của thư viện được xoá cả khi thu về dock hẹp hay bỏ, đổi ô thư viện (thả tệp âm thanh không còn đi nhầm chỗ); bản nháp Trợ lý mở lại thì con trỏ ở cuối; lệnh "nhảy tới Media" lúc không có thư viện trên màn hình được giữ cho thư viện mở sau; trên Windows, liên kết trỏ ngược vào thư mục của Concat không còn làm việc sao chép lặp vô tận.
 
+**Kho âm thanh có sẵn (2026-11-29):**
+- Kệ "Âm thanh có sẵn" trong trang Âm thanh, mở ra là thấy, chia 8 nhóm: Tiếng vút, Va chạm, Dâng trào, Tiếng bật, Chuông & ting ting, Vui nhộn, Âm thanh môi trường, Nhạc. 84 âm thanh (18,8 MB: 14 tiếng vút, 12 va chạm, 8 dâng trào, 12 tiếng bật, 12 chuông & ting ting, 10 vui nhộn, 6 âm thanh môi trường dạng vòng lặp, 10 bản nhạc nền 1-1,5 phút) đi kèm app (`concat-host/sounds/`, nhúng vào bản máy tính bằng `build.rs`), không cần mạng, tất cả CC0: 53 âm thanh PAO tự tổng hợp, còn lại từ Kenney và OpenGameArt (từng mục kiểm giấy phép CC0 trên trang gốc, xem `sounds/README.md`). Âm lượng đã chuẩn hoá: hiệu ứng đỉnh -1 dBFS, nhạc -14 LUFS, môi trường -20 LUFS. Thẻ có sóng âm vẽ sẵn, nhấp để nghe, + để thêm tại đầu phát, kéo thả vào dòng thời gian.
+- Trợ lý dùng được qua MCP `sounds_list` và `sound_add` (API `sounds.list`, `sounds.place`): đặt một âm thanh tại một mốc, tệp chép vào dự án, một bước hoàn tác.
+- Đã tải sẵn mọi model PAO dùng từ nơi phát hành (Whisper đủ 7 bản, Piper, Mimic 3, Chatterbox, 7 model hình và tách giọng); Claude Code chuyển máy chủ MCP sang PAO.
+
 **Còn hạn chế:**
 - Các nút trong cửa sổ và vùng an toàn chưa có người bấm thử; mọi tính năng chạy thật qua MCP trên bản cài (kèm Whisper large-v3-turbo và giọng Piper thật).
 - Đảo ngược clip: bước ghi phần cuối tệp (đưa chỉ mục lên đầu tệp, vài giây) không dừng giữa chừng.
@@ -119,7 +124,7 @@ Ký hiệu: ✅ có · 🟡 có một phần hoặc yếu · ❌ chưa có · �
 | Giảm ồn, làm rõ giọng, chuẩn hoá âm lượng | ✅ | `concat.denoise`, `concat.enhance-voice`, `concat.loudness` | Tách giọng khỏi nhạc (#120) |
 | Âm thanh: sóng âm, núm fade, keyframe âm lượng | ✅ | commit `a4838588` | **Tự giảm nhạc khi có giọng** (#282); xuất riêng âm thanh (PR #513) |
 | **Khớp nhịp nhạc (beat)** | ❌ | — | #252, #510, #593 |
-| Thư viện nhạc và hiệu ứng âm thanh | 🟡 | Có khung (`docs/AUDIO_LIBRARY.md`, `concat-host/src/models.rs:51`), nhưng `concatapp/assets/audio/manifest.json` trả 404 nên kệ ghi "Sound library coming soon" | Nội dung CC0 |
+| Thư viện nhạc và hiệu ứng âm thanh | ✅ (PAO: kệ "Âm thanh có sẵn", xem Trạng thái) | Có khung (`docs/AUDIO_LIBRARY.md`, `concat-host/src/models.rs:51`), nhưng `concatapp/assets/audio/manifest.json` trả 404 nên kệ ghi "Sound library coming soon" | Nội dung CC0 |
 | Sticker | 🟡 | Chỉ có hình khối (`ui/workspace/media-pane.slint:1556`) | Emoji, GIF, nhãn bán hàng (#293) |
 | Mẫu dựng (template) | 🚧 | Engine có (`concat-host/src/templates.rs`, `FillSlot`, MCP `template_instantiate`); cửa sổ mới lưu được template | Thư viện mẫu và điền slot trong giao diện thuộc PR #358 (draft) |
 | **Tự cắt khoảng lặng / xoá từ đệm** | ❌ | Silero VAD đã đóng gói sẵn (`concat-speech/assets/ggml-silero-v6.2.0.bin`, `transcribe.rs:374,519`) | Toàn bộ tính năng |

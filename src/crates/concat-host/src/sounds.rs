@@ -10,10 +10,12 @@
 //! envelope of it - sixty-four bars, read once at import - so the shelf
 //! draws every card without decoding anything when it opens.
 //!
-//! Beside them, Concat's own sounds: a manifest read from the assets
-//! repository when the shelf is first asked for, and each sound fetched
-//! on first use into `<data>/sounds/`, checked against its digest; see
-//! `docs/AUDIO_LIBRARY.md`.
+//! Beside them, the built-in shelf. In PAO it is the sounds the app
+//! carries - `sounds/` beside this crate, compiled in, every one free of
+//! rights (CC0) - each written out of the binary on first use into
+//! `<data>/sounds/`, checked against its digest as a download is. Concat
+//! read its list from its assets repository and fetched each sound from
+//! there, which PAO does not ([`ONLINE`]); see `docs/AUDIO_LIBRARY.md`.
 //!
 //! Nothing here touches a project. A sound put on the timeline is copied
 //! again into that project's own folder by the window, so a project never
@@ -328,6 +330,11 @@ pub struct Listed {
     /// Lowercase hex: what the download must match.
     #[serde(default)]
     pub sha256: String,
+    /// The envelope its card draws, [`BARS`] peaks each `0..=1` as
+    /// [`envelope`] reads them, written in the list so the card has it
+    /// before the file is ever opened; empty for none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bars: Vec<f32>,
 }
 
 impl Listed {
@@ -366,15 +373,56 @@ impl Catalogue {
     }
 }
 
-/// Where Concat's sounds and their manifest are cached: `<data>/sounds/`.
+/// Where the built-in sounds and their manifest are cached:
+/// `<data>/sounds/`.
 pub fn cache_dir(dirs: &AppDirs) -> PathBuf {
     dirs.data.join("sounds")
 }
 
-/// Whether the Audio page's shelf of Concat sounds is fetched at all. PAO
-/// does not fetch it: the list and the files live in Concat's author's
-/// repository. Sounds already downloaded by an earlier build still play
-/// from the cache.
+/// The sounds the app carries: the built-in shelf's manifest and the files
+/// it names, compiled in from `sounds/` (see `build.rs`); none on a phone.
+mod builtin {
+    include!(concat!(env!("OUT_DIR"), "/builtin_sounds.rs"));
+}
+
+/// The built-in shelf the app carries, when it carries one.
+pub fn builtin_catalogue() -> Option<Catalogue> {
+    if builtin::MANIFEST.is_empty() {
+        return None;
+    }
+    Catalogue::parse(builtin::MANIFEST)
+        .ok()
+        .filter(|catalogue| !catalogue.sounds.is_empty())
+}
+
+/// Whether the app carries `sound`: it plays and lays down at once, with
+/// nothing to fetch, whether or not it has been written out yet.
+pub fn carries(sound: &Listed) -> bool {
+    builtin_bytes(&sound.file).is_some()
+}
+
+/// The bytes the app carries for the file `file`, when it carries them.
+fn builtin_bytes(file: &str) -> Option<&'static [u8]> {
+    builtin::FILES
+        .iter()
+        .find(|(name, _)| *name == file)
+        .map(|(_, bytes)| *bytes)
+}
+
+/// What the built-in shelf lists from its first frame: the sounds the app
+/// carries while the online list is off ([`ONLINE`]), else the list as
+/// last fetched.
+pub fn shelf_catalogue(dirs: &AppDirs) -> Option<Catalogue> {
+    if ONLINE {
+        return cached_catalogue(dirs);
+    }
+    builtin_catalogue().or_else(|| cached_catalogue(dirs))
+}
+
+/// Whether the Audio page's built-in shelf is fetched at all. PAO does not
+/// fetch it: Concat's list and files live in its author's repository, and
+/// PAO's own sounds come with the app. Sounds already downloaded by an
+/// earlier build still play from the cache.
 pub const ONLINE: bool = false;
 
 /// Why a sound was not fetched, when [`ONLINE`] is off.
@@ -393,7 +441,7 @@ pub fn cached_catalogue(dirs: &AppDirs) -> Option<Catalogue> {
 pub fn fetch_catalogue(dirs: &AppDirs) -> Result<Option<Catalogue>, String> {
     use std::io::Read;
     if !ONLINE {
-        return Ok(cached_catalogue(dirs));
+        return Ok(shelf_catalogue(dirs));
     }
     let response = match crate::net::get(
         crate::models::SOUNDS_MANIFEST,
@@ -431,9 +479,65 @@ pub fn cached_file(dirs: &AppDirs, sound: &Listed) -> PathBuf {
     cache_dir(dirs).join(format!("{}-{}", &sound.sha256[..12], sound.file))
 }
 
-/// Downloads `sound` into the cache from the mirror, then the repository,
-/// and checks it against its digest; a file that does not match is
-/// deleted. Returns where it is. Blocks: a worker's.
+/// A sound the app carries, written out of it to `target` in the cache once
+/// its bytes are checked against the manifest's digest, as a download's
+/// are: a build whose list and files disagree says so rather than play the
+/// wrong sound.
+fn write_builtin(
+    dirs: &AppDirs,
+    sound: &Listed,
+    bytes: &[u8],
+    target: &Path,
+) -> Result<PathBuf, Halt> {
+    use sha2::{Digest, Sha256};
+    let digest: String = Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    if digest != sound.sha256 {
+        return Err(format!(
+            "the built-in sound {} is not the file its list names (sha256 {digest})",
+            sound.file
+        )
+        .into());
+    }
+    use std::sync::atomic::{AtomicU64, Ordering};
+    /// Numbers each write in this process, so no two share a partial file.
+    static WRITES: AtomicU64 = AtomicU64::new(0);
+
+    let dir = cache_dir(dirs);
+    std::fs::create_dir_all(&dir)
+        .map_err(|error| format!("could not create {}: {error}", dir.display()))?;
+    // A name of this write's own - the window's pane and an API server in
+    // the same process can write the same sound at once, and so can two
+    // processes - so each finishes its own copy before it is moved into
+    // place.
+    let partial = target.with_extension(format!(
+        "partial-{}-{}",
+        std::process::id(),
+        WRITES.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::write(&partial, bytes).map_err(|error| {
+        let _ = std::fs::remove_file(&partial);
+        format!("could not write {}: {error}", partial.display())
+    })?;
+    if let Err(error) = std::fs::rename(&partial, target) {
+        let _ = std::fs::remove_file(&partial);
+        // Another write got there first - on Windows a sound being played
+        // cannot be replaced - and what is there is the same sound whole.
+        let whole = std::fs::metadata(target).is_ok_and(|meta| meta.len() == bytes.len() as u64);
+        if !whole {
+            return Err(format!("could not keep {}: {error}", target.display()).into());
+        }
+    }
+    Ok(target.to_path_buf())
+}
+
+/// Brings `sound` into the cache and returns where it is: written out of
+/// the app when the app carries it (see [`write_builtin`]), else - online
+/// only ([`ONLINE`]) - downloaded from the mirror, then the repository, and
+/// checked against its digest, a file that does not match deleted. Blocks:
+/// a worker's.
 pub fn fetch_sound(
     dirs: &AppDirs,
     sound: &Listed,
@@ -443,6 +547,9 @@ pub fn fetch_sound(
     let target = cached_file(dirs, sound);
     if target.is_file() {
         return Ok(target);
+    }
+    if let Some(bytes) = builtin_bytes(&sound.file) {
+        return write_builtin(dirs, sound, bytes, &target);
     }
     if !ONLINE {
         return Err(OFFLINE.into());
@@ -481,6 +588,151 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// The shelf the app carries: every sound offered (CC0, a digest), its
+    /// bytes carried and matching its digest and size, every file carried
+    /// named by a sound, ids unique, each in one of the shelf's categories,
+    /// and the lot small enough to carry. A desktop app must carry one.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[test]
+    fn the_sounds_the_app_carries_are_offered_whole_and_named() {
+        use sha2::{Digest, Sha256};
+        let raw: serde_json::Value =
+            serde_json::from_slice(builtin::MANIFEST).expect("the manifest is JSON");
+        let listed = raw["sounds"].as_array().expect("a list of sounds").len();
+        let catalogue = builtin_catalogue().expect("a desktop app carries the built-in shelf");
+        assert_eq!(
+            catalogue.sounds.len(),
+            listed,
+            "every sound is offered: CC0, a plain file name, a digest"
+        );
+        let categories = [
+            "whoosh", "impact", "riser", "pop", "ding", "fun", "ambience", "music",
+        ];
+        let mut ids = std::collections::HashSet::new();
+        let mut total = 0;
+        for sound in &catalogue.sounds {
+            assert!(ids.insert(sound.id.clone()), "{} twice", sound.id);
+            assert!(
+                categories.contains(&sound.category.to_ascii_lowercase().as_str()),
+                "{}: {}",
+                sound.id,
+                sound.category
+            );
+            assert!(!sound.name.trim().is_empty(), "{} has no name", sound.id);
+            assert!(sound.duration > 0.0, "{} has no length", sound.id);
+            assert_eq!(sound.bars.len(), BARS, "{} draws its card", sound.id);
+            assert!(
+                sound.bars.iter().all(|bar| (0.0..=1.0).contains(bar)),
+                "{}",
+                sound.id
+            );
+            let bytes = builtin_bytes(&sound.file)
+                .unwrap_or_else(|| panic!("{} is listed but not carried", sound.file));
+            assert_eq!(bytes.len() as u64, sound.bytes, "{}", sound.file);
+            let digest: String = Sha256::digest(bytes)
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect();
+            assert_eq!(digest, sound.sha256, "{}", sound.file);
+            total += bytes.len();
+        }
+        for (name, _) in builtin::FILES {
+            assert!(
+                catalogue.sounds.iter().any(|sound| sound.file == *name),
+                "{name} is carried but not listed"
+            );
+        }
+        assert!(total <= 25 * 1024 * 1024, "{total} bytes to carry");
+    }
+
+    /// A sound the app carries is written into the cache on first use, as
+    /// its digest says, and found there after without being written again;
+    /// the shelf lists the carried sounds from its first frame; and a list
+    /// whose digest disagrees with the carried bytes is refused, nothing
+    /// written. Nothing goes online.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[test]
+    fn a_carried_sound_is_written_out_once_and_found_after() {
+        let dir = scratch("builtin");
+        let dirs = AppDirs::under(&dir);
+        let catalogue = builtin_catalogue().expect("carried");
+        let sound = &catalogue.sounds[0];
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let path = fetch_sound(&dirs, sound, &cancel, &mut |_, _| {}).expect("written out");
+        assert_eq!(path, cached_file(&dirs, sound));
+        assert_eq!(
+            std::fs::read(&path).expect("the copy"),
+            builtin_bytes(&sound.file).expect("carried")
+        );
+        let written = std::fs::metadata(&path)
+            .and_then(|meta| meta.modified())
+            .expect("a time");
+        let again = fetch_sound(&dirs, sound, &cancel, &mut |_, _| {}).expect("found");
+        assert_eq!(again, path);
+        assert_eq!(
+            std::fs::metadata(&path)
+                .and_then(|meta| meta.modified())
+                .expect("a time"),
+            written,
+            "not written twice"
+        );
+        assert_eq!(
+            shelf_catalogue(&dirs).map(|shelf| shelf.sounds.len()),
+            Some(catalogue.sounds.len())
+        );
+
+        let mut wrong = sound.clone();
+        wrong.sha256 = "0".repeat(64);
+        match fetch_sound(&dirs, &wrong, &cancel, &mut |_, _| {}) {
+            Err(Halt::Failed(why)) => assert!(why.contains("not the file"), "{why}"),
+            other => panic!("refused, not {other:?}"),
+        }
+        assert!(!cached_file(&dirs, &wrong).exists(), "nothing written");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Several writes of one carried sound at once - the window's pane and
+    /// an API server in one process, say - each end with the whole sound in
+    /// place, none failing, and leave no partial file behind.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[test]
+    fn a_carried_sound_written_by_several_at_once_ends_whole_for_each() {
+        let dir = scratch("builtin-race");
+        let dirs = AppDirs::under(&dir);
+        let catalogue = builtin_catalogue().expect("carried");
+        let sound = catalogue
+            .sounds
+            .iter()
+            .max_by_key(|sound| sound.bytes)
+            .expect("a sound")
+            .clone();
+        let bytes = builtin_bytes(&sound.file).expect("carried");
+        let writers: Vec<_> = (0..8)
+            .map(|_| {
+                let (dirs, sound) = (dirs.clone(), sound.clone());
+                std::thread::spawn(move || {
+                    let cancel = std::sync::atomic::AtomicBool::new(false);
+                    fetch_sound(&dirs, &sound, &cancel, &mut |_, _| {})
+                })
+            })
+            .collect();
+        for writer in writers {
+            let path = writer
+                .join()
+                .expect("a writer")
+                .expect("each write ends well");
+            assert_eq!(std::fs::read(&path).expect("the sound"), bytes);
+        }
+        let leftovers: Vec<String> = std::fs::read_dir(cache_dir(&dirs))
+            .expect("the cache")
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains("partial"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

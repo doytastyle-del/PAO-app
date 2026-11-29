@@ -14,7 +14,7 @@ use serde_json::{Map, Value, json};
 
 use crate::message::{
     API_VERSION, ApiError, ClipBounds, Done, ErrorCode, Event, JobStatus, ModelsInfo, PackageInfo,
-    PeaksInfo, Picture, Request, ShapeCard, Started, VersionInfo, Written,
+    PeaksInfo, Picture, Request, ShapeCard, SoundInfo, Started, VersionInfo, Written,
 };
 
 /// The contract document. Its shape:
@@ -71,6 +71,7 @@ fn reply_schema(method: &str, generator: &mut SchemaGenerator) -> Option<Value> 
         | "template.instantiate"
         | "captions.place"
         | "captions.add"
+        | "sounds.place"
         | "clips.freeze"
         | "clips.cutSilences"
         | "clips.autoDuck"
@@ -98,6 +99,7 @@ fn reply_schema(method: &str, generator: &mut SchemaGenerator) -> Option<Value> 
         | "clips.reverse" => of::<Started>(generator),
         "models.list" => of::<ModelsInfo>(generator),
         "shapes.list" => of::<Vec<ShapeCard>>(generator),
+        "sounds.list" => of::<Vec<SoundInfo>>(generator),
         "clips.bounds" => of::<Vec<ClipBounds>>(generator),
         "media.filmstrip" => of::<Picture>(generator),
         "media.peaks" => of::<PeaksInfo>(generator),

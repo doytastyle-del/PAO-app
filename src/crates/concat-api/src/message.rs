@@ -403,6 +403,26 @@ pub enum Request {
     /// card's `style` as the command's, so it lands as the window's would.
     #[serde(rename = "shapes.list")]
     ShapesList,
+    /// The sounds the app carries, the Audio page's built-in shelf: each
+    /// one's id, name, category and length, every one free of rights
+    /// (CC0). Empty where the app carries none, as on a phone.
+    #[serde(rename = "sounds.list")]
+    SoundsList,
+    /// Puts one of the sounds the app carries on the timeline at `start`,
+    /// on the first lane with room, as the Audio page's plus does: its file
+    /// copied into the project's `audio` folder and brought into the bin
+    /// (once - the same sound placed again reuses the bin's), the bin item
+    /// and the clip one undo step.
+    #[serde(rename = "sounds.place")]
+    SoundsPlace {
+        /// The project folder.
+        path: String,
+        /// The sound's `id`, as [`Request::SoundsList`] names it. Not
+        /// `id`, which a bare request (no envelope) takes as its own.
+        sound_id: String,
+        /// Where it starts, in seconds on the timeline.
+        start: f64,
+    },
     /// Every speech model on offer, for hearing (captions) and for reading
     /// aloud (speech), whether each is downloaded, and the voices.
     #[serde(rename = "models.list")]
@@ -770,6 +790,8 @@ pub enum Reply {
     Models(ModelsInfo),
     /// [`Request::ShapesList`].
     Shapes(Vec<ShapeCard>),
+    /// [`Request::SoundsList`].
+    Sounds(Vec<SoundInfo>),
     /// [`Request::ClipsBounds`].
     Bounds(Vec<ClipBounds>),
     /// [`Request::MediaPeaks`].
@@ -795,6 +817,21 @@ pub struct ClipBounds {
     pub offset_x: f64,
     /// The same down the frame, a fraction of its height.
     pub offset_y: f64,
+}
+
+/// One of the sounds the app carries.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SoundInfo {
+    /// What [`Request::SoundsPlace`] names it by; stable.
+    pub id: String,
+    /// What the Audio page's card says, in Vietnamese.
+    pub name: String,
+    /// One of Whoosh, Impact, Riser, Pop, Ding, Fun, Ambience and Music.
+    pub category: String,
+    /// Seconds.
+    pub duration: f64,
 }
 
 /// One card on the Stickers page.

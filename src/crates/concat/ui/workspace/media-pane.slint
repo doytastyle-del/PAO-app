@@ -2085,10 +2085,12 @@ export component MediaPane inherits Rectangle {
         Sounds.shown(root.tab == 8);
         root.page-turned(root.tab);
     }
-    /// The Audio page's shelf: 0 = Mine, 10 = Voices, 11 = Styles. 1 was
-    /// Concat's own sounds, off the page until their list is published (#60).
-    property <int> audio-category;
+    /// The Audio page's shelf: 0 = Mine, 1 = the built-in sounds, 10 =
+    /// Voices, 11 = Styles. The page opens on the built-in sounds where the
+    /// app carries them (Concat's own list was never published, #60).
+    property <int> audio-category: Sounds.concat-state == 2 ? 1 : 0;
     property <bool> sounds-open: true;
+    property <bool> builtin-open: true;
     property <bool> voices-open: true;
     /// How far left the page strip can be pushed: nothing, while its chips
     /// fit. See `strip`.
@@ -2458,6 +2460,30 @@ export component MediaPane inherits Rectangle {
                             count: Sounds.mine.length;
                             current: root.audio-category == 0;
                             clicked => { root.audio-category = 0; }
+                        }
+                        // The sounds the app carries, by category, in the
+                        // order of the window's CATEGORIES after All.
+                        if Sounds.concat-state == 2: CategoryHeading {
+                            height: 26px;
+                            title: I18n.t("sounds.builtIn");
+                            open: root.builtin-open;
+                            toggled => { root.builtin-open = !root.builtin-open; }
+                        }
+                        if Sounds.concat-state == 2 && root.builtin-open: VerticalLayout {
+                            spacing: 1px;
+                            for label[index] in [I18n.t("sounds.all"), I18n.t("sounds.catWhoosh"),
+                                I18n.t("sounds.catImpact"), I18n.t("sounds.catRiser"),
+                                I18n.t("sounds.catPop"), I18n.t("sounds.catDing"),
+                                I18n.t("sounds.catFun"), I18n.t("sounds.catAmbience"),
+                                I18n.t("sounds.catMusic")]: CategoryRow {
+                                height: 24px;
+                                label: label;
+                                current: root.audio-category == 1 && Sounds.concat-category == index;
+                                clicked => {
+                                    root.audio-category = 1;
+                                    Sounds.concat-category-changed(index);
+                                }
+                            }
                         }
                         CategoryHeading {
                             height: 26px;
@@ -2884,6 +2910,24 @@ export component MediaPane inherits Rectangle {
                     }
                     SoundList {
                         items: Sounds.mine;
+                    }
+                }
+
+                // The built-in sounds: PAO's own, free of rights, narrowed
+                // to the category picked; each written out of the app the
+                // first time it is heard or laid down.
+                if root.tab == 8 && root.audio-category == 1: VerticalLayout {
+                    padding: 8px;
+                    spacing: 8px;
+
+                    Text {
+                        text: I18n.t("sounds.builtInHint");
+                        color: Theme.fg-muted;
+                        font-size: Theme.fs-prose;
+                        wrap: word-wrap;
+                    }
+                    SoundList {
+                        items: Sounds.concat;
                     }
                 }
 

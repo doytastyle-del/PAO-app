@@ -350,3 +350,22 @@ https://unsplash.com/photos/2v921tlqdXE), used under the Unsplash License. The s
 and is embedded in the app; each card is the effect's own shader run over
 it on the GPU when the app first needs the card (`concat-host`'s
 `cards.rs`).
+
+## Built-in sounds (PAO)
+
+The Audio page's built-in shelf ("Âm thanh có sẵn") carries sound effects
+and music in `src/crates/concat-host/sounds/`, compiled into the desktop
+app. Every one is in the public domain or dedicated to it under CC0 1.0
+(https://creativecommons.org/publicdomain/zero/1.0/), so none owes
+attribution; the sources are named here and, sound by sound, in that
+folder's `README.md` and `manifest.json` (each entry's `source` and
+`author`):
+
+- Kenney (https://kenney.nl), audio packs released under CC0 1.0.
+- OpenGameArt.org items whose licence is CC0, among them music by Holizna
+  and other composers named in the folder's README.
+- Sounds synthesized for PAO from noise and tones (author "PAO"),
+  dedicated to the public domain under CC0 1.0.
+
+The files were trimmed, faded, loudness-normalised and encoded to AAC for
+the app; those edits are dedicated to the public domain as well.

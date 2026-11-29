@@ -477,6 +477,11 @@ mod tests {
         // the fields; the runs a caption carries, its sales words picked
         // out; and the placeFiles command a reading aloud lands as, with
         // titles_read_aloud and voiceover_add, the two tools that read.
+        // 2026-11-29 (PAO): 220 KB in all, measured at 215.5 KB once
+        // captions_add took the API's captions.add (the Captions sheet's
+        // look unless told, with a word effect and sales words),
+        // timeline_read went on from `nextId`, and sounds_list and
+        // sound_add offered the sounds PAO carries.
         let toolbox = crate::tools::Toolbox::new();
         let sizes: Vec<(String, usize)> = toolbox
             .list()
@@ -484,7 +489,7 @@ mod tests {
             .map(|tool| (tool["name"].to_string(), tool.to_string().len()))
             .collect();
         let total: usize = sizes.iter().map(|(_, size)| size).sum();
-        assert!(total < 215_000, "{total}: {sizes:?}");
+        assert!(total < 220_000, "{total}: {sizes:?}");
         for (name, size) in &sizes {
             assert!(*size < 75_000, "{name}: {size}");
         }

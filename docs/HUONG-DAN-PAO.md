@@ -10,6 +10,7 @@ Bấm ⌘J để mở khung chat. Trợ lý chạy bằng Claude Code trên máy
 - **Việc trợ lý làm được:** cắt, ghép, thêm chữ, thêm hiệu ứng, tự xoá khoảng lặng, tự giảm nhạc khi có giọng, thêm hoạt ảnh vào/ra/lặp, tự canh khung theo người, xuất video.
 - **Làm phụ đề từ giọng nói:** nhờ trợ lý "làm phụ đề karaoke cho clip này". Trợ lý nghe clip bằng Whisper (tiếng Việt trong cửa sổ tiếng Việt), tự sửa những chỗ nghe nhầm như tên hãng, giá, số điện thoại, rồi đặt phụ đề với hiệu ứng chữ anh muốn. Nhờ thêm "tô màu từ khoá" thì giá và từ bán hàng cũng được tô.
 - **Lồng tiếng:** nhờ trợ lý "đọc các phụ đề này thành giọng" hoặc "đọc kịch bản này từ giây thứ 2". Trợ lý đọc bằng giọng tiếng Việt đã tải trong Cài đặt › Lời đọc, đặt mỗi câu đúng chỗ, cả loạt là một bước hoàn tác. Chưa tải giọng tiếng Việt thì trợ lý báo cần tải.
+- **Hiệu ứng âm thanh và nhạc nền:** nhờ trợ lý "thêm tiếng vút ở mỗi chỗ chuyển cảnh", "thêm tiếng ting ting lúc hiện giá" hoặc "thêm nhạc nền sôi động cho cả video". Trợ lý chọn trong kho âm thanh có sẵn của app, đặt đúng chỗ; mỗi âm thanh là một bước hoàn tác.
 
 ## Mẫu có sẵn
 
@@ -43,6 +44,8 @@ Hiệu ứng chữ còn nằm trong mục **Hiệu ứng › Chữ**: *Tô sáng
 
 ## Âm thanh
 
+- **Kho âm thanh có sẵn:** trong thư viện, mở trang **Âm thanh**, kệ **Âm thanh có sẵn** chia theo nhóm: Tiếng vút (chuyển cảnh), Va chạm, Dâng trào, Tiếng bật (chữ, sticker hiện ra), Chuông & ting ting (giá, tiền), Vui nhộn, Âm thanh môi trường và Nhạc nền. Nhấp vào một âm thanh để nghe thử, nhấn **+** để thêm tại đầu phát, hoặc kéo thả vào dòng thời gian. Âm thanh đi kèm app, không cần mạng, và đều miễn phí bản quyền (CC0): dùng cho video bán hàng thoải mái, không phải ghi nguồn.
+- **Âm thanh của tôi:** nhập tệp âm thanh của anh một lần, sau đó dùng được ở mọi dự án.
 - **Xoá khoảng lặng:** vào Thuộc tính › Âm thanh của một clip có tiếng. App dò giọng nói rồi cắt bỏ các đoạn im lặng và kéo liền lại.
 - **Tự giảm nhạc khi có giọng:** chuột phải vào clip nhạc. Nhạc tự nhỏ xuống còn khoảng -12 dB ở những chỗ có người nói, rồi to lại sau đó. Nếu clip đã có keyframe âm lượng anh tự đặt, như fade-in, thì vẫn giữ nguyên.
 
@@ -77,4 +80,4 @@ Toàn bộ chữ trên giao diện là tiếng Việt, kể cả thông báo, l�
 
 ## Riêng tư
 
-PAO không gửi gì về máy chủ của Concat: không kiểm tra cập nhật, không tải thư viện âm thanh online, không gửi dữ liệu dùng app. Giọng đọc, nhận giọng, dò khoảng lặng và tách người đều chạy trên máy. Mạng chỉ dùng khi anh tự tải model (từ trang của bên phát hành model) và khi Trợ lý Claude gọi tới Claude.
+PAO không gửi gì về máy chủ của Concat: không kiểm tra cập nhật, không tải thư viện âm thanh online (kho âm thanh có sẵn nằm ngay trong app), không gửi dữ liệu dùng app. Giọng đọc, nhận giọng, dò khoảng lặng và tách người đều chạy trên máy. Mạng chỉ dùng khi anh tự tải model (từ trang của bên phát hành model) và khi Trợ lý Claude gọi tới Claude.

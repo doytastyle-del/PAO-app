@@ -1,5 +1,27 @@
 # The Concat sound library
 
+## In PAO
+
+PAO carries its built-in sounds in the app. The Audio page's **Built-in
+sounds** shelf ("Âm thanh có sẵn") lists them by category - Whoosh, Impact,
+Riser, Pop, Ding, Fun, Ambience, Music - from the first frame, and nothing
+is fetched: `src/crates/concat-host/sounds/` holds the files and a
+`manifest.json` in the format below, `build.rs` compiles them into the
+binary (none on a phone), and a sound is written out of the binary into the
+cache the first time it is heard or laid down, after its bytes are checked
+against the manifest's SHA-256. Every sound is CC0; where each came from is
+in `src/crates/concat-host/sounds/README.md` and THIRD_PARTY_NOTICES.md.
+Concat's own list was never published (the address below answers 404), and
+PAO does not ask for it (`concat_host::sounds::ONLINE`).
+
+To add a sound: put the file in that folder, add its entry to
+`manifest.json` (a `category` from the list above, its `bytes` and
+`sha256`), and run `cargo test -p concat-host sounds` - the tests refuse a
+listed file that is not carried, a carried file that is not listed, and a
+digest or size that does not match.
+
+## In Concat
+
 The Library's **Audio** page has a **Concat** shelf of built-in sounds and
 music (#60). Nothing ships inside the app: the shelf reads a manifest from
 the [`concatapp/assets`](https://github.com/concatapp/assets) repository the

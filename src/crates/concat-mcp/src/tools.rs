@@ -564,6 +564,21 @@ pub fn catalogue() -> Vec<Tool> {
         )
         .reading(),
         method(
+            "sounds_list",
+            "List the built-in sounds",
+            "The sound effects and music PAO carries, all free to use (CC0): each one's `id`, Vietnamese `name`, `category` (Whoosh, Impact, Riser, Pop, Ding, Fun, Ambience, Music) and length in seconds. Lay one with `sound_add`.",
+            "sounds.list",
+            Raw,
+        )
+        .reading(),
+        method(
+            "sound_add",
+            "Add a sound effect or music",
+            "Puts one of the built-in sounds (`soundId`, an `id` from `sounds_list`) on the timeline at `start` seconds, on the first lane with room, in one undoable step: its file is copied into the project and brought into the bin. A whoosh for a cut starts a little before it; music for the whole video starts at 0.",
+            "sounds.place",
+            Summary,
+        ),
+        method(
             "shapes_list",
             "List stickers",
             "Every card on the Stickers page, in order: its `id` and the `style` it places. Lay one with `edit_apply` and an `addShapeClip` command carrying the card's style, so it lands as the editor's own card would.",
@@ -1797,6 +1812,11 @@ mod tests {
             ),
             ("effects_list", json!({ "kind": "transition" })),
             ("template_list", json!({})),
+            ("sounds_list", json!({})),
+            (
+                "sound_add",
+                json!({ "path": "/tmp/Cut", "soundId": "whoosh-fast-1", "start": 2.5 }),
+            ),
             ("shapes_list", json!({})),
             ("clips_bounds", json!({ "path": "/tmp/Cut" })),
             (

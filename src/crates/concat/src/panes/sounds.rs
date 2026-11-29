@@ -39,9 +39,14 @@ const MINE: &str = "mine-";
 /// The prefix of a card id on the Concat shelf.
 const CONCAT: &str = "concat-";
 
-/// The Concat shelf's categories, as the manifest names them; the sidebar
-/// shows them in the interface's language, after All.
-pub const CATEGORIES: [&str; 5] = ["Whoosh", "Impact", "Riser", "Ambience", "Music"];
+/// The built-in shelf's categories, as the manifest names them; the
+/// sidebar shows them in the interface's language, after All, in this
+/// order. Concat's five, then what a seller's video wants besides: pops
+/// for words and stickers coming in, dings and coins for a price, and the
+/// comic ones.
+pub const CATEGORIES: [&str; 8] = [
+    "Whoosh", "Impact", "Riser", "Pop", "Ding", "Fun", "Ambience", "Music",
+];
 
 /// Where the Concat shelf stands.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -124,9 +129,10 @@ pub struct SoundsPane {
 impl SoundsPane {
     /// The library as it is on this machine's disk.
     pub fn open(dirs: &concat_host::AppDirs) -> SoundsPane {
-        // The manifest as last fetched, if it ever was: the shelf is
-        // there from the first frame, and no request is made for it.
-        let catalogue = sounds::cached_catalogue(dirs);
+        // The sounds the app carries, or the manifest as last fetched if
+        // it ever was: the shelf is there from the first frame, and no
+        // request is made for it.
+        let catalogue = sounds::shelf_catalogue(dirs);
         SoundsPane {
             library: Library::open(dirs),
             concat: if catalogue.is_some() {
@@ -338,22 +344,30 @@ impl SoundsPane {
         self.fetching.insert(card.to_owned(), (0.0, then));
         let cancel = Arc::clone(&self.cancel);
         let (key, done) = (card.to_owned(), card.to_owned());
-        crate::host::spawn_long(
-            move || {
-                sounds::fetch_sound(&dirs, &sound, &cancel, &mut |received, total| {
-                    if total > 0 {
-                        let fraction = (received as f32 / total as f32).clamp(0.0, 1.0);
-                        let key = key.clone();
-                        crate::host::on_ui(move |studio, _, _| {
-                            studio.handle(Msg::Sounds(SoundsMsg::Fetching(key, fraction)));
-                        });
-                    }
-                })
-            },
-            move |studio, _, _, result| {
+        // A carried sound is a write of a megabyte or two out of the app,
+        // there by the time the click is felt: on the quick lane, not
+        // queued behind a download or an analysis on the long one.
+        let carried = sounds::carries(&sound);
+        let work = move || {
+            sounds::fetch_sound(&dirs, &sound, &cancel, &mut |received, total| {
+                if total > 0 {
+                    let fraction = (received as f32 / total as f32).clamp(0.0, 1.0);
+                    let key = key.clone();
+                    crate::host::on_ui(move |studio, _, _| {
+                        studio.handle(Msg::Sounds(SoundsMsg::Fetching(key, fraction)));
+                    });
+                }
+            })
+        };
+        let then =
+            move |studio: &mut Studio, _: &crate::ui::App, _: &crate::studio::Models, result| {
                 studio.handle(Msg::Sounds(SoundsMsg::Fetched(done, result)));
-            },
-        );
+            };
+        if carried {
+            crate::host::spawn(work, then);
+        } else {
+            crate::host::spawn_long(work, then);
+        }
     }
 
     /// The Concat shelf's rows, narrowed to the category picked.
@@ -375,11 +389,13 @@ impl SoundsPane {
                 let card = format!("{CONCAT}{}", sound.id);
                 let progress = self.fetching.get(&card).map_or(-1.0, |(done, _)| *done);
                 SoundCardData {
-                    ready: sounds::cached_file(dirs, sound).is_file(),
+                    // Carried, it is as good as on disk: nothing to fetch,
+                    // so the card shows no download.
+                    ready: sounds::carries(sound) || sounds::cached_file(dirs, sound).is_file(),
+                    wave: self.wave(&card, &sound.bars),
                     id: card.into(),
                     name: sound.name.as_str().into(),
                     duration: sound.duration as f32,
-                    wave: SharedString::new(),
                     detail: category_label(&sound.category).into(),
                     removable: false,
                     progress,
@@ -422,13 +438,16 @@ impl SoundsPane {
     }
 }
 
-/// A category as the interface says it: one of the five in its language,
-/// or the manifest's own word.
+/// A category as the interface says it: one of [`CATEGORIES`] in its
+/// language, or the manifest's own word.
 pub fn category_label(category: &str) -> String {
     match category.to_ascii_lowercase().as_str() {
         "whoosh" => t("sounds.catWhoosh"),
         "impact" => t("sounds.catImpact"),
         "riser" => t("sounds.catRiser"),
+        "pop" => t("sounds.catPop"),
+        "ding" => t("sounds.catDing"),
+        "fun" => t("sounds.catFun"),
         "ambience" => t("sounds.catAmbience"),
         "music" => t("sounds.catMusic"),
         _ => category.to_owned(),
@@ -654,5 +673,73 @@ impl Studio {
                     .map(|item| item.id.clone())
             })
             .ok_or_else(|| tf("sounds.couldNotCopy", &[&name, &"?"]))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The shelf opens listed, on the sounds the app carries, every card
+    /// ready to play - no download glyph - with its envelope drawn; a row
+    /// of the sidebar narrows it to that category's sounds. Nothing goes
+    /// online.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[test]
+    fn the_shelf_opens_on_the_carried_sounds_ready_and_drawn() {
+        let _language = crate::i18n::language_lock();
+        let root = std::env::temp_dir().join(format!("concat-shelf-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dirs = concat_host::AppDirs::under(&root);
+        let mut pane = SoundsPane::open(&dirs);
+        assert_eq!(pane.concat, ConcatState::Ready);
+        let carried = sounds::builtin_catalogue().expect("a desktop app carries sounds");
+        let rows = pane.concat_rows();
+        assert_eq!(rows.len(), carried.sounds.len());
+        for row in &rows {
+            assert!(row.ready, "{} offers a download", row.id);
+            assert!(!row.wave.is_empty(), "{} has no envelope", row.id);
+        }
+        pane.category = 1 + CATEGORIES
+            .iter()
+            .position(|row| *row == "Whoosh")
+            .expect("a Whoosh row");
+        let whooshes = pane.concat_rows();
+        assert!(!whooshes.is_empty() && whooshes.len() < rows.len());
+        let label = category_label("Whoosh");
+        assert!(whooshes.iter().all(|row| row.detail.as_str() == label));
+        assert!(
+            !sounds::cache_dir(&dirs).exists(),
+            "nothing written to list them"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Every sound the app carries is in one of the sidebar's categories, so
+    /// each is found under its own row and not only under All; and every
+    /// row has a sound under it.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[test]
+    fn every_carried_sound_is_under_a_row_and_every_row_has_one() {
+        let catalogue = sounds::builtin_catalogue().expect("a desktop app carries sounds");
+        for sound in &catalogue.sounds {
+            assert!(
+                CATEGORIES
+                    .iter()
+                    .any(|row| row.eq_ignore_ascii_case(&sound.category)),
+                "{}: {}",
+                sound.id,
+                sound.category
+            );
+        }
+        for row in CATEGORIES {
+            assert!(
+                catalogue
+                    .sounds
+                    .iter()
+                    .any(|sound| sound.category.eq_ignore_ascii_case(row)),
+                "no sound under {row}"
+            );
+        }
     }
 }
