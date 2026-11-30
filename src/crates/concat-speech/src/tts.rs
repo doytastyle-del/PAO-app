@@ -57,6 +57,9 @@ pub enum Family {
     /// OmniVoice, through ONNX Runtime: Mongolian in two ready-made voices
     /// of its own ([`crate::omnivoice`]).
     Omni,
+    /// Chimege's voice, read on Chimege's servers with the person's token
+    /// ([`crate::chimege`]): Mongolian, a voice of its own.
+    Chimege,
 }
 
 /// The phone's voice, as a model id: there is nothing to download, and the
@@ -71,6 +74,8 @@ pub fn family_of(id: &str) -> Family {
         Family::Vits
     } else if id == crate::omnivoice::MODEL_ID {
         Family::Omni
+    } else if id == crate::chimege::MODEL_ID {
+        Family::Chimege
     } else {
         Family::Chatterbox
     }
@@ -148,6 +153,12 @@ const KNOWN_MODELS: &[KnownModel] = &[
         blurb: "Reads Mongolian close to a person, in a woman's or a man's voice. CC BY-NC: for videos that sell nothing.",
         approx_bytes: crate::omnivoice::BUNDLE_BYTES,
     },
+    KnownModel {
+        id: crate::chimege::MODEL_ID,
+        label: "Mongolian · Chimege (online)",
+        blurb: "A Mongolian company's voice, read on its servers: needs your Chimege token in Settings and the internet, and the text is sent to Chimege. Chimege's terms say what the sound may be used for.",
+        approx_bytes: 0,
+    },
 ];
 
 /// Chatterbox's voices. The model has no speakers of its own: its stock
@@ -196,6 +207,7 @@ pub fn vits_model_of(voice: i32) -> Option<&'static str> {
 pub fn own_model_of(voice: i32) -> Option<&'static str> {
     vits_model_of(voice)
         .or_else(|| crate::omnivoice::preset(voice).map(|_| crate::omnivoice::MODEL_ID))
+        .or_else(|| crate::chimege::voice_of(voice).map(|_| crate::chimege::MODEL_ID))
 }
 
 /// Whether this build offers a Mongolian voice: OmniVoice's, on
@@ -293,6 +305,8 @@ pub fn voice_family(voice: i32) -> Option<Family> {
         Some(Family::Vits)
     } else if crate::omnivoice::preset(voice).is_some() {
         Some(Family::Omni)
+    } else if crate::chimege::voice_of(voice).is_some() {
+        Some(Family::Chimege)
     } else {
         None
     }
@@ -317,6 +331,12 @@ fn voice_name(voice: i32) -> Option<&'static str> {
                 .map(|(_, name, _)| *name)
         })
         .or_else(|| crate::omnivoice::preset(voice).map(|preset| preset.name))
+        .or_else(|| {
+            crate::chimege::VOICES
+                .iter()
+                .find(|(id, _, _)| *id == voice)
+                .map(|(_, name, _)| *name)
+        })
 }
 
 fn known(id: &str) -> Option<&'static KnownModel> {
@@ -345,6 +365,8 @@ fn model_downloaded(dirs: &AppDirs, id: &str) -> bool {
         Family::System => system_voice().is_some(),
         Family::Vits => model_dir(dirs, id).is_ok_and(|dir| crate::vits::installed(&dir, id)),
         Family::Omni => model_dir(dirs, id).is_ok_and(|dir| crate::omnivoice::installed(&dir)),
+        // Nothing to download: ready once a token is set.
+        Family::Chimege => crate::chimege::has_token(),
         #[cfg(feature = "chatterbox")]
         Family::Chatterbox => {
             model_dir(dirs, id).is_ok_and(|dir| crate::chatterbox::installed(&dir))
@@ -627,6 +649,17 @@ impl Speech {
                             avatar: None,
                         }),
                 )
+                .chain(
+                    crate::chimege::VOICES
+                        .iter()
+                        .map(|(id, name, _)| VoiceInfo {
+                            id: *id,
+                            name: (*name).to_owned(),
+                            family: Family::Chimege,
+                            model: Some(crate::chimege::MODEL_ID.to_owned()),
+                            avatar: None,
+                        }),
+                )
                 .collect(),
         })
     }
@@ -695,6 +728,13 @@ impl Speech {
                 Err("The Vietnamese voices are not part of this build".into())
             }
             Family::Omni => crate::omnivoice::download(&destination),
+            Family::Chimege => {
+                let _ = (destination, cancel, &mut progress);
+                Err(Halt::Failed(
+                    "Chimege has nothing to download: paste your token from console.chimege.com in Settings > Speech"
+                        .to_owned(),
+                ))
+            }
         }
     }
 
@@ -721,6 +761,12 @@ impl Speech {
     pub fn delete_model(&self, dirs: &AppDirs, id: &str) -> Result<(), String> {
         if family_of(id) == Family::System {
             return Err("the phone's voice is part of the phone".to_owned());
+        }
+        if family_of(id) == Family::Chimege {
+            return Err(
+                "Chimege keeps nothing on this machine: clear the token in Settings > Speech"
+                    .to_owned(),
+            );
         }
         let dir = model_dir(dirs, id)?;
         let mut engine = self
@@ -828,6 +874,12 @@ impl Speech {
         };
 
         let dir = model_dir(dirs, &request.model_id)?;
+        if family == Family::Chimege && !crate::chimege::has_token() {
+            return Err(
+                "Chimege needs your token: paste it from console.chimege.com in Settings > Speech"
+                    .into(),
+            );
+        }
         if !model_downloaded(dirs, &request.model_id) {
             return Err(format!(
                 "model {} is not downloaded - see Settings > Speech",
@@ -862,6 +914,36 @@ impl Speech {
 
         if family == Family::Omni {
             return self.read_omni(request, &dir, speed, &file, cancel, progress, started);
+        }
+
+        if family == Family::Chimege {
+            progress(JobStage::Working {
+                done: 0.0,
+                next: 0.2,
+            });
+            let (samples, rate) =
+                crate::chimege::speak(text, request.voice, speed, &cancel, &mut |done| {
+                    progress(JobStage::Working {
+                        done,
+                        next: (done + 0.2).min(1.0),
+                    });
+                })
+                .map_err(Halt::from)?;
+            if samples.is_empty() {
+                return Err("Chimege sent no sound for this text".into());
+            }
+            std::fs::write(&file, wav_bytes(&samples, rate))
+                .map_err(|error| format!("could not write {}: {error}", file.display()))?;
+            let duration = samples.len() as f64 / f64::from(rate);
+            log::info!(
+                "tts: wrote {} ({duration:.2}s at {rate} Hz) in {:.1}s",
+                file.display(),
+                started.elapsed().as_secs_f32()
+            );
+            return Ok(SpeakResult {
+                path: file.to_string_lossy().into_owned(),
+                duration,
+            });
         }
 
         if family == Family::System {
@@ -1479,6 +1561,13 @@ mod tests {
         assert_eq!(vits_model_of(3100), Some(crate::vits::PIPER_ID));
         assert_eq!(vits_model_of(3101), Some(crate::vits::MIMIC_ID));
         assert_eq!(vits_model_of(2000), None);
+        // Chimege's voice is its own model's, and OmniVoice's theirs.
+        assert_eq!(family_of(crate::chimege::MODEL_ID), Family::Chimege);
+        assert_eq!(voice_family(3300), Some(Family::Chimege));
+        assert_eq!(own_model_of(3300), Some(crate::chimege::MODEL_ID));
+        assert_eq!(voice_family(3201), Some(Family::Omni));
+        assert_eq!(own_model_of(3200), Some(crate::omnivoice::MODEL_ID));
+        assert_eq!(own_model_of(2000), None);
         assert_eq!(voice_name(3101), Some("vf_mimic3"));
     }
 

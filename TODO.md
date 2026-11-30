@@ -62,6 +62,8 @@
 - Tệp mô hình do PAO tự xuất (`scripts/omnivoice/`: backbone kèm mặt nạ hai chiều như `generate()` gốc, nén int8 theo kênh 617 MB, bộ giải mã 87 MB) nên chưa có nơi tải: chép thư mục `omnivoice-int8` bằng tay; nút Tải xuống báo điều đó.
 - Trợ lý và MCP biết dùng `model: omnivoice-int8`, `voice: 3200/3201` cho tiếng Mông Cổ.
 - Chưa làm: đọc số tiếng Mông Cổ thành chữ; giọng cho phép bán hàng thì cần dịch vụ có giấy phép thương mại (Azure mn-MN, ElevenLabs) hoặc chờ OmniVoice ra bản thương mại.
+- Giọng Mông Cổ dùng bán hàng: Chimege (công ty Mông Cổ), đọc qua mạng bằng token của người dùng (`chimege.rs`, mô hình `chimege-mn`, giọng 3300 = `FEMALE2v2`). Gọi `POST api.chimege.com/v1.2/synthesize` như các dự án trên GitHub gọi (Token, Voice-id, Speed, Sample-Rate), từng câu tối đa 200 ký tự, ghép bằng 0,15 s im lặng; test bằng máy chủ giả. Token nhập ở Cài đặt › Lời đọc, lưu trong prefs, không ghi log. Chưa thử với token thật; danh sách giọng khác của Chimege phải xem trong console sau khi đăng nhập.
+- Đã rà sâu GitHub và Hugging Face: không có giọng Mông Cổ chạy trên máy nào vừa được bán hàng vừa rõ hơn Bokhbat (25%). SpeechT5 Mông Cổ (MIT) 36%; MongolianTTS_elevenlabs_v6 dạy bằng giọng ElevenLabs tổng hợp nên không dùng; Orpheus v7 để riêng tư.
 
 **Còn hạn chế:**
 - Các nút trong cửa sổ và vùng an toàn chưa có người bấm thử; mọi tính năng chạy thật qua MCP trên bản cài (kèm Whisper large-v3-turbo và giọng Piper thật).

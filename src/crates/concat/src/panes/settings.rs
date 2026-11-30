@@ -85,6 +85,8 @@ pub enum SettingsMsg {
     AssistantModelIdEdited(String),
     /// Where Claude Code is, typed; empty looks for it.
     AssistantPathEdited(String),
+    /// The Chimege token, typed; empty takes Chimege's voice away.
+    ChimegeTokenEdited(String),
     /// The address half of where the server listens; the port is its own
     /// field, so a person types "127.0.0.1" and "7420" and never a colon.
     /// These four change the page's draft and nothing else.
@@ -285,6 +287,8 @@ pub struct SettingsPane {
     pub download_source: usize,
     /// The base URL of a custom download source.
     pub download_base: String,
+    /// The Chimege token as typed.
+    pub chimege_token: String,
     /// Why the server is not running when the switch is on: the bind that
     /// failed. Empty while it runs, or is off.
     pub server_error: String,
@@ -348,6 +352,8 @@ impl SettingsPane {
                 self.download_source = Self::download_source(studio).0;
                 self.download_base = studio.prefs.download_base.clone().unwrap_or_default();
                 Self::apply_download_source(studio);
+                self.chimege_token = studio.prefs.chimege_token.clone().unwrap_or_default();
+                concat_speech::chimege::set_token(&self.chimege_token);
                 self.apply_server(studio);
                 self.refresh(studio);
             }
@@ -527,6 +533,16 @@ impl SettingsPane {
                 log::debug!("settings: Claude Code's path edited");
                 studio.prefs.assistant.claude_path = text.trim().to_owned();
                 studio.prefs.save(&studio.host.dirs);
+            }
+            SettingsMsg::ChimegeTokenEdited(text) => {
+                let token = text.trim().to_owned();
+                // A token is a key: what it is is nobody's story.
+                log::debug!("settings: Chimege token edited");
+                self.chimege_token = token.clone();
+                concat_speech::chimege::set_token(&token);
+                studio.prefs.chimege_token = (!token.is_empty()).then_some(token);
+                studio.prefs.save(&studio.host.dirs);
+                self.refresh(studio);
             }
             SettingsMsg::DownloadBaseEdited(text) => {
                 let base = text.trim().to_owned();
@@ -1382,6 +1398,7 @@ impl SettingsPane {
             magnetic: studio.prefs.magnetic(),
             download_source: self.download_source as i32,
             download_base: self.download_base.as_str().into(),
+            chimege_token: self.chimege_token.as_str().into(),
             server_enabled: studio.prefs.server.enabled,
             server_host: server_host.as_str().into(),
             server_port: self.server_draft.port(applied),

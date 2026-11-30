@@ -1411,11 +1411,18 @@ pub fn system_prompt(project: &str, exports: &Path, language: &str) -> String {
     } else {
         ""
     };
+    // Only once the person has given Chimege's token.
+    let chimege = if concat_speech::chimege::has_token() {
+        " For a Mongolian video that sells, pass model \"chimege-mn\" and voice 3300: \
+         Chimege's voice, read online, whose terms allow it."
+    } else {
+        ""
+    };
     let voices = if concat_speech::tts::offers_vietnamese() {
         format!(
             "You can voice titles and scripts in Vietnamese: titles_read_aloud reads titles or \
              captions aloud where they stand, and voiceover_add reads a script at a time on the \
-             timeline.{mongolian}\n\
+             timeline.{mongolian}{chimege}\n\
              \n"
         )
     } else {
