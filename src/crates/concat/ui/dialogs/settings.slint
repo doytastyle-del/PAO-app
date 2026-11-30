@@ -727,6 +727,8 @@ export component SettingsDialog inherits Sheet {
     callback assistant-model-changed(index: int);
     callback assistant-model-id-edited(text: string);
     callback assistant-path-edited(text: string);
+    /// The code a Claude sign-in page showed, as pasted, until it is sent.
+    property <string> claude-code;
     /// the Version page: look for the releases, pick one, put it in place
     callback check-updates();
     callback version-chosen(index: int);
@@ -1668,6 +1670,79 @@ export component SettingsDialog inherits Sheet {
                             clicked => {
                                 Focus.release();
                                 root.server-apply();
+                            }
+                        }
+                    }
+                }
+
+                // The Claude account the assistant runs on: who Claude Code is
+                // signed in as, and signing in and out from here, with the
+                // person's plan in the browser - never an API key.
+                DialogSection {
+                    ruled: false;
+                    title: I18n.t("settings.claudeAccount");
+                    hint: I18n.t("settings.claudeAccountHint");
+
+                    VerticalLayout {
+                        spacing: 8px;
+
+                        HorizontalLayout {
+                            spacing: 8px;
+
+                            Text {
+                                horizontal-stretch: 1;
+                                text: Assistant.account.line;
+                                color: Assistant.account.state == 5 ? Theme.danger : Theme.fg;
+                                font-size: Theme.fs-prose;
+                                vertical-alignment: center;
+                                wrap: word-wrap;
+                            }
+                            if Assistant.account.state == 1: Button {
+                                label: I18n.t("settings.claudeSignOut");
+                                clicked => { Assistant.sign-out(); }
+                            }
+                            if Assistant.account.state == 2 || Assistant.account.state == 5: Button {
+                                primary: true;
+                                label: I18n.t("settings.claudeSignIn");
+                                clicked => { Assistant.sign-in(); }
+                            }
+                            if Assistant.account.state == 3: Button {
+                                label: I18n.t("common.cancel");
+                                clicked => {
+                                    root.claude-code = "";
+                                    Assistant.sign-in-cancel();
+                                }
+                            }
+                        }
+
+                        // The browser is where it happens; the page again for
+                        // one that did not open, and a code for a page that
+                        // shows one instead of coming back by itself.
+                        if Assistant.account.state == 3 && Assistant.account.page != "": HorizontalLayout {
+                            alignment: start;
+                            Button {
+                                ghost: true;
+                                label: I18n.t("settings.claudeOpenPage");
+                                clicked => { Assistant.sign-in-open-page(); }
+                            }
+                        }
+                        if Assistant.account.state == 3: HorizontalLayout {
+                            spacing: 8px;
+
+                            Field {
+                                horizontal-stretch: 1;
+                                value: root.claude-code;
+                                placeholder: I18n.t("settings.claudeCodePlaceholder");
+                                technical: true;
+                                edited(text) => { root.claude-code = text; }
+                            }
+                            Button {
+                                label: I18n.t("settings.claudeSendCode");
+                                enabled: root.claude-code != "";
+                                clicked => {
+                                    Assistant.sign-in-code(root.claude-code);
+                                    root.claude-code = "";
+                                }
                             }
                         }
                     }

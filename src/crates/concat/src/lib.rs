@@ -2870,6 +2870,26 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         assistant.on_model_picked(on_window!(|state, index: i32| {
             state.handle(Msg::Assistant(AssistantMsg::ModelPicked(index)));
         }));
+        // Settings' Claude account: signing in and out with the person's
+        // plan, in the browser.
+        assistant.on_sign_in(on_window!(|state| {
+            state.handle(Msg::Assistant(AssistantMsg::SignIn));
+        }));
+        assistant.on_sign_in_from_card(on_window!(|state| {
+            state.handle(Msg::Assistant(AssistantMsg::SignInFromCard));
+        }));
+        assistant.on_sign_in_open_page(on_window!(|state| {
+            state.handle(Msg::Assistant(AssistantMsg::SignInOpenPage));
+        }));
+        assistant.on_sign_in_code(on_window!(|state, code: SharedString| {
+            state.handle(Msg::Assistant(AssistantMsg::SignInCode(code.to_string())));
+        }));
+        assistant.on_sign_in_cancel(on_window!(|state| {
+            state.handle(Msg::Assistant(AssistantMsg::SignInCancel));
+        }));
+        assistant.on_sign_out(on_window!(|state| {
+            state.handle(Msg::Assistant(AssistantMsg::SignOut));
+        }));
     }
 
     // ── the title-bar menus ──

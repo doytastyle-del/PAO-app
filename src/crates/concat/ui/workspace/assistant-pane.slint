@@ -47,6 +47,8 @@ export struct AssistantData {
     problem-detail: string,
     can-retry: bool,
     can-open-settings: bool,
+    /// Claude Code is not signed in: the card offers to sign in from here.
+    can-sign-in: bool,
     /// Nothing said yet: the field's invitation shows in the list.
     empty: bool,
     /// Moved on to hand the field the keyboard.
@@ -71,8 +73,20 @@ export struct AssistantItemData {
     tone: int,
 }
 
+/// The Claude account Claude Code is signed in to, as Settings shows it.
+export struct AssistantAccount {
+    /// 0 asking, 1 signed in, 2 signed out, 3 signing in, 4 signing out,
+    /// 5 could not ask, or the sign-in or out did not finish.
+    state: int,
+    /// Who it is signed in as, what is happening, or why not.
+    line: string,
+    /// The sign-in page, once Claude Code has said it.
+    page: string,
+}
+
 export global Assistant {
     in property <AssistantData> data;
+    in property <AssistantAccount> account;
     in property <[AssistantItemData]> items;
     /// The models the pane's picker and Settings offer, and a note on
     /// each: one list, from Rust.
@@ -93,6 +107,17 @@ export global Assistant {
     callback stop();
     callback new-chat();
     callback open-settings();
+    /// Sign in with the Claude plan, in the browser.
+    callback sign-in();
+    /// The problem card's Sign in: Settings on the account's rows, and the
+    /// sign-in begun.
+    callback sign-in-from-card();
+    /// The sign-in page again, in the browser.
+    callback sign-in-open-page();
+    /// The code the sign-in page showed, pasted.
+    callback sign-in-code(code: string);
+    callback sign-in-cancel();
+    callback sign-out();
     /// Another model, from the pane's picker: a new conversation on it.
     callback model-picked(index: int);
 }
@@ -470,11 +495,17 @@ export component AssistantPane inherits Pane {
                     wrap: word-wrap;
                     overflow: elide;
                 }
-                if Assistant.data.can-retry || Assistant.data.can-open-settings: HorizontalLayout {
+                if Assistant.data.can-retry || Assistant.data.can-open-settings
+                    || Assistant.data.can-sign-in: HorizontalLayout {
                     spacing: 6px;
                     alignment: start;
-                    if Assistant.data.can-retry: Button {
+                    if Assistant.data.can-sign-in: Button {
                         primary: true;
+                        label: I18n.t("settings.claudeSignIn");
+                        clicked => { Assistant.sign-in-from-card(); }
+                    }
+                    if Assistant.data.can-retry: Button {
+                        primary: !Assistant.data.can-sign-in;
                         label: I18n.t("assistant.tryAgain");
                         clicked => { Assistant.new-chat(); }
                     }

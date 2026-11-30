@@ -319,6 +319,13 @@ pub struct SettingsPane {
 }
 
 impl SettingsPane {
+    /// Asks Claude Code who it is signed in as, for the assistant's rows.
+    fn ask_account(studio: &mut Studio) {
+        studio.handle(Msg::Assistant(
+            crate::panes::assistant::AssistantMsg::CheckAccount,
+        ));
+    }
+
     /// Applies one message. The studio is the rest of the window; while
     /// this runs the studio's copy of the pane is a blank it must not read.
     pub fn update(&mut self, msg: SettingsMsg, studio: &mut Studio) {
@@ -348,6 +355,9 @@ impl SettingsPane {
                 self.drop_server_draft();
                 self.refresh(studio);
                 self.open = true;
+                if self.tab == SERVER_PAGE {
+                    Self::ask_account(studio);
+                }
             }
             SettingsMsg::Close => {
                 // A row left listening when the sheet goes would take
@@ -365,6 +375,12 @@ impl SettingsPane {
                     self.drop_server_draft();
                 }
                 self.tab = index;
+                // The assistant's rows say who Claude Code is signed in as,
+                // asked each time they come into view: the person may have
+                // signed in or out in a terminal meanwhile.
+                if index == SERVER_PAGE && self.open {
+                    Self::ask_account(studio);
+                }
                 // The Version page looks for the releases the first time it
                 // is opened in a run, so it has something to say and to list
                 // without a press; the button looks again.

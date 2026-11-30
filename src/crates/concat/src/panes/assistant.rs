@@ -40,6 +40,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use concat_assistant::account::{SignIn, SignInEvent};
 use concat_assistant::{Config, Event, GRACE, McpServer, Session};
 use slint::ComponentHandle;
 
@@ -47,7 +48,7 @@ use crate::host::{Shell, on_ui};
 use crate::i18n::{self, t, tf};
 use crate::panes::Msg;
 use crate::studio::{Models, Studio, sync};
-use crate::ui::{App, AssistantData, AssistantItemData, PaneKind};
+use crate::ui::{App, AssistantAccount, AssistantData, AssistantItemData, PaneKind};
 use chat::{Chat, Effect, Notice, RowKind, Step, Tone};
 
 /// The folder under the project the assistant may write into: its
@@ -148,6 +149,59 @@ pub enum AssistantMsg {
     },
     /// What the process said since the last batch.
     Events { generation: u64, events: Vec<Event> },
+    /// Settings' account rows came into view: who Claude Code is signed in
+    /// as, asked again.
+    CheckAccount,
+    /// The answer to the ask `asks` was moved on to.
+    AccountChecked {
+        asks: u64,
+        result: Result<concat_assistant::account::Account, Problem>,
+    },
+    /// Sign in with the person's Claude plan, in the browser.
+    SignIn,
+    /// The problem card's Sign in: Settings on the account's rows, and the
+    /// sign-in begun.
+    SignInFromCard,
+    /// The sign-in began: the handle that stops it and takes a code.
+    SignInStarted(SignIn),
+    /// The sign-in could not begin.
+    SignInFailed(Problem),
+    /// What the sign-in said: its page, or how it ended.
+    SignInSaid(SignInEvent),
+    /// The sign-in page again, in the browser.
+    SignInOpenPage,
+    /// The code the sign-in page showed, pasted.
+    SignInCode(String),
+    /// Stop the sign-in.
+    SignInCancel,
+    /// Sign Claude Code out of its account.
+    SignOut,
+    /// How signing out went.
+    SignedOutDone(Result<(), String>),
+}
+
+/// The Claude account Claude Code is signed in to, as Settings shows it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Account {
+    /// Not asked yet.
+    #[default]
+    Unknown,
+    /// Being asked.
+    Checking,
+    SignedIn {
+        email: String,
+        plan: String,
+    },
+    SignedOut,
+    /// Waiting for the person in the browser; the page, once Claude Code has
+    /// said it.
+    SigningIn {
+        page: String,
+    },
+    SigningOut,
+    /// Claude Code could not be asked, or a sign-in or out did not finish:
+    /// what to say about it.
+    Failed(String),
 }
 
 /// Why the assistant cannot take a message, and what the pane tells the
@@ -213,6 +267,13 @@ pub struct AssistantPane {
     /// Moved on each time a message is taken, for the field to be emptied:
     /// one that could not be sent stays in it.
     sent: i32,
+    /// The Claude account, for Settings.
+    pub account: Account,
+    /// Moved on at each ask of the account, so an older answer is dropped.
+    account_asks: u64,
+    /// A sign-in under way. Dropped - the window closing, a cancel - it is
+    /// stopped.
+    sign_in: Option<SignIn>,
 }
 
 impl AssistantPane {
@@ -303,12 +364,108 @@ impl AssistantPane {
                 self.begin(studio);
                 focus_soon();
             }
-            AssistantMsg::OpenSettings => {
-                use crate::panes::settings::SettingsMsg;
-                studio.handle(Msg::Settings(SettingsMsg::Open));
-                studio.handle(Msg::Settings(SettingsMsg::PageChanged(
-                    crate::panes::settings::SERVER_PAGE,
-                )));
+            AssistantMsg::OpenSettings => open_account_settings(studio),
+            AssistantMsg::CheckAccount => self.check_account(studio),
+            AssistantMsg::AccountChecked { asks, result } => {
+                if asks != self.account_asks || self.account != Account::Checking {
+                    return;
+                }
+                self.account = match result {
+                    Ok(account) if account.signed_in => Account::SignedIn {
+                        email: account.email,
+                        plan: account.plan,
+                    },
+                    Ok(_) => Account::SignedOut,
+                    Err(problem) => Account::Failed(problem_line(&problem)),
+                };
+            }
+            AssistantMsg::SignIn => self.start_sign_in(studio),
+            AssistantMsg::SignInFromCard => {
+                open_account_settings(studio);
+                self.start_sign_in(studio);
+            }
+            AssistantMsg::SignInStarted(handle) => {
+                // Stopped before it began: dropped here, it is stopped.
+                if matches!(self.account, Account::SigningIn { .. }) {
+                    self.sign_in = Some(handle);
+                }
+            }
+            AssistantMsg::SignInFailed(problem) => {
+                if matches!(self.account, Account::SigningIn { .. }) {
+                    self.account = Account::Failed(problem_line(&problem));
+                }
+            }
+            AssistantMsg::SignInSaid(SignInEvent::Page(page)) => {
+                if let Account::SigningIn { page: shown } = &mut self.account {
+                    *shown = page;
+                }
+            }
+            AssistantMsg::SignInSaid(SignInEvent::Ended(result)) => {
+                // Stopped by the person, it has been let go already.
+                if !matches!(self.account, Account::SigningIn { .. }) {
+                    return;
+                }
+                self.sign_in = None;
+                match result {
+                    Ok(()) => {
+                        studio.notify(&t("assistant.signedInNotice"), false);
+                        self.account = Account::Unknown;
+                        self.check_account(studio);
+                        // A pane that was waiting on the sign-in starts.
+                        if self.open && self.phase == Phase::Problem(Problem::SignedOut) {
+                            self.begin(studio);
+                        }
+                    }
+                    Err(why) => {
+                        self.account = Account::Failed(tf(
+                            "settings.claudeSignInFailed",
+                            &[&crate::messages::localize(why.trim())],
+                        ));
+                    }
+                }
+            }
+            AssistantMsg::SignInOpenPage => {
+                if let Account::SigningIn { page } = &self.account
+                    && !page.is_empty()
+                    && let Err(error) = crate::platform::open_link(page)
+                {
+                    studio.notify(&error, true);
+                }
+            }
+            AssistantMsg::SignInCode(code) => {
+                if code.trim().is_empty() {
+                    return;
+                }
+                if let Some(sign_in) = &self.sign_in
+                    && let Err(error) = sign_in.send_code(&code)
+                {
+                    studio.notify(&crate::messages::localize(&error.to_string()), true);
+                }
+            }
+            AssistantMsg::SignInCancel => {
+                // Dropped, it is stopped; its end, when it comes, is let go.
+                self.sign_in = None;
+                self.account = Account::Unknown;
+                self.check_account(studio);
+            }
+            AssistantMsg::SignOut => self.sign_out(studio),
+            AssistantMsg::SignedOutDone(result) => {
+                if self.account != Account::SigningOut {
+                    return;
+                }
+                match result {
+                    Ok(()) => {
+                        studio.notify(&t("assistant.signedOutNotice"), false);
+                        self.account = Account::Unknown;
+                        self.check_account(studio);
+                    }
+                    Err(why) => {
+                        self.account = Account::Failed(tf(
+                            "settings.claudeSignOutFailed",
+                            &[&crate::messages::localize(why.trim())],
+                        ));
+                    }
+                }
             }
             AssistantMsg::Checked {
                 generation,
@@ -376,9 +533,7 @@ impl AssistantPane {
         self.model = wanted_model(&studio.prefs.assistant);
         self.phase = Phase::Starting;
         let generation = self.generation;
-        let configured = Some(studio.prefs.assistant.claude_path.trim())
-            .filter(|path| !path.is_empty())
-            .map(PathBuf::from);
+        let configured = configured_path(studio);
         let folder = folder(&studio.host.dirs);
         let started = std::thread::Builder::new()
             .name("assistant start".to_owned())
@@ -439,6 +594,136 @@ impl AssistantPane {
                 stop_server(studio);
                 self.phase = Phase::Problem(Problem::StartFailed(error));
             }
+        }
+    }
+
+    /// Asks Claude Code, off the event loop, who it is signed in as - unless
+    /// an ask, a sign-in or a sign-out is under way.
+    fn check_account(&mut self, studio: &mut Studio) {
+        if matches!(
+            self.account,
+            Account::Checking | Account::SigningIn { .. } | Account::SigningOut
+        ) {
+            return;
+        }
+        self.account_asks += 1;
+        let asks = self.account_asks;
+        self.account = Account::Checking;
+        let configured = configured_path(studio);
+        let started = std::thread::Builder::new()
+            .name("assistant account".to_owned())
+            .spawn(move || {
+                let result = claude_for(configured.as_deref()).and_then(|claude| {
+                    concat_assistant::account::account(&claude)
+                        .map_err(|error| Problem::AuthFailed(error.to_string()))
+                });
+                on_ui(move |studio, _, _| {
+                    studio.handle(Msg::Assistant(AssistantMsg::AccountChecked {
+                        asks,
+                        result,
+                    }));
+                });
+            });
+        if let Err(error) = started {
+            self.account = Account::Failed(problem_line(&Problem::AuthFailed(error.to_string())));
+        }
+    }
+
+    /// Begins signing Claude Code in with the person's Claude plan: it opens
+    /// the browser on the sign-in page and waits for them there. Finding
+    /// the CLI can take seconds, so the sign-in begins off the event loop.
+    fn start_sign_in(&mut self, studio: &mut Studio) {
+        if matches!(
+            self.account,
+            Account::SigningIn { .. } | Account::SigningOut
+        ) {
+            return;
+        }
+        self.account = Account::SigningIn {
+            page: String::new(),
+        };
+        let configured = configured_path(studio);
+        let started = std::thread::Builder::new()
+            .name("assistant sign-in".to_owned())
+            .spawn(move || {
+                let begun = claude_for(configured.as_deref()).and_then(|claude| {
+                    concat_assistant::account::sign_in(&claude, |event| {
+                        on_ui(move |studio, _, _| {
+                            studio.handle(Msg::Assistant(AssistantMsg::SignInSaid(event)));
+                        });
+                    })
+                    .map_err(|error| Problem::StartFailed(error.to_string()))
+                });
+                on_ui(move |studio, _, _| {
+                    studio.handle(Msg::Assistant(match begun {
+                        Ok(handle) => AssistantMsg::SignInStarted(handle),
+                        Err(problem) => AssistantMsg::SignInFailed(problem),
+                    }));
+                });
+            });
+        if let Err(error) = started {
+            self.account = Account::Failed(problem_line(&Problem::StartFailed(error.to_string())));
+        }
+    }
+
+    /// Signs Claude Code out. A conversation running on the account ends:
+    /// it could not take another message, and the pane says what to do.
+    fn sign_out(&mut self, studio: &mut Studio) {
+        if matches!(
+            self.account,
+            Account::SigningIn { .. } | Account::SigningOut
+        ) {
+            return;
+        }
+        if matches!(self.phase, Phase::Starting | Phase::Ready) {
+            self.end(studio);
+            self.phase = Phase::Problem(Problem::SignedOut);
+        }
+        self.account = Account::SigningOut;
+        let configured = configured_path(studio);
+        let started = std::thread::Builder::new()
+            .name("assistant sign-out".to_owned())
+            .spawn(move || {
+                let result = claude_for(configured.as_deref())
+                    .map_err(|problem| problem_line(&problem))
+                    .and_then(|claude| {
+                        concat_assistant::account::sign_out(&claude)
+                            .map_err(|error| error.to_string())
+                    });
+                on_ui(move |studio, _, _| {
+                    studio.handle(Msg::Assistant(AssistantMsg::SignedOutDone(result)));
+                });
+            });
+        if let Err(error) = started {
+            self.account = Account::Failed(error.to_string());
+        }
+    }
+
+    /// The account's rows on Settings, as they are drawn.
+    pub fn account_data(&self) -> AssistantAccount {
+        let (state, line, page) = match &self.account {
+            Account::Unknown | Account::Checking => (0, t("settings.claudeChecking"), ""),
+            Account::SignedIn { email, plan } => {
+                let plan = (!plan.is_empty()).then(|| tf("settings.claudePlan", &[plan]));
+                let line = match (email.is_empty(), plan) {
+                    (true, None) => t("settings.claudeSignedIn"),
+                    (true, Some(plan)) => format!("{} · {plan}", t("settings.claudeSignedIn")),
+                    (false, None) => tf("settings.claudeSignedInAs", &[email]),
+                    (false, Some(plan)) => {
+                        format!("{} · {plan}", tf("settings.claudeSignedInAs", &[email]))
+                    }
+                };
+                (1, line, "")
+            }
+            Account::SignedOut => (2, t("settings.claudeSignedOut"), ""),
+            Account::SigningIn { page } => (3, t("settings.claudeSigningIn"), page.as_str()),
+            Account::SigningOut => (4, t("settings.claudeSigningOut"), ""),
+            Account::Failed(why) => (5, why.clone(), ""),
+        };
+        AssistantAccount {
+            state,
+            line: line.into(),
+            page: page.into(),
         }
     }
 
@@ -531,6 +816,7 @@ impl AssistantPane {
                 detail: String::new(),
                 retry: false,
                 settings: false,
+                sign_in: false,
             }),
             Phase::Problem(problem) => Some(problem_text(problem)),
             _ => None,
@@ -564,6 +850,7 @@ impl AssistantPane {
                 .into(),
             can_retry: card.as_ref().is_some_and(|card| card.retry),
             can_open_settings: card.as_ref().is_some_and(|card| card.settings),
+            can_sign_in: card.as_ref().is_some_and(|card| card.sign_in),
             empty: !self.chat.asked() && !self.chat.running,
             focus: self.focus,
             sent: self.sent,
@@ -606,6 +893,8 @@ impl Studio {
     pub fn publish_assistant(&self, app: &App, models: &Models) {
         app.global::<crate::ui::Assistant>()
             .set_data(self.assistant.data(self));
+        app.global::<crate::ui::Assistant>()
+            .set_account(self.assistant.account_data());
         sync(&models.assistant_items, self.assistant.rows());
         let (labels, notes, _) = model_options(&self.prefs.assistant);
         sync(
@@ -854,6 +1143,21 @@ fn shut_down(session: Session) {
 /// Looks for `claude` and asks whether it is signed in. Blocks for as long
 /// as the two take, up to half a minute: off the event loop.
 fn check(configured: Option<&Path>) -> (Option<PathBuf>, Option<Problem>) {
+    let claude = match claude_for(configured) {
+        Ok(claude) => claude,
+        Err(problem) => return (None, Some(problem)),
+    };
+    let problem = match concat_assistant::auth_status(&claude) {
+        Ok(true) => None,
+        Ok(false) => Some(Problem::SignedOut),
+        Err(error) => Some(Problem::AuthFailed(error.to_string())),
+    };
+    (Some(claude), problem)
+}
+
+/// The `claude` to run: the one set in Settings, or the one found. Blocks
+/// for as long as looking takes: off the event loop.
+fn claude_for(configured: Option<&Path>) -> Result<PathBuf, Problem> {
     // A path the person set is the one they mean: one that does not run is
     // said, never quietly replaced by another found elsewhere.
     if let Some(path) = configured
@@ -863,21 +1167,41 @@ fn check(configured: Option<&Path>) -> (Option<PathBuf>, Option<Problem>) {
             "assistant: the Claude Code path set in Settings, {}, is not a program that runs",
             path.display()
         );
-        return (None, Some(Problem::BadPath(path.display().to_string())));
+        return Err(Problem::BadPath(path.display().to_string()));
     }
-    let Some(claude) = concat_assistant::locate::find(configured) else {
-        return (None, Some(Problem::NotFound));
-    };
+    let claude = concat_assistant::locate::find(configured).ok_or(Problem::NotFound)?;
     // Started from the assistant's own folder, a relative path would be
     // looked for there; made absolute, links and all left as they are -
     // an npm install finds its interpreter beside the link.
-    let claude = std::path::absolute(&claude).unwrap_or(claude);
-    let problem = match concat_assistant::auth_status(&claude) {
-        Ok(true) => None,
-        Ok(false) => Some(Problem::SignedOut),
-        Err(error) => Some(Problem::AuthFailed(error.to_string())),
-    };
-    (Some(claude), problem)
+    Ok(std::path::absolute(&claude).unwrap_or(claude))
+}
+
+/// The Claude Code path set in Settings, if one is.
+fn configured_path(studio: &Studio) -> Option<PathBuf> {
+    Some(studio.prefs.assistant.claude_path.trim())
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+}
+
+/// Settings, on the page with the assistant's rows, its account first.
+fn open_account_settings(studio: &mut Studio) {
+    use crate::panes::settings::SettingsMsg;
+    studio.handle(Msg::Settings(SettingsMsg::Open));
+    studio.handle(Msg::Settings(SettingsMsg::PageChanged(
+        crate::panes::settings::SERVER_PAGE,
+    )));
+}
+
+/// What the account's row says about `problem`: its card's title, and the
+/// program's own words when there are any.
+fn problem_line(problem: &Problem) -> String {
+    let card = problem_text(problem);
+    let detail = crate::messages::localize(card.detail.trim());
+    if detail.is_empty() {
+        card.title
+    } else {
+        format!("{}: {detail}", card.title)
+    }
 }
 
 /// How long an MCP config of another process is left alone where whether
@@ -1125,6 +1449,8 @@ struct Card {
     detail: String,
     retry: bool,
     settings: bool,
+    /// Sign in from the card.
+    sign_in: bool,
 }
 
 /// The problem card for `problem`.
@@ -1135,14 +1461,18 @@ fn problem_text(problem: &Problem) -> Card {
         detail: String::new(),
         retry: true,
         settings,
+        sign_in: false,
     };
     match problem {
         Problem::NotFound => card(t("assistant.notFound"), t("assistant.notFoundHint"), true),
-        Problem::SignedOut => card(
-            t("assistant.signedOut"),
-            t("assistant.signedOutHint"),
-            false,
-        ),
+        Problem::SignedOut => Card {
+            sign_in: true,
+            ..card(
+                t("assistant.signedOut"),
+                t("assistant.signedOutHint"),
+                false,
+            )
+        },
         Problem::BadPath(path) => card(
             t("assistant.badPath"),
             tf("assistant.badPathHint", &[path]),
@@ -1189,7 +1519,7 @@ fn now() -> u64 {
 /// What an assistant message says in the log: never what the person
 /// typed, and nothing for the stream of the process's events.
 pub fn activity(msg: &AssistantMsg) -> Option<(log::Level, String)> {
-    use log::Level::{Debug, Info};
+    use log::Level::{Debug, Info, Warn};
     Some(match msg {
         AssistantMsg::Events { .. } => return None,
         // Logged by `send` once it is taken: a message of spaces never is.
@@ -1208,6 +1538,45 @@ pub fn activity(msg: &AssistantMsg) -> Option<(log::Level, String)> {
         AssistantMsg::Stop => (Info, "assistant: stopped the turn".to_owned()),
         AssistantMsg::NewChat => (Info, "assistant: new conversation".to_owned()),
         AssistantMsg::OpenSettings => (Info, "assistant: settings asked for".to_owned()),
+        // Never the account's email, the sign-in page or a code pasted.
+        AssistantMsg::CheckAccount => (Debug, "assistant: account asked about".to_owned()),
+        AssistantMsg::AccountChecked { result, .. } => (
+            Info,
+            match result {
+                Ok(account) => format!(
+                    "assistant: account checked · signed in: {}",
+                    account.signed_in
+                ),
+                Err(problem) => {
+                    format!("assistant: account could not be asked about · {problem:?}")
+                }
+            },
+        ),
+        AssistantMsg::SignIn | AssistantMsg::SignInFromCard => {
+            (Info, "assistant: signing in, in the browser".to_owned())
+        }
+        AssistantMsg::SignInStarted(_) => (Debug, "assistant: sign-in begun".to_owned()),
+        AssistantMsg::SignInFailed(problem) => (
+            Warn,
+            format!("assistant: sign-in could not begin · {problem:?}"),
+        ),
+        AssistantMsg::SignInSaid(SignInEvent::Page(_)) => {
+            (Debug, "assistant: the sign-in page given".to_owned())
+        }
+        AssistantMsg::SignInSaid(SignInEvent::Ended(Ok(()))) => {
+            (Info, "assistant: signed in".to_owned())
+        }
+        AssistantMsg::SignInSaid(SignInEvent::Ended(Err(why))) => {
+            (Warn, format!("assistant: sign-in did not finish: {why}"))
+        }
+        AssistantMsg::SignInOpenPage => (Info, "assistant: sign-in page opened again".to_owned()),
+        AssistantMsg::SignInCode(_) => (Info, "assistant: sign-in code pasted".to_owned()),
+        AssistantMsg::SignInCancel => (Info, "assistant: sign-in stopped".to_owned()),
+        AssistantMsg::SignOut => (Info, "assistant: signing out".to_owned()),
+        AssistantMsg::SignedOutDone(Ok(())) => (Info, "assistant: signed out".to_owned()),
+        AssistantMsg::SignedOutDone(Err(why)) => {
+            (Warn, format!("assistant: sign-out did not finish: {why}"))
+        }
     })
 }
 
@@ -1216,6 +1585,71 @@ mod tests {
     use super::*;
 
     use crate::prefs::AssistantPrefs;
+
+    /// The account's rows: who is signed in and on which plan, what is under
+    /// way, or why not; the sign-in page goes along only while signing in.
+    #[test]
+    fn the_account_rows_say_who_is_signed_in_and_what_is_happening() {
+        let _language = crate::i18n::language_lock();
+        let row = |account: Account| {
+            let pane = AssistantPane {
+                account,
+                ..AssistantPane::default()
+            };
+            let data = pane.account_data();
+            (data.state, data.line.to_string(), data.page.to_string())
+        };
+        assert_eq!(row(Account::Unknown).0, 0);
+        assert_eq!(row(Account::Checking).0, 0);
+        assert_eq!(
+            row(Account::SignedIn {
+                email: "someone@example.com".to_owned(),
+                plan: "Max 20x".to_owned(),
+            }),
+            (
+                1,
+                "Signed in as someone@example.com · Max 20x plan".to_owned(),
+                String::new()
+            )
+        );
+        assert_eq!(
+            row(Account::SignedIn {
+                email: String::new(),
+                plan: String::new(),
+            })
+            .1,
+            "Signed in"
+        );
+        assert_eq!(row(Account::SignedOut).0, 2);
+        let signing_in = row(Account::SigningIn {
+            page: "https://claude.ai/oauth/authorize?state=1".to_owned(),
+        });
+        assert_eq!(signing_in.0, 3);
+        assert_eq!(signing_in.2, "https://claude.ai/oauth/authorize?state=1");
+        assert_eq!(row(Account::SigningOut).0, 4);
+        assert_eq!(
+            row(Account::Failed("Claude Code is not installed".to_owned())),
+            (5, "Claude Code is not installed".to_owned(), String::new())
+        );
+    }
+
+    /// Not signed in, the card offers to sign in from the pane, beside Try
+    /// again; no other card does.
+    #[test]
+    fn only_the_signed_out_card_offers_to_sign_in() {
+        let _language = crate::i18n::language_lock();
+        let card = problem_text(&Problem::SignedOut);
+        assert!(card.sign_in && card.retry);
+        for problem in [
+            Problem::NotFound,
+            Problem::BadPath("/nowhere/claude".to_owned()),
+            Problem::AuthFailed("exit status 1".to_owned()),
+            Problem::ToolsMissing,
+            Problem::Exited(Some(1)),
+        ] {
+            assert!(!problem_text(&problem).sign_in, "{problem:?}");
+        }
+    }
 
     fn prefs(model: &str, model_id: &str) -> AssistantPrefs {
         AssistantPrefs {

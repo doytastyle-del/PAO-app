@@ -53,6 +53,9 @@
 - Trợ lý dùng được qua MCP `sounds_list` và `sound_add` (API `sounds.list`, `sounds.place`): đặt một âm thanh tại một mốc, tệp chép vào dự án, một bước hoàn tác.
 - Đã tải sẵn mọi model PAO dùng từ nơi phát hành (Whisper đủ 7 bản, Piper, Mimic 3, Chatterbox, 7 model hình và tách giọng); Claude Code chuyển máy chủ MCP sang PAO.
 
+**Đăng nhập Claude trong app (2026-11-30):**
+- Cài đặt › Tự động hóa › Tài khoản Claude: hiện email và gói đang đăng nhập, có nút Đăng nhập (mở trang Anthropic trong trình duyệt bằng `claude auth login --claudeai`, nhận cả mã dán vào), Huỷ, Mở lại trang đăng nhập, và Đăng xuất (`claude auth logout`, dừng cuộc chat đang chạy). Thẻ "chưa đăng nhập" của Trợ lý có nút Đăng nhập, đăng nhập xong Trợ lý tự chạy lại. Email chỉ để hiện, không lưu, không ghi log.
+
 **Còn hạn chế:**
 - Các nút trong cửa sổ và vùng an toàn chưa có người bấm thử; mọi tính năng chạy thật qua MCP trên bản cài (kèm Whisper large-v3-turbo và giọng Piper thật).
 - Đảo ngược clip: bước ghi phần cuối tệp (đưa chỉ mục lên đầu tệp, vài giây) không dừng giữa chừng.

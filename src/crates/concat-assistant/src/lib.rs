@@ -40,6 +40,7 @@
 //! twenty) and [`Session::shutdown`] (its grace, then up to two seconds
 //! more for the reading threads).
 
+pub mod account;
 pub mod events;
 pub mod locate;
 pub mod session;
