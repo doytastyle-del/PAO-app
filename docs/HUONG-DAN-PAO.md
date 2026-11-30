@@ -45,6 +45,14 @@ Hiệu ứng chữ còn nằm trong mục **Hiệu ứng › Chữ**: *Tô sáng
 - **Chuẩn hoá văn bản:** giá, phần trăm, số điện thoại và ngày tháng được đọc đúng kiểu nói của người bán hàng, ví dụ "199k" đọc thành "một trăm chín mươi chín nghìn".
 - **Đọc thành giọng:** chọn các tiêu đề hoặc phụ đề rồi chuột phải › **Đọc thành giọng**. Mỗi câu được đọc đúng chỗ nó bắt đầu, dài quá thì tự đọc nhanh hơn, tối đa 1,3 lần. Cả loạt là một bước hoàn tác.
 
+## Giọng đọc tiếng Mông Cổ
+
+- **Giọng có sẵn:** OmniVoice, hai giọng làm sẵn: giọng nữ Saran và giọng nam Bat. Đọc tiếng Mông Cổ gần như người thật và chạy hoàn toàn trên máy. Một câu dài 3 giây đọc mất khoảng 4 giây.
+- **Giấy phép:** CC BY-NC, cấm dùng thương mại. Chỉ dùng cho video không bán hàng, không quảng cáo, không gắn giỏ hàng.
+- **Cài đặt:** mô hình nặng khoảng 700 MB và chưa có chỗ để tải về. Chép thư mục `omnivoice-int8` từ máy đã có (hoặc từ `mo-hinh/tts-models` trong thư mục bàn giao) vào thư mục `tts-models` trong thư mục dữ liệu của PAO. Cài đặt › Lời đọc sẽ hiện "Tiếng Mông Cổ · OmniVoice" là đã sẵn sàng.
+- **Dùng:** chọn mô hình Tiếng Mông Cổ trong bảng Đọc thành giọng, hoặc nhờ trợ lý "đọc kịch bản này bằng giọng Mông Cổ".
+- **Chữ số:** viết số thành chữ tiếng Mông Cổ thì đọc chuẩn hơn.
+
 ## Âm thanh
 
 - **Kho âm thanh có sẵn:** trong thư viện, mở trang **Âm thanh**, kệ **Âm thanh có sẵn** chia theo nhóm: Tiếng vút (chuyển cảnh), Va chạm, Dâng trào, Tiếng bật (chữ, sticker hiện ra), Chuông & ting ting (giá, tiền), Vui nhộn, Âm thanh môi trường và Nhạc nền. Nhấp vào một âm thanh để nghe thử, nhấn **+** để thêm tại đầu phát, hoặc kéo thả vào dòng thời gian. Âm thanh đi kèm app, không cần mạng, và đều miễn phí bản quyền (CC0): dùng cho video bán hàng thoải mái, không phải ghi nguồn.

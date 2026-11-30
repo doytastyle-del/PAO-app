@@ -1403,14 +1403,23 @@ pub fn system_prompt(project: &str, exports: &Path, language: &str) -> String {
     // quote, a newline or words that read as an instruction.
     let project = serde_json::to_string(project).unwrap_or_default();
     // Only where this build has a Vietnamese voice to offer: Apple-silicon
-    // Macs and Linux.
-    let voices = if concat_speech::tts::offers_vietnamese() {
-        "You can voice titles and scripts in Vietnamese: titles_read_aloud reads titles or \
-         captions aloud where they stand, and voiceover_add reads a script at a time on the \
-         timeline.\n\
-         \n"
+    // Macs and Linux. The Mongolian ones ride with them.
+    let mongolian = if concat_speech::tts::offers_mongolian() {
+        " For Mongolian, pass model \"omnivoice-int8\" and voice 3200 (Saran, a woman) or \
+         3201 (Bat, a man); its licence allows no commercial use, so say once that it is \
+         for videos that sell nothing."
     } else {
         ""
+    };
+    let voices = if concat_speech::tts::offers_vietnamese() {
+        format!(
+            "You can voice titles and scripts in Vietnamese: titles_read_aloud reads titles or \
+             captions aloud where they stand, and voiceover_add reads a script at a time on the \
+             timeline.{mongolian}\n\
+             \n"
+        )
+    } else {
+        String::new()
     };
     format!(
         "You are the editing assistant inside PAO, a video editor. Always call the app PAO. \
@@ -1781,6 +1790,12 @@ mod tests {
         assert_eq!(
             prompt.contains("titles_read_aloud") && prompt.contains("voiceover_add"),
             vietnamese
+        );
+        // And the Mongolian voices, by model and voice, with their licence.
+        assert_eq!(
+            prompt.contains("For Mongolian, pass model \"omnivoice-int8\"")
+                && prompt.contains("videos that sell nothing"),
+            vietnamese && concat_speech::tts::offers_mongolian()
         );
         assert!(!prompt.contains("\n\n\n"), "no gap where it is not");
         assert!(prompt.contains("/films/Reel/exports"));

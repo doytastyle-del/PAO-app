@@ -56,6 +56,13 @@
 **Đăng nhập Claude trong app (2026-11-30):**
 - Cài đặt › Tự động hóa › Tài khoản Claude: hiện email và gói đang đăng nhập, có nút Đăng nhập (mở trang Anthropic trong trình duyệt bằng `claude auth login --claudeai`, nhận cả mã dán vào), Huỷ, Mở lại trang đăng nhập, và Đăng xuất (`claude auth logout`, dừng cuộc chat đang chạy). Thẻ "chưa đăng nhập" của Trợ lý có nút Đăng nhập, đăng nhập xong Trợ lý tự chạy lại. Email chỉ để hiện, không lưu, không ghi log.
 
+**Giọng đọc tiếng Mông Cổ (2026-11-30):**
+- OmniVoice (k2-fsa) chạy trong app bằng ONNX Runtime, hai giọng làm sẵn: Saran (nữ, giọng 3200) và Bat (nam, giọng 3201), mô hình `omnivoice-int8`. Chấm bằng mô hình nghe wav2vec2 tiếng Mông Cổ trên ba câu bán hàng: sai 8,2% (nữ) và 11,7% (nam) số ký tự; người thật đọc cũng sai khoảng 9-10%, MMS của Meta sai 28,7%, giọng VITS Bokhbat (Apache-2.0, giọng chạy trên máy duy nhất cho phép thương mại) tốt nhất 25%. Đọc 1 giây tiếng mất khoảng 1,4 giây trên CPU M5.
+- Giấy phép trọng số OmniVoice là CC BY-NC 4.0 (nhóm tác giả xác nhận ở issue #258), nên Cài đặt và bảng Đọc thành giọng ghi "chỉ dùng cho video không bán hàng"; bộ giải mã âm thanh Higgs Audio v2 theo giấy phép cộng đồng của Boson AI (ghi công trong THIRD_PARTY_NOTICES.md và README.txt của thư mục mô hình).
+- Tệp mô hình do PAO tự xuất (`scripts/omnivoice/`: backbone kèm mặt nạ hai chiều như `generate()` gốc, nén int8 theo kênh 617 MB, bộ giải mã 87 MB) nên chưa có nơi tải: chép thư mục `omnivoice-int8` bằng tay; nút Tải xuống báo điều đó.
+- Trợ lý và MCP biết dùng `model: omnivoice-int8`, `voice: 3200/3201` cho tiếng Mông Cổ.
+- Chưa làm: đọc số tiếng Mông Cổ thành chữ; giọng cho phép bán hàng thì cần dịch vụ có giấy phép thương mại (Azure mn-MN, ElevenLabs) hoặc chờ OmniVoice ra bản thương mại.
+
 **Còn hạn chế:**
 - Các nút trong cửa sổ và vùng an toàn chưa có người bấm thử; mọi tính năng chạy thật qua MCP trên bản cài (kèm Whisper large-v3-turbo và giọng Piper thật).
 - Đảo ngược clip: bước ghi phần cuối tệp (đưa chỉ mục lên đầu tệp, vài giây) không dừng giữa chừng.

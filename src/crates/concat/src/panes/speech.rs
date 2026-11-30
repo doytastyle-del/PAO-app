@@ -33,8 +33,7 @@ use concat_project::commands::ClipPatch;
 use concat_project::model::{AppliedFilter, ClipKind, MediaItem, MediaOrigin};
 use concat_speech::JobStage;
 use concat_speech::tts::{
-    CHATTERBOX_CLONE, Family, Reference, VoiceInfo, family_of, is_clone, vits_model_of,
-    voice_family,
+    CHATTERBOX_CLONE, Family, Reference, VoiceInfo, family_of, is_clone, own_model_of, voice_family,
 };
 use slint::SharedString;
 
@@ -114,16 +113,18 @@ fn reading_pace(family: Family) -> f32 {
         Family::System => 0.1,
         Family::Chatterbox => 1.6,
         Family::Vits => 0.15,
+        Family::Omni => 1.5,
     }
 }
 
-/// What a Vietnamese voice model is licensed for, in the interface's
-/// language: the line under it in Settings and in the sheet. Empty for any
-/// other model.
+/// What a Vietnamese or Mongolian voice model is licensed for, in the
+/// interface's language: the line under it in Settings and in the sheet.
+/// Empty for any other model.
 pub fn licence_note(model: &str) -> String {
     match model {
         concat_speech::vits::PIPER_ID => t("speech.piperLicence"),
         concat_speech::vits::MIMIC_ID => t("speech.mimicLicence"),
+        concat_speech::omnivoice::MODEL_ID => t("speech.omniLicence"),
         _ => String::new(),
     }
 }
@@ -134,6 +135,7 @@ pub fn model_name(model: &str) -> Option<String> {
     match model {
         concat_speech::vits::PIPER_ID => Some(t("speech.piperName")),
         concat_speech::vits::MIMIC_ID => Some(t("speech.mimicName")),
+        concat_speech::omnivoice::MODEL_ID => Some(t("speech.omniName")),
         _ => None,
     }
 }
@@ -876,7 +878,7 @@ impl SpeechPane {
     /// speakers.
     fn sample_voice(&self) -> Option<i32> {
         match self.family {
-            Family::System | Family::Vits => None,
+            Family::System | Family::Vits | Family::Omni => None,
             Family::Chatterbox => Some(CHATTERBOX_CLONE),
         }
     }
@@ -944,7 +946,7 @@ impl SpeechPane {
         let default = match self.family {
             Family::System => Some(DEFAULT_SYSTEM_VOICE),
             Family::Chatterbox => Some(DEFAULT_CHATTERBOX_VOICE),
-            Family::Vits => None,
+            Family::Vits | Family::Omni => None,
         };
         wanted
             .and_then(|id| offered.iter().position(|voice| voice.id == id))
@@ -1049,6 +1051,7 @@ impl SpeechPane {
                 Family::Chatterbox => t("speech.studioVoiceSlow"),
                 Family::Vits if model.id == concat_speech::vits::MIMIC_ID => t("speech.mimicTag"),
                 Family::Vits => t("speech.piperTag"),
+                Family::Omni => t("speech.omniTag"),
             })
             .map(SharedString::from)
             .collect()
@@ -1127,7 +1130,7 @@ impl SpeechPane {
             model: self.model as i32,
             family: match self.family {
                 Family::System => 0,
-                Family::Vits => 1,
+                Family::Vits | Family::Omni => 1,
                 Family::Chatterbox => 2,
             },
             note: licence_note(&self.model_id).into(),
@@ -1221,9 +1224,9 @@ impl SpeechPane {
                 let Some(family) = voice_family(id) else {
                     return;
                 };
-                // A Vietnamese voice is read by its own model, and no other
-                // of the family.
-                let own = vits_model_of(id);
+                // A Vietnamese or Mongolian voice is read by its own model,
+                // and no other of the family.
+                let own = own_model_of(id);
                 if self.family != family || own.is_some_and(|model| model != self.model_id) {
                     match models.iter().position(|model| match own {
                         Some(own) => model.id == own,
@@ -1444,6 +1447,7 @@ fn voice_label(name: &str) -> (String, String) {
     let accent = match prefix.chars().next() {
         Some('a') => t("speech.american"),
         Some('v') => t("speech.vietnamese"),
+        Some('m') => t("speech.mongolian"),
         Some('b') => t("speech.british"),
         Some('e') => t("speech.spanish"),
         Some('f') => t("speech.french"),

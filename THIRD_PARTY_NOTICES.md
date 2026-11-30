@@ -249,6 +249,40 @@ under "ONNX Runtime" below. GPL-3.0-or-later and AGPL-3.0-or-later combine under
 app as a whole stays AGPL-3.0-or-later, and its source is the corresponding
 source. The Windows builds, an Intel Mac's and the phones contain none of it.
 
+### Mongolian voices: OmniVoice (PAO)
+
+On Apple-silicon Macs and Linux, PAO reads Mongolian with OmniVoice
+(https://github.com/k2-fsa/OmniVoice, https://huggingface.co/k2-fsa/OmniVoice),
+by Han Zhu, Lingxuan Ye, Wei Kang, Zengwei Yao, Liyong Guo, Fangjun Kuang,
+Zhifeng Han, Weiji Zhuang, Long Lin and Daniel Povey ("OmniVoice: Towards
+Omnilingual Zero-Shot Text-to-Speech with Diffusion Language Models",
+arXiv:2604.00688, 2026). Its code is Apache-2.0; its pretrained weights are
+licensed **CC BY-NC 4.0** (https://creativecommons.org/licenses/by-nc/4.0/),
+as its authors state (https://github.com/k2-fsa/OmniVoice/issues/258): no use
+that sells or earns. The app says so beside the voices: they are for videos
+that sell nothing. Its backbone is built on Qwen3-0.6B (Alibaba Cloud,
+Apache-2.0), whose tokenizer the voices read text with.
+
+The model folder (`omnivoice-int8`) is an export made for PAO
+(`scripts/omnivoice/`): the weights converted to ONNX and quantised to int8,
+and the codec's decoder converted to ONNX. It is not bundled and not
+published; it is copied onto a machine by hand. The two ready-made voices,
+Saran and Bat, are sentences OmniVoice spoke in voices it designed itself.
+
+The audio codec is Boson AI's Higgs Audio v2 tokenizer
+(https://huggingface.co/bosonai/higgs-audio-v2-tokenizer), under the Boson
+Higgs Audio 2 Community License, whose text is in the model folder
+(`LICENSE-higgs-audio-v2.txt`). As it requires: Built with Higgs Materials
+licensed from Boson AI USA, Inc., Copyright Boson AI USA, Inc., All Rights
+Reserved and Meta Llama 3 licensed under the Meta Llama 3 Community License,
+Copyright Meta Platforms, Inc., All Rights Reserved. Meta Llama 3 is licensed
+under the Meta Llama 3 Community License, Copyright © Meta Platforms, Inc.
+All Rights Reserved.
+
+The voices run on the ONNX Runtime the rest of the app does, described under
+"ONNX Runtime" below, with the `tokenizers` crate (Apache-2.0) reading the
+text.
+
 ## Bungee, Eigen and PFFFT
 
 A clip played at another speed with its pitch kept is stretched by

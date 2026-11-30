@@ -2010,6 +2010,7 @@ impl Api {
             concat_speech::tts::Family::Chatterbox => "chatterbox".to_owned(),
             concat_speech::tts::Family::System => "system".to_owned(),
             concat_speech::tts::Family::Vits => "vits".to_owned(),
+            concat_speech::tts::Family::Omni => "omni".to_owned(),
         };
         Ok(ModelsInfo {
             transcribers: heard
@@ -2350,10 +2351,10 @@ impl Api {
             .collect();
         let model = match (model, voice) {
             (Some(model), _) => model,
-            (None, Some(voice)) => tts::vits_model_of(voice)
+            (None, Some(voice)) => tts::own_model_of(voice)
                 .ok_or_else(|| {
                     ApiError::invalid(format!(
-                        "voice {voice} is not a Vietnamese voice, and a reading that names no model is read in one: name the model that reads with it as well - models.list names them"
+                        "voice {voice} is not a voice of one model's own (a Vietnamese or a Mongolian one), and a reading that names no model is read in one: name the model that reads with it as well - models.list names them"
                     ))
                 })?
                 .to_owned(),
@@ -2377,7 +2378,7 @@ impl Api {
         let reads_with = |id: i32| {
             tts::voice_family(id) == Some(family)
                 && !tts::is_clone(id)
-                && tts::vits_model_of(id).is_none_or(|own| own == model)
+                && tts::own_model_of(id).is_none_or(|own| own == model)
         };
         let voice = match voice {
             Some(voice) if reads_with(voice) => voice,
@@ -3983,6 +3984,15 @@ mod tests {
             model: Some((*model).to_owned()),
             avatar: None,
         });
+        let mongolian = concat_speech::omnivoice::PRESETS
+            .iter()
+            .map(|preset| VoiceInfo {
+                id: preset.voice,
+                name: preset.name.to_owned(),
+                family: Family::Omni,
+                model: Some(concat_speech::omnivoice::MODEL_ID.to_owned()),
+                avatar: None,
+            });
         TtsStatus {
             models_dir: String::new(),
             models: vec![
@@ -3997,8 +4007,13 @@ mod tests {
                     Family::Vits,
                     "Vietnamese · Mimic 3",
                 ),
+                model(
+                    concat_speech::omnivoice::MODEL_ID,
+                    Family::Omni,
+                    "Mongolian · OmniVoice",
+                ),
             ],
-            voices: studio.chain(vietnamese).collect(),
+            voices: studio.chain(vietnamese).chain(mongolian).collect(),
         }
     }
 
@@ -5882,7 +5897,7 @@ mod tests {
         assert!(
             refused
                 .message
-                .contains("voice 2000 is not a Vietnamese voice"),
+                .contains("voice 2000 is not a voice of one model's own"),
             "{refused}"
         );
 
@@ -5904,6 +5919,27 @@ mod tests {
             .expect("Mimic 3 is not downloaded");
         assert_eq!(refused.code, ErrorCode::Failed, "{refused}");
         assert!(refused.message.contains(MIMIC_ID), "{refused}");
+
+        // A Mongolian voice named alone is read by OmniVoice, paced; never
+        // by a Vietnamese model, nor while OmniVoice is not on disk.
+        let omni = concat_speech::omnivoice::MODEL_ID;
+        let with_omni = speech_status(&[STUDIO, PIPER_ID, omni]);
+        let reading = Api::reading_from(&with_omni, None, Some(3201), 1.0)
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!((reading.model.as_str(), reading.voice), (omni, 3201));
+        assert!(reading.paced, "OmniVoice keeps the pace");
+        let refused = Api::reading_from(&with_omni, Some(PIPER_ID.to_owned()), Some(3200), 1.0)
+            .err()
+            .expect("Piper does not read with Saran");
+        assert_eq!(refused.code, ErrorCode::Invalid, "{refused}");
+        let refused = Api::reading_from(&speech_status(&[STUDIO, PIPER_ID]), None, Some(3200), 1.0)
+            .err()
+            .expect("OmniVoice is not on disk");
+        assert!(refused.message.contains(omni), "{refused}");
+        // Nothing named, a Vietnamese voice still reads.
+        let reading = Api::reading_from(&with_omni, None, None, 1.0)
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(reading.model, PIPER_ID);
     }
 
     /// A model named is read with whatever its language, in its own voice

@@ -54,6 +54,9 @@ pub enum Family {
     /// A Vietnamese VITS network, Piper's or Mimic 3's, read through
     /// sherpa-onnx: each model has one voice of its own.
     Vits,
+    /// OmniVoice, through ONNX Runtime: Mongolian in two ready-made voices
+    /// of its own ([`crate::omnivoice`]).
+    Omni,
 }
 
 /// The phone's voice, as a model id: there is nothing to download, and the
@@ -66,6 +69,8 @@ pub fn family_of(id: &str) -> Family {
         Family::System
     } else if crate::vits::model(id).is_some() {
         Family::Vits
+    } else if id == crate::omnivoice::MODEL_ID {
+        Family::Omni
     } else {
         Family::Chatterbox
     }
@@ -136,6 +141,13 @@ const KNOWN_MODELS: &[KnownModel] = &[
         blurb: "CC BY 4.0: fine for videos that sell, crediting the VAIS-1000 corpus.",
         approx_bytes: crate::vits::MODELS[1].bytes,
     },
+    #[cfg(feature = "omnivoice")]
+    KnownModel {
+        id: crate::omnivoice::MODEL_ID,
+        label: "Mongolian · OmniVoice",
+        blurb: "Reads Mongolian close to a person, in a woman's or a man's voice. CC BY-NC: for videos that sell nothing.",
+        approx_bytes: crate::omnivoice::BUNDLE_BYTES,
+    },
 ];
 
 /// Chatterbox's voices. The model has no speakers of its own: its stock
@@ -176,6 +188,22 @@ pub fn vits_model_of(voice: i32) -> Option<&'static str> {
         .iter()
         .find(|(id, _, _)| *id == voice)
         .map(|(_, _, model)| *model)
+}
+
+/// The one model a voice of a model's own reads with - a Vietnamese
+/// voice's, an OmniVoice voice's - and `None` for a voice every model of
+/// its family reads with.
+pub fn own_model_of(voice: i32) -> Option<&'static str> {
+    vits_model_of(voice)
+        .or_else(|| crate::omnivoice::preset(voice).map(|_| crate::omnivoice::MODEL_ID))
+}
+
+/// Whether this build offers a Mongolian voice: OmniVoice's, on
+/// Apple-silicon Macs and Linux.
+pub fn offers_mongolian() -> bool {
+    KNOWN_MODELS
+        .iter()
+        .any(|model| family_of(model.id) == Family::Omni)
 }
 
 /// Whether this build offers a Vietnamese voice to download: Piper's and
@@ -263,6 +291,8 @@ pub fn voice_family(voice: i32) -> Option<Family> {
         Some(Family::System)
     } else if vits_model_of(voice).is_some() {
         Some(Family::Vits)
+    } else if crate::omnivoice::preset(voice).is_some() {
+        Some(Family::Omni)
     } else {
         None
     }
@@ -286,6 +316,7 @@ fn voice_name(voice: i32) -> Option<&'static str> {
                 .find(|(id, _, _)| *id == voice)
                 .map(|(_, name, _)| *name)
         })
+        .or_else(|| crate::omnivoice::preset(voice).map(|preset| preset.name))
 }
 
 fn known(id: &str) -> Option<&'static KnownModel> {
@@ -313,6 +344,7 @@ fn model_downloaded(dirs: &AppDirs, id: &str) -> bool {
     match family_of(id) {
         Family::System => system_voice().is_some(),
         Family::Vits => model_dir(dirs, id).is_ok_and(|dir| crate::vits::installed(&dir, id)),
+        Family::Omni => model_dir(dirs, id).is_ok_and(|dir| crate::omnivoice::installed(&dir)),
         #[cfg(feature = "chatterbox")]
         Family::Chatterbox => {
             model_dir(dirs, id).is_ok_and(|dir| crate::chatterbox::installed(&dir))
@@ -430,16 +462,24 @@ pub struct SpeakResult {
 
 /// A loaded engine: Chatterbox, or a Vietnamese voice. With neither in the
 /// build there is nothing to load, and no value of it.
-#[cfg_attr(not(any(feature = "chatterbox", feature = "vits")), allow(dead_code))]
+#[cfg_attr(
+    not(any(feature = "chatterbox", feature = "vits", feature = "omnivoice")),
+    allow(dead_code)
+)]
 enum Loaded {
     #[cfg(feature = "chatterbox")]
     Chatterbox(Box<crate::chatterbox::Engine>),
     #[cfg(feature = "vits")]
     Vits(Box<crate::vits::Engine>),
+    #[cfg(feature = "omnivoice")]
+    Omni(Box<crate::omnivoice::Engine>),
 }
 
 /// The engine loaded for the last read, and which model it is.
-#[cfg_attr(not(any(feature = "chatterbox", feature = "vits")), allow(dead_code))]
+#[cfg_attr(
+    not(any(feature = "chatterbox", feature = "vits", feature = "omnivoice")),
+    allow(dead_code)
+)]
 struct CachedEngine {
     model_id: String,
     tts: Loaded,
@@ -575,6 +615,18 @@ impl Speech {
                             avatar: None,
                         }),
                 )
+                .chain(
+                    crate::omnivoice::PRESETS
+                        .iter()
+                        .filter(|_| known(crate::omnivoice::MODEL_ID).is_some())
+                        .map(|preset| VoiceInfo {
+                            id: preset.voice,
+                            name: preset.name.to_owned(),
+                            family: Family::Omni,
+                            model: Some(crate::omnivoice::MODEL_ID.to_owned()),
+                            avatar: None,
+                        }),
+                )
                 .collect(),
         })
     }
@@ -642,6 +694,7 @@ impl Speech {
                 let _ = (destination, cancel, &mut progress);
                 Err("The Vietnamese voices are not part of this build".into())
             }
+            Family::Omni => crate::omnivoice::download(&destination),
         }
     }
 
@@ -745,10 +798,12 @@ impl Speech {
                 .unwrap_or_default()
         );
         match voice_family(request.voice) {
-            // A Vietnamese voice is its own model's alone.
-            Some(Family::Vits)
-                if family == Family::Vits
-                    && vits_model_of(request.voice) != Some(request.model_id.as_str()) =>
+            // A Vietnamese voice, or an OmniVoice one, is its own model's
+            // alone.
+            Some(owner)
+                if owner == family
+                    && own_model_of(request.voice)
+                        .is_some_and(|own| own != request.model_id.as_str()) =>
             {
                 return Err(format!(
                     "voice {} does not belong to {}",
@@ -803,6 +858,10 @@ impl Speech {
 
         if family == Family::Vits {
             return self.read_vits(request, &dir, speed, &file, cancel, progress, started);
+        }
+
+        if family == Family::Omni {
+            return self.read_omni(request, &dir, speed, &file, cancel, progress, started);
         }
 
         if family == Family::System {
@@ -987,6 +1046,100 @@ impl Speech {
         Err("The Vietnamese voices are not part of this build".into())
     }
 
+    /// Reads `request` with an OmniVoice voice into `file`: the model
+    /// loaded unless it still is, the text read a piece at a time, and the
+    /// samples written as one WAV.
+    #[cfg(feature = "omnivoice")]
+    #[allow(clippy::too_many_arguments)]
+    fn read_omni(
+        &self,
+        request: &SpeakRequest,
+        dir: &Path,
+        speed: f32,
+        file: &Path,
+        cancel: Arc<std::sync::atomic::AtomicBool>,
+        mut progress: impl FnMut(JobStage) + Send + 'static,
+        started: std::time::Instant,
+    ) -> Result<SpeakResult, Halt> {
+        let preset = crate::omnivoice::preset(request.voice)
+            .ok_or_else(|| format!("voice {} is not an OmniVoice voice", request.voice))?;
+        let text = request.text.trim();
+        let mut engine = self
+            .engine
+            .lock()
+            .map_err(|_| "speech state poisoned".to_owned())?;
+        let stale = engine
+            .as_ref()
+            .is_none_or(|cached| cached.model_id != request.model_id);
+        if stale {
+            // Load before overwriting: a failed load keeps the old engine.
+            progress(JobStage::Loading);
+            let loading = std::time::Instant::now();
+            log::info!("tts: loading {} from {}", request.model_id, dir.display());
+            let tts = Box::new(crate::omnivoice::Engine::load(dir)?);
+            log::info!(
+                "tts: {} loaded in {:.1}s",
+                request.model_id,
+                loading.elapsed().as_secs_f32()
+            );
+            *engine = Some(CachedEngine {
+                model_id: request.model_id.clone(),
+                tts: Loaded::Omni(tts),
+            });
+        }
+        let Some(CachedEngine {
+            tts: Loaded::Omni(omni),
+            ..
+        }) = engine.as_ref()
+        else {
+            return Err("the Mongolian voice did not stay loaded".into());
+        };
+        progress(JobStage::Working {
+            done: 0.0,
+            next: OMNI_STEP,
+        });
+        let samples = omni
+            .speak(text, preset, speed, &cancel, &mut |done| {
+                progress(JobStage::Working {
+                    done,
+                    next: (done + OMNI_STEP).min(1.0),
+                });
+            })
+            .map_err(Halt::from)?;
+        if samples.is_empty() {
+            return Err("the engine produced no audio for this text".into());
+        }
+        let rate = crate::omnivoice::SAMPLE_RATE;
+        std::fs::write(file, wav_bytes(&samples, rate))
+            .map_err(|error| format!("could not write {}: {error}", file.display()))?;
+        let duration = samples.len() as f64 / f64::from(rate);
+        log::info!(
+            "tts: wrote {} ({duration:.2}s at {rate} Hz) in {:.1}s",
+            file.display(),
+            started.elapsed().as_secs_f32()
+        );
+        Ok(SpeakResult {
+            path: file.to_string_lossy().into_owned(),
+            duration,
+        })
+    }
+
+    /// Without OmniVoice in the build, there is no Mongolian voice.
+    #[cfg(not(feature = "omnivoice"))]
+    #[allow(clippy::too_many_arguments)]
+    fn read_omni(
+        &self,
+        _request: &SpeakRequest,
+        _dir: &Path,
+        _speed: f32,
+        _file: &Path,
+        _cancel: Arc<std::sync::atomic::AtomicBool>,
+        _progress: impl FnMut(JobStage) + Send + 'static,
+        _started: std::time::Instant,
+    ) -> Result<SpeakResult, Halt> {
+        Err("The Mongolian voice is not part of this build".into())
+    }
+
     /// Asks the running synthesis to stop.
     pub fn cancel(&self) {
         self.gate.cancel();
@@ -1061,6 +1214,11 @@ fn recordings_dir(dirs: &AppDirs) -> Result<PathBuf, String> {
 /// reports every few tokens, so a short way.
 #[cfg(feature = "chatterbox")]
 const CHATTERBOX_STEP: f32 = 0.02;
+
+/// How far one step of an OmniVoice read goes, as a share of a short
+/// line: sixteen steps.
+#[cfg(feature = "omnivoice")]
+const OMNI_STEP: f32 = 1.0 / 16.0;
 
 /// `text` in pieces of at most `limit` characters, each ending at a
 /// sentence where one fits and at a space where none does, so the phone's
