@@ -5,23 +5,30 @@
 # Builds PAO for this Mac and puts PAO.app together: the shipping binary
 # (`--profile app`), the PAO icon, and an Info.plist that names it PAO.
 #
-# For the Mac it is built on. Unlike the release workflow's bundle
-# (.github/workflows/build-app.yml, "Bundle (macOS)"), the FFmpeg dylibs
-# are not copied in: the app loads Homebrew's, so another Mac needs
-# Homebrew's FFmpeg too. The bundle is signed ad hoc, as a fork's build is.
+# By default for the Mac it is built on: the FFmpeg dylibs are not copied
+# in, so the app loads Homebrew's. With --portable, every non-system dylib
+# it loads (FFmpeg and what FFmpeg loads) is copied into
+# Contents/Frameworks and re-pointed there by dylibbundler
+# (`brew install dylibbundler`), as the release workflow's bundle does
+# (.github/workflows/build-app.yml, "Bundle (macOS)"): that app runs on
+# another Apple silicon Mac with no Homebrew. The bundle is signed ad hoc,
+# as a fork's build is.
 #
 #   scripts/bundle-pao-macos.sh            # build, then bundle into dist/PAO.app
 #   scripts/bundle-pao-macos.sh --no-build # bundle the binary already built
+#   scripts/bundle-pao-macos.sh --portable # carry FFmpeg inside, for another Mac
 #   scripts/bundle-pao-macos.sh --install  # also copy it to /Applications
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 build=1
 install=0
+portable=0
 for arg in "$@"; do
     case "$arg" in
         --no-build) build=0 ;;
         --install) install=1 ;;
+        --portable) portable=1 ;;
         *) echo "unknown option: $arg" >&2; exit 2 ;;
     esac
 done
@@ -87,6 +94,24 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
+if [ "$portable" = 1 ]; then
+    command -v dylibbundler >/dev/null || {
+        echo "--portable needs dylibbundler: brew install dylibbundler" >&2
+        exit 1
+    }
+    mkdir -p "$app/Contents/Frameworks"
+    dylibbundler -od -b \
+        -x "$app/Contents/MacOS/PAO" \
+        -d "$app/Contents/Frameworks" \
+        -p @executable_path/../Frameworks
+    # Nothing outside the bundle may remain: a load path into Homebrew
+    # breaks on a Mac without it.
+    if otool -L "$app/Contents/MacOS/PAO" "$app"/Contents/Frameworks/*.dylib \
+        | grep -E '/opt/homebrew|/usr/local'; then
+        echo "the app still loads libraries from outside the bundle" >&2
+        exit 1
+    fi
+fi
 codesign --force --deep --sign - "$app"
 echo "bundled $app (PAO $version)"
 
