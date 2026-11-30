@@ -287,6 +287,7 @@ impl AssistantPane {
                 if starting || self.phase == Phase::Idle {
                     self.begin(studio);
                 }
+                self.ask_account_once(studio);
                 focus_soon();
             }
             AssistantMsg::Shown => {
@@ -294,6 +295,7 @@ impl AssistantPane {
                     self.open = true;
                     self.begin(studio);
                 }
+                self.ask_account_once(studio);
             }
             AssistantMsg::Hidden => {
                 // Closed, the conversation is over: opened again, it is a
@@ -597,6 +599,15 @@ impl AssistantPane {
         }
     }
 
+    /// The pane's account line, asked for the first time the pane is on
+    /// screen; after that it changes only by a sign-in or out, or Settings
+    /// asking again.
+    fn ask_account_once(&mut self, studio: &mut Studio) {
+        if self.account == Account::Unknown {
+            self.check_account(studio);
+        }
+    }
+
     /// Asks Claude Code, off the event loop, who it is signed in as - unless
     /// an ask, a sign-in or a sign-out is under way.
     fn check_account(&mut self, studio: &mut Studio) {
@@ -699,7 +710,8 @@ impl AssistantPane {
         }
     }
 
-    /// The account's rows on Settings, as they are drawn.
+    /// The account's rows on Settings and the pane's account line, as
+    /// they are drawn.
     pub fn account_data(&self) -> AssistantAccount {
         let (state, line, page) = match &self.account {
             Account::Unknown | Account::Checking => (0, t("settings.claudeChecking"), ""),

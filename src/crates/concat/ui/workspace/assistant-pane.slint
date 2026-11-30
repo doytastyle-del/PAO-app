@@ -13,7 +13,7 @@ import { I18n } from "../i18n.slint";
 import { Theme } from "../theme/theme.slint";
 import { Glyph, Icon } from "../icons.slint";
 import { Focus } from "../util.slint";
-import { Button } from "../primitives/modal.slint";
+import { Button, Field } from "../primitives/modal.slint";
 import { ThinScrollbar } from "../primitives/scrollbar.slint";
 import { ResizeBox } from "../primitives/resize-box.slint";
 import { Tip } from "../primitives/tooltip.slint";
@@ -309,6 +309,9 @@ export component AssistantPane inherits Pane {
         }
     }
 
+    /// A code the sign-in page showed, being pasted into the account line.
+    property <string> sign-in-code;
+
     property <int> sent: Assistant.data.sent;
     changed sent => {
         input.text = "";
@@ -399,6 +402,80 @@ export component AssistantPane inherits Pane {
             color: Theme.warn;
             font-size: Theme.fs-sm;
             wrap: word-wrap;
+        }
+
+        // The Claude account it runs on, with signing in and out at hand:
+        // the same account, and the same callbacks, as Settings ›
+        // Automation's rows, so neither needs the other open.
+        HorizontalLayout {
+            spacing: 6px;
+
+            Text {
+                horizontal-stretch: 1;
+                text: Assistant.account.line;
+                color: Assistant.account.state == 5 ? Theme.danger : Theme.fg-muted;
+                font-size: Theme.fs-sm;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
+            if Assistant.account.state == 1: VerticalLayout {
+                alignment: center;
+                Button {
+                    ghost: true;
+                    label: I18n.t("settings.claudeSignOut");
+                    clicked => { Assistant.sign-out(); }
+                }
+            }
+            if Assistant.account.state == 2 || Assistant.account.state == 5: VerticalLayout {
+                alignment: center;
+                Button {
+                    primary: true;
+                    label: I18n.t("settings.claudeSignIn");
+                    clicked => { Assistant.sign-in(); }
+                }
+            }
+            if Assistant.account.state == 3: VerticalLayout {
+                alignment: center;
+                Button {
+                    ghost: true;
+                    label: I18n.t("common.cancel");
+                    clicked => {
+                        root.sign-in-code = "";
+                        Assistant.sign-in-cancel();
+                    }
+                }
+            }
+        }
+
+        // Signing in happens in the browser: the page again for one that
+        // did not open, and a code for a page that shows one instead of
+        // coming back by itself.
+        if Assistant.account.state == 3 && Assistant.account.page != "": HorizontalLayout {
+            alignment: start;
+            Button {
+                ghost: true;
+                label: I18n.t("settings.claudeOpenPage");
+                clicked => { Assistant.sign-in-open-page(); }
+            }
+        }
+        if Assistant.account.state == 3: HorizontalLayout {
+            spacing: 6px;
+
+            Field {
+                horizontal-stretch: 1;
+                value: root.sign-in-code;
+                placeholder: I18n.t("settings.claudeCodePlaceholder");
+                technical: true;
+                edited(text) => { root.sign-in-code = text; }
+            }
+            Button {
+                label: I18n.t("settings.claudeSendCode");
+                enabled: root.sign-in-code != "";
+                clicked => {
+                    Assistant.sign-in-code(root.sign-in-code);
+                    root.sign-in-code = "";
+                }
+            }
         }
     }
 
