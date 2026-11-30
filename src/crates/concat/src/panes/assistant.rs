@@ -1411,6 +1411,15 @@ pub fn system_prompt(project: &str, exports: &Path, language: &str) -> String {
     } else {
         ""
     };
+    // Orpheus, where this build has it (the folder may still be missing:
+    // the tools then say so).
+    let orpheus = if concat_speech::tts::offers_orpheus() {
+        " The clearest Mongolian voice is model \"orpheus-mn-q8\" with voice 3400 (Bataa, a \
+         man); its author licenses it Apache-2.0 but trained it on speech made with \
+         ElevenLabs, so say once to check before using it to sell."
+    } else {
+        ""
+    };
     // Only once the person has given Chimege's token.
     let chimege = if concat_speech::chimege::has_token() {
         " For a Mongolian video that sells, pass model \"chimege-mn\" and voice 3300: \
@@ -1422,7 +1431,7 @@ pub fn system_prompt(project: &str, exports: &Path, language: &str) -> String {
         format!(
             "You can voice titles and scripts in Vietnamese: titles_read_aloud reads titles or \
              captions aloud where they stand, and voiceover_add reads a script at a time on the \
-             timeline.{mongolian}{chimege}\n\
+             timeline.{mongolian}{orpheus}{chimege}\n\
              \n"
         )
     } else {

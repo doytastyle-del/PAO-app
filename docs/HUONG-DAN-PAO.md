@@ -52,6 +52,7 @@ Hiệu ứng chữ còn nằm trong mục **Hiệu ứng › Chữ**: *Tô sáng
 - **Cài đặt:** mô hình nặng khoảng 700 MB và chưa có chỗ để tải về. Chép thư mục `omnivoice-int8` từ máy đã có (hoặc từ `mo-hinh/tts-models` trong thư mục bàn giao) vào thư mục `tts-models` trong thư mục dữ liệu của PAO. Cài đặt › Lời đọc sẽ hiện "Tiếng Mông Cổ · OmniVoice" là đã sẵn sàng.
 - **Dùng:** chọn mô hình Tiếng Mông Cổ trong bảng Đọc thành giọng, hoặc nhờ trợ lý "đọc kịch bản này bằng giọng Mông Cổ".
 - **Chữ số:** viết số thành chữ tiếng Mông Cổ thì đọc chuẩn hơn.
+- **Giọng rõ nhất: Orpheus (Bataa, giọng nam).** Chạy trên máy bằng llama.cpp đi kèm PAO.app, đọc rõ nhất trong các giọng đã thử (máy nghe chỉ sai khoảng 6% ký tự). Một đoạn 17 giây đọc mất khoảng 40 giây. Mô hình nặng khoảng 3,6 GB, cài bằng cách chép thư mục `orpheus-mn-q8` vào `tts-models` như OmniVoice. Tác giả ghi giấy phép Apache-2.0, nhưng mô hình được dạy bằng giọng ElevenLabs tổng hợp, nên kiểm tra kỹ trước khi dùng cho video bán hàng. Cần macOS 13.3 trở lên.
 - **Giọng Mông Cổ để bán hàng: Chimege (qua mạng).** Chimege là công ty AI ở Ulaanbaatar. Tạo tài khoản ở console.chimege.com (có dùng thử miễn phí), lấy token, dán vào Cài đặt › Lời đọc › Token Chimege. Sau đó chọn "Tiếng Mông Cổ · Chimege (qua mạng)" trong bảng Đọc thành giọng, hoặc nhờ trợ lý đọc bằng Chimege. Cần mạng; chữ cần đọc được gửi tới Chimege; điều khoản và giá của Chimege quyết định việc dùng âm thanh.
 
 ## Âm thanh

@@ -30,7 +30,9 @@ pub mod chatterbox;
 pub mod chimege;
 #[cfg(feature = "isolate")]
 pub mod isolate;
+pub mod mn_text;
 pub mod omnivoice;
+pub mod orpheus;
 pub mod silence;
 pub mod transcribe;
 pub mod tts;

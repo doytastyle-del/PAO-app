@@ -283,6 +283,34 @@ The voices run on the ONNX Runtime the rest of the app does, described under
 "ONNX Runtime" below, with the `tokenizers` crate (Apache-2.0) reading the
 text.
 
+### Mongolian voice: Orpheus (PAO)
+
+On Apple-silicon Macs and Linux, PAO reads Mongolian in a man's voice,
+Bataa, with Dorjzodovsuren's MongolianTTS v6
+(https://huggingface.co/Dorjzodovsuren/MongolianTTS_elevenlabs_v6,
+https://github.com/dorjzodovsuren/MongolianTTS), which its author licenses
+Apache-2.0. Its model card says it was trained on synthetic speech only,
+made to match ElevenLabs' Mongolian; the app says beside it to check
+before using it to sell. It is a fine-tune of Orpheus TTS by Canopy Labs
+(https://github.com/canopyai/Orpheus-TTS, Apache-2.0), itself built on
+Meta's Llama 3.2 3B.
+
+**Built with Llama.** Llama 3.2 is licensed under the Llama 3.2 Community
+License, Copyright © Meta Platforms, Inc. All Rights Reserved; its text and
+the acceptable use policy are in the model folder (`LICENSE-llama-3.2.txt`,
+`USE_POLICY-llama-3.2.md`).
+
+The model folder (`orpheus-mn-q8`) is PAO's conversion (`scripts/orpheus/`):
+the model in GGUF at Q8_0, its tokenizer, and the decoder of SNAC 24 kHz by
+Hubert Siuzdak (https://github.com/hubertsiuzdak/snac, MIT) in ONNX. It is
+not bundled and not published; it is copied onto a machine by hand.
+
+The model runs in `llama-server` from llama.cpp
+(https://github.com/ggml-org/llama.cpp, MIT, Copyright (c) 2023-2026 The
+ggml authors), built statically by `scripts/build-llama-server.sh` at a
+pinned commit and carried in PAO.app beside the binary; PAO starts it on a
+loopback port for the voice and stops it after.
+
 ## Bungee, Eigen and PFFFT
 
 A clip played at another speed with its pitch kept is stretched by

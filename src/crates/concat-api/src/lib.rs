@@ -2012,6 +2012,7 @@ impl Api {
             concat_speech::tts::Family::Vits => "vits".to_owned(),
             concat_speech::tts::Family::Omni => "omni".to_owned(),
             concat_speech::tts::Family::Chimege => "chimege".to_owned(),
+            concat_speech::tts::Family::Orpheus => "orpheus".to_owned(),
         };
         Ok(ModelsInfo {
             transcribers: heard
@@ -2399,7 +2400,8 @@ impl Api {
             model,
             voice,
             pace,
-            paced: family != Family::Chatterbox,
+            // Chatterbox and Orpheus read at their own pace.
+            paced: !matches!(family, Family::Chatterbox | Family::Orpheus),
         })
     }
 

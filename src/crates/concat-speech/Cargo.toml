@@ -94,6 +94,10 @@ vits = ["dep:sherpa-onnx", "dep:tar", "dep:bzip2", "dep:ort"]
 # decoder run on ONNX Runtime and its text read by Qwen's tokenizer. See
 # omnivoice.rs.
 omnivoice = ["dep:ort", "dep:tokenizers", "dep:concat-vision"]
+# Orpheus Mongolian: a 3B language model run by llama-server (a separate
+# program, spoken to over loopback HTTP), SNAC's decoder on ONNX Runtime,
+# its text read by the Llama tokenizer. See orpheus.rs.
+orpheus = ["dep:ort", "dep:tokenizers", "dep:concat-vision"]
 
 [lints]
 workspace = true

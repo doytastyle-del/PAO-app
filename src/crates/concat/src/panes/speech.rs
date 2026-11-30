@@ -115,6 +115,7 @@ fn reading_pace(family: Family) -> f32 {
         Family::Vits => 0.15,
         Family::Omni => 1.5,
         Family::Chimege => 0.3,
+        Family::Orpheus => 2.4,
     }
 }
 
@@ -127,6 +128,7 @@ pub fn licence_note(model: &str) -> String {
         concat_speech::vits::MIMIC_ID => t("speech.mimicLicence"),
         concat_speech::omnivoice::MODEL_ID => t("speech.omniLicence"),
         concat_speech::chimege::MODEL_ID => t("speech.chimegeLicence"),
+        concat_speech::orpheus::MODEL_ID => t("speech.orpheusLicence"),
         _ => String::new(),
     }
 }
@@ -139,6 +141,7 @@ pub fn model_name(model: &str) -> Option<String> {
         concat_speech::vits::MIMIC_ID => Some(t("speech.mimicName")),
         concat_speech::omnivoice::MODEL_ID => Some(t("speech.omniName")),
         concat_speech::chimege::MODEL_ID => Some(t("speech.chimegeName")),
+        concat_speech::orpheus::MODEL_ID => Some(t("speech.orpheusName")),
         _ => None,
     }
 }
@@ -881,7 +884,9 @@ impl SpeechPane {
     /// speakers.
     fn sample_voice(&self) -> Option<i32> {
         match self.family {
-            Family::System | Family::Vits | Family::Omni | Family::Chimege => None,
+            Family::System | Family::Vits | Family::Omni | Family::Chimege | Family::Orpheus => {
+                None
+            }
             Family::Chatterbox => Some(CHATTERBOX_CLONE),
         }
     }
@@ -949,7 +954,7 @@ impl SpeechPane {
         let default = match self.family {
             Family::System => Some(DEFAULT_SYSTEM_VOICE),
             Family::Chatterbox => Some(DEFAULT_CHATTERBOX_VOICE),
-            Family::Vits | Family::Omni | Family::Chimege => None,
+            Family::Vits | Family::Omni | Family::Chimege | Family::Orpheus => None,
         };
         wanted
             .and_then(|id| offered.iter().position(|voice| voice.id == id))
@@ -1056,6 +1061,7 @@ impl SpeechPane {
                 Family::Vits => t("speech.piperTag"),
                 Family::Omni => t("speech.omniTag"),
                 Family::Chimege => t("speech.chimegeTag"),
+                Family::Orpheus => t("speech.orpheusTag"),
             })
             .map(SharedString::from)
             .collect()
@@ -1134,7 +1140,7 @@ impl SpeechPane {
             model: self.model as i32,
             family: match self.family {
                 Family::System => 0,
-                Family::Vits | Family::Omni | Family::Chimege => 1,
+                Family::Vits | Family::Omni | Family::Chimege | Family::Orpheus => 1,
                 Family::Chatterbox => 2,
             },
             note: licence_note(&self.model_id).into(),

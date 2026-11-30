@@ -94,7 +94,7 @@ libc = "0.2"
 # phones carry no such voice. See concat-speech's vits.rs. OmniVoice's
 # Mongolian voices ride with them: tried on Apple silicon alone.
 [target.'cfg(any(all(target_os = "macos", target_arch = "aarch64"), target_os = "linux"))'.dependencies]
-concat-speech = { workspace = true, features = ["vits", "omnivoice"] }
+concat-speech = { workspace = true, features = ["vits", "omnivoice", "orpheus"] }
 
 [target.'cfg(target_os = "ios")'.dependencies]
 slint = { version = "1.18", default-features = false, features = [

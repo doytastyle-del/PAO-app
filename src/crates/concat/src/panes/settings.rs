@@ -1232,6 +1232,7 @@ impl SettingsPane {
                             concat_speech::vits::MIMIC_ID => 2,
                             // Mongolian within a few points of a person.
                             concat_speech::omnivoice::MODEL_ID => 5,
+                            concat_speech::orpheus::MODEL_ID => 5,
                             id if id.contains("int8") => 4,
                             _ => 5,
                         },

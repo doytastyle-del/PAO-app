@@ -18,6 +18,9 @@
 #   scripts/bundle-pao-macos.sh --no-build # bundle the binary already built
 #   scripts/bundle-pao-macos.sh --portable # carry FFmpeg inside, for another Mac
 #   scripts/bundle-pao-macos.sh --install  # also copy it to /Applications
+#
+# With src/target/llama-server/llama-server built (scripts/build-llama-server.sh),
+# it rides along for the Orpheus Mongolian voice.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -112,6 +115,15 @@ if [ "$portable" = 1 ]; then
         exit 1
     fi
 fi
+# Orpheus's language model runs in llama-server, built by
+# scripts/build-llama-server.sh: carried beside the binary when it is there.
+llama_server="$root/src/target/llama-server/llama-server"
+if [ -x "$llama_server" ]; then
+    cp "$llama_server" "$app/Contents/MacOS/llama-server"
+else
+    echo "no llama-server (scripts/build-llama-server.sh): the Orpheus voice will need one installed" >&2
+fi
+
 codesign --force --deep --sign - "$app"
 echo "bundled $app (PAO $version)"
 
