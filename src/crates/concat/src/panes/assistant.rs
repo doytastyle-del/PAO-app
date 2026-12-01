@@ -1402,28 +1402,13 @@ pub fn system_prompt(project: &str, exports: &Path, language: &str) -> String {
     // As a JSON string, quoted and escaped: a folder's name can hold a
     // quote, a newline or words that read as an instruction.
     let project = serde_json::to_string(project).unwrap_or_default();
-    // Only where this build has a Vietnamese voice to offer: Apple-silicon
-    // Macs and Linux. The Mongolian ones ride with them.
-    let mongolian = if concat_speech::tts::offers_mongolian() {
-        " For Mongolian, pass model \"omnivoice-int8\" and voice 3200 (Saran, a woman) or \
-         3201 (Bat, a man); its licence allows no commercial use, so say once that it is \
-         for videos that sell nothing."
-    } else {
-        ""
-    };
     // Orpheus, where this build has it (the folder may still be missing:
-    // the tools then say so).
+    // the tools then say so). Only where this build has a Vietnamese voice
+    // to offer: Apple-silicon Macs and Linux; Orpheus rides with them.
     let orpheus = if concat_speech::tts::offers_orpheus() {
-        " The clearest Mongolian voice is model \"orpheus-mn-q8\" with voice 3400 (Bataa, a \
-         man); its author licenses it Apache-2.0 but trained it on speech made with \
-         ElevenLabs, so say once to check before using it to sell."
-    } else {
-        ""
-    };
-    // Only once the person has given Chimege's token.
-    let chimege = if concat_speech::chimege::has_token() {
-        " For a Mongolian video that sells, pass model \"chimege-mn\" and voice 3300: \
-         Chimege's voice, read online, whose terms allow it."
+        " For Mongolian, pass model \"orpheus-mn-q8\" and voice 3400 (Bataa, a man); its \
+         author licenses it Apache-2.0 but trained it on speech made with ElevenLabs, so \
+         say once to check before using it to sell."
     } else {
         ""
     };
@@ -1431,7 +1416,7 @@ pub fn system_prompt(project: &str, exports: &Path, language: &str) -> String {
         format!(
             "You can voice titles and scripts in Vietnamese: titles_read_aloud reads titles or \
              captions aloud where they stand, and voiceover_add reads a script at a time on the \
-             timeline.{mongolian}{orpheus}{chimege}\n\
+             timeline.{orpheus}\n\
              \n"
         )
     } else {
@@ -1807,11 +1792,11 @@ mod tests {
             prompt.contains("titles_read_aloud") && prompt.contains("voiceover_add"),
             vietnamese
         );
-        // And the Mongolian voices, by model and voice, with their licence.
+        // And the Mongolian voice, by model and voice, with its licence.
         assert_eq!(
-            prompt.contains("For Mongolian, pass model \"omnivoice-int8\"")
-                && prompt.contains("videos that sell nothing"),
-            vietnamese && concat_speech::tts::offers_mongolian()
+            prompt.contains("For Mongolian, pass model \"orpheus-mn-q8\"")
+                && prompt.contains("check before using it to sell"),
+            vietnamese && concat_speech::tts::offers_orpheus()
         );
         assert!(!prompt.contains("\n\n\n"), "no gap where it is not");
         assert!(prompt.contains("/films/Reel/exports"));

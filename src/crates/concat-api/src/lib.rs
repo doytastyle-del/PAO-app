@@ -2010,8 +2010,6 @@ impl Api {
             concat_speech::tts::Family::Chatterbox => "chatterbox".to_owned(),
             concat_speech::tts::Family::System => "system".to_owned(),
             concat_speech::tts::Family::Vits => "vits".to_owned(),
-            concat_speech::tts::Family::Omni => "omni".to_owned(),
-            concat_speech::tts::Family::Chimege => "chimege".to_owned(),
             concat_speech::tts::Family::Orpheus => "orpheus".to_owned(),
         };
         Ok(ModelsInfo {
@@ -3987,13 +3985,13 @@ mod tests {
             model: Some((*model).to_owned()),
             avatar: None,
         });
-        let mongolian = concat_speech::omnivoice::PRESETS
+        let mongolian = concat_speech::orpheus::VOICES
             .iter()
-            .map(|preset| VoiceInfo {
-                id: preset.voice,
-                name: preset.name.to_owned(),
-                family: Family::Omni,
-                model: Some(concat_speech::omnivoice::MODEL_ID.to_owned()),
+            .map(|(id, name, _)| VoiceInfo {
+                id: *id,
+                name: (*name).to_owned(),
+                family: Family::Orpheus,
+                model: Some(concat_speech::orpheus::MODEL_ID.to_owned()),
                 avatar: None,
             });
         TtsStatus {
@@ -4011,9 +4009,9 @@ mod tests {
                     "Vietnamese · Mimic 3",
                 ),
                 model(
-                    concat_speech::omnivoice::MODEL_ID,
-                    Family::Omni,
-                    "Mongolian · OmniVoice",
+                    concat_speech::orpheus::MODEL_ID,
+                    Family::Orpheus,
+                    "Mongolian · Orpheus (Bataa)",
                 ),
             ],
             voices: studio.chain(vietnamese).chain(mongolian).collect(),
@@ -5923,24 +5921,25 @@ mod tests {
         assert_eq!(refused.code, ErrorCode::Failed, "{refused}");
         assert!(refused.message.contains(MIMIC_ID), "{refused}");
 
-        // A Mongolian voice named alone is read by OmniVoice, paced; never
-        // by a Vietnamese model, nor while OmniVoice is not on disk.
-        let omni = concat_speech::omnivoice::MODEL_ID;
-        let with_omni = speech_status(&[STUDIO, PIPER_ID, omni]);
-        let reading = Api::reading_from(&with_omni, None, Some(3201), 1.0)
+        // A Mongolian voice named alone is read by Orpheus, at its own
+        // pace; never by a Vietnamese model, nor while Orpheus is not on
+        // disk.
+        let orpheus = concat_speech::orpheus::MODEL_ID;
+        let with_orpheus = speech_status(&[STUDIO, PIPER_ID, orpheus]);
+        let reading = Api::reading_from(&with_orpheus, None, Some(3400), 1.0)
             .unwrap_or_else(|error| panic!("{error}"));
-        assert_eq!((reading.model.as_str(), reading.voice), (omni, 3201));
-        assert!(reading.paced, "OmniVoice keeps the pace");
-        let refused = Api::reading_from(&with_omni, Some(PIPER_ID.to_owned()), Some(3200), 1.0)
+        assert_eq!((reading.model.as_str(), reading.voice), (orpheus, 3400));
+        assert!(!reading.paced, "Orpheus reads at its own pace");
+        let refused = Api::reading_from(&with_orpheus, Some(PIPER_ID.to_owned()), Some(3400), 1.0)
             .err()
-            .expect("Piper does not read with Saran");
+            .expect("Piper does not read with Bataa");
         assert_eq!(refused.code, ErrorCode::Invalid, "{refused}");
-        let refused = Api::reading_from(&speech_status(&[STUDIO, PIPER_ID]), None, Some(3200), 1.0)
+        let refused = Api::reading_from(&speech_status(&[STUDIO, PIPER_ID]), None, Some(3400), 1.0)
             .err()
-            .expect("OmniVoice is not on disk");
-        assert!(refused.message.contains(omni), "{refused}");
+            .expect("Orpheus is not on disk");
+        assert!(refused.message.contains(orpheus), "{refused}");
         // Nothing named, a Vietnamese voice still reads.
-        let reading = Api::reading_from(&with_omni, None, None, 1.0)
+        let reading = Api::reading_from(&with_orpheus, None, None, 1.0)
             .unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(reading.model, PIPER_ID);
     }

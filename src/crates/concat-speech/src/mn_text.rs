@@ -2,9 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Jareer Abdullah and Concat contributors
 
 //! Mongolian text as a voice should say it: numbers, prices and
-//! percentages written out in words, before OmniVoice or Orpheus reads
-//! them. Neither was taught digits well: Orpheus's own demo writes them
-//! out first, the way this does, and OmniVoice's training text had none.
+//! percentages written out in words, before Orpheus reads them. It was
+//! not taught digits well: its own demo writes them out first, the way
+//! this does.
 //!
 //! - `50000₮`, `50,000 төгрөг` → `тавин мянган төгрөг`
 //! - `30%` → `гучин хувь`

@@ -91,10 +91,10 @@ libc = "0.2"
 # only. On Windows sherpa-onnx links only as a DLL that would have to ship
 # beside the binary; an Intel Mac loads ONNX Runtime at first use, so there
 # is none at link time for sherpa-onnx (concat-vision's manifest); and the
-# phones carry no such voice. See concat-speech's vits.rs. OmniVoice's
-# Mongolian voices ride with them: tried on Apple silicon alone.
+# phones carry no such voice. See concat-speech's vits.rs. Orpheus's
+# Mongolian voice rides with them: tried on Apple silicon alone.
 [target.'cfg(any(all(target_os = "macos", target_arch = "aarch64"), target_os = "linux"))'.dependencies]
-concat-speech = { workspace = true, features = ["vits", "omnivoice", "orpheus"] }
+concat-speech = { workspace = true, features = ["vits", "orpheus"] }
 
 [target.'cfg(target_os = "ios")'.dependencies]
 slint = { version = "1.18", default-features = false, features = [

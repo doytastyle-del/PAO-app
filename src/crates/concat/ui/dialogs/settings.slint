@@ -96,8 +96,6 @@ export struct SettingsData {
     download-source: int,
     /// the base URL of a custom source
     download-base: string,
-    /// The Chimege token as typed, for its online Mongolian voice.
-    chimege-token: string,
     /// the Concat API served on a socket while the window is open
     server-enabled: bool,
     /// the two halves of "127.0.0.1:7420", as typed: what is applied
@@ -713,7 +711,6 @@ export component SettingsDialog inherits Sheet {
     callback magnetic-changed(on: bool);
     callback download-source-changed(index: int);
     callback download-base-edited(text: string);
-    callback chimege-token-edited(text: string);
     callback server-enabled-changed(on: bool);
     callback server-host-edited(text: string);
     callback server-port-edited(port: int);
@@ -1391,21 +1388,6 @@ export component SettingsDialog inherits Sheet {
                         remove => { root.model-remove(model.id); }
                         open-link => { root.model-open-link(model.id); }
                         choose-file => { root.model-choose-file(model.id); }
-                    }
-                }
-
-                // Chimege's Mongolian voice is read on its servers with the
-                // person's own token: typed here, it is ready.
-                DialogSection {
-                    ruled: false;
-                    title: I18n.t("settings.chimegeToken");
-                    hint: I18n.t("settings.chimegeTokenHint");
-
-                    Field {
-                        value: root.data.chimege-token;
-                        placeholder: I18n.t("settings.chimegeTokenPlaceholder");
-                        technical: true;
-                        edited(text) => { root.chimege-token-edited(text); }
                     }
                 }
             }

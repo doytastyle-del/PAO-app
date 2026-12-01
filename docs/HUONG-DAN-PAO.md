@@ -47,13 +47,11 @@ Hiệu ứng chữ còn nằm trong mục **Hiệu ứng › Chữ**: *Tô sáng
 
 ## Giọng đọc tiếng Mông Cổ
 
-- **Giọng có sẵn:** OmniVoice, hai giọng làm sẵn: giọng nữ Saran và giọng nam Bat. Đọc tiếng Mông Cổ gần như người thật và chạy hoàn toàn trên máy. Một câu dài 3 giây đọc mất khoảng 4 giây.
-- **Giấy phép:** CC BY-NC, cấm dùng thương mại. Chỉ dùng cho video không bán hàng, không quảng cáo, không gắn giỏ hàng.
-- **Cài đặt:** mô hình nặng khoảng 700 MB và chưa có chỗ để tải về. Chép thư mục `omnivoice-int8` từ máy đã có (hoặc từ `mo-hinh/tts-models` trong thư mục bàn giao) vào thư mục `tts-models` trong thư mục dữ liệu của PAO. Cài đặt › Lời đọc sẽ hiện "Tiếng Mông Cổ · OmniVoice" là đã sẵn sàng.
+- **Giọng có sẵn: Orpheus (Bataa, giọng nam).** Chạy hoàn toàn trên máy bằng llama.cpp đi kèm PAO.app, đọc rõ nhất trong các giọng đã thử (máy nghe chỉ sai khoảng 6% ký tự). Một đoạn 17 giây đọc mất khoảng 40 giây. Cần macOS 13.3 trở lên.
+- **Giấy phép:** tác giả ghi Apache-2.0, nhưng mô hình được dạy bằng giọng ElevenLabs tổng hợp, nên kiểm tra kỹ trước khi dùng cho video bán hàng.
+- **Cài đặt:** mô hình nặng khoảng 3,6 GB và chưa có chỗ để tải về. Chép thư mục `orpheus-mn-q8` từ máy đã có (hoặc từ `mo-hinh/tts-models` trong thư mục bàn giao) vào thư mục `tts-models` trong thư mục dữ liệu của PAO. Cài đặt › Lời đọc sẽ hiện "Tiếng Mông Cổ · Orpheus (Bataa)" là đã sẵn sàng.
 - **Dùng:** chọn mô hình Tiếng Mông Cổ trong bảng Đọc thành giọng, hoặc nhờ trợ lý "đọc kịch bản này bằng giọng Mông Cổ".
-- **Chữ số:** viết số thành chữ tiếng Mông Cổ thì đọc chuẩn hơn.
-- **Giọng rõ nhất: Orpheus (Bataa, giọng nam).** Chạy trên máy bằng llama.cpp đi kèm PAO.app, đọc rõ nhất trong các giọng đã thử (máy nghe chỉ sai khoảng 6% ký tự). Một đoạn 17 giây đọc mất khoảng 40 giây. Mô hình nặng khoảng 3,6 GB, cài bằng cách chép thư mục `orpheus-mn-q8` vào `tts-models` như OmniVoice. Tác giả ghi giấy phép Apache-2.0, nhưng mô hình được dạy bằng giọng ElevenLabs tổng hợp, nên kiểm tra kỹ trước khi dùng cho video bán hàng. Cần macOS 13.3 trở lên.
-- **Giọng Mông Cổ để bán hàng: Chimege (qua mạng).** Chimege là công ty AI ở Ulaanbaatar. Tạo tài khoản ở console.chimege.com (có dùng thử miễn phí), lấy token, dán vào Cài đặt › Lời đọc › Token Chimege. Sau đó chọn "Tiếng Mông Cổ · Chimege (qua mạng)" trong bảng Đọc thành giọng, hoặc nhờ trợ lý đọc bằng Chimege. Cần mạng; chữ cần đọc được gửi tới Chimege; điều khoản và giá của Chimege quyết định việc dùng âm thanh.
+- **Chữ số:** giá, phần trăm và số tự đổi thành chữ tiếng Mông Cổ, ví dụ "50000₮" đọc thành "тавин мянган төгрөг".
 
 ## Âm thanh
 
@@ -93,4 +91,4 @@ Toàn bộ chữ trên giao diện là tiếng Việt, kể cả thông báo, l�
 
 ## Riêng tư
 
-PAO không gửi gì về máy chủ của Concat: không kiểm tra cập nhật, không tải thư viện âm thanh online (kho âm thanh có sẵn nằm ngay trong app), không gửi dữ liệu dùng app. Giọng đọc, nhận giọng, dò khoảng lặng và tách người đều chạy trên máy. Mạng chỉ dùng khi anh tự tải model (từ trang của bên phát hành model), khi Trợ lý Claude gọi tới Claude, và khi anh chọn giọng Chimege (chữ cần đọc được gửi tới Chimege). Token Chimege lưu trong tệp cài đặt của PAO trên máy, không ghi vào nhật ký.
+PAO không gửi gì về máy chủ của Concat: không kiểm tra cập nhật, không tải thư viện âm thanh online (kho âm thanh có sẵn nằm ngay trong app), không gửi dữ liệu dùng app. Giọng đọc, nhận giọng, dò khoảng lặng và tách người đều chạy trên máy. Mạng chỉ dùng khi anh tự tải model (từ trang của bên phát hành model) và khi Trợ lý Claude gọi tới Claude.

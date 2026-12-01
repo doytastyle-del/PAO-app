@@ -2593,11 +2593,6 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
             text.to_string(),
         )));
     }));
-    app.on_settings_chimege_token_edited(on_window!(|state, text: SharedString| {
-        state.handle(Msg::Settings(SettingsMsg::ChimegeTokenEdited(
-            text.to_string(),
-        )));
-    }));
     app.on_settings_download_base_edited(on_window!(|state, text: SharedString| {
         state.handle(Msg::Settings(SettingsMsg::DownloadBaseEdited(
             text.to_string(),

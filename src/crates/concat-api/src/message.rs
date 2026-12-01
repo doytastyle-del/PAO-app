@@ -883,11 +883,9 @@ pub struct ModelInfo {
     /// One line on what it trades away.
     pub blurb: String,
     /// The family of voices it reads with: "chatterbox", "system", "vits"
-    /// (the Vietnamese voices, each with one voice of its own) or "omni"
-    /// (OmniVoice, Mongolian, with two voices of its own) or "chimege"
-    /// (Chimege's Mongolian voice, online with the person's token) or
-    /// "orpheus" (Orpheus Mongolian, Bataa, on this machine); empty
-    /// for a transcriber.
+    /// (the Vietnamese voices, each with one voice of its own) or
+    /// "orpheus" (Orpheus Mongolian, Bataa, on this machine); empty for a
+    /// transcriber.
     pub family: String,
     /// Whether it understands English alone (transcribers).
     pub english_only: bool,

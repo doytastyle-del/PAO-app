@@ -217,10 +217,6 @@ pub struct Preferences {
     pub download_source: Option<String>,
     /// The base URL a custom download source appends a model's file to.
     pub download_base: Option<String>,
-    /// The person's Chimege token, which Chimege's online Mongolian voice
-    /// reads with (concat-speech's chimege.rs). Kept here as the custom
-    /// download address is; never logged.
-    pub chimege_token: Option<String>,
     /// The Concat API on a socket while the window is open.
     #[serde(default)]
     pub server: ServerPrefs,

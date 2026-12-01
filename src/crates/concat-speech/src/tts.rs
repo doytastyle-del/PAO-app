@@ -54,12 +54,6 @@ pub enum Family {
     /// A Vietnamese VITS network, Piper's or Mimic 3's, read through
     /// sherpa-onnx: each model has one voice of its own.
     Vits,
-    /// OmniVoice, through ONNX Runtime: Mongolian in two ready-made voices
-    /// of its own ([`crate::omnivoice`]).
-    Omni,
-    /// Chimege's voice, read on Chimege's servers with the person's token
-    /// ([`crate::chimege`]): Mongolian, a voice of its own.
-    Chimege,
     /// Orpheus Mongolian, a 3B language model run by llama-server with
     /// SNAC's decoder on ONNX Runtime ([`crate::orpheus`]): one voice.
     Orpheus,
@@ -75,10 +69,6 @@ pub fn family_of(id: &str) -> Family {
         Family::System
     } else if crate::vits::model(id).is_some() {
         Family::Vits
-    } else if id == crate::omnivoice::MODEL_ID {
-        Family::Omni
-    } else if id == crate::chimege::MODEL_ID {
-        Family::Chimege
     } else if id == crate::orpheus::MODEL_ID {
         Family::Orpheus
     } else {
@@ -151,19 +141,6 @@ const KNOWN_MODELS: &[KnownModel] = &[
         blurb: "CC BY 4.0: fine for videos that sell, crediting the VAIS-1000 corpus.",
         approx_bytes: crate::vits::MODELS[1].bytes,
     },
-    #[cfg(feature = "omnivoice")]
-    KnownModel {
-        id: crate::omnivoice::MODEL_ID,
-        label: "Mongolian · OmniVoice",
-        blurb: "Reads Mongolian close to a person, in a woman's or a man's voice. CC BY-NC: for videos that sell nothing.",
-        approx_bytes: crate::omnivoice::BUNDLE_BYTES,
-    },
-    KnownModel {
-        id: crate::chimege::MODEL_ID,
-        label: "Mongolian · Chimege (online)",
-        blurb: "A Mongolian company's voice, read on its servers: needs your Chimege token in Settings and the internet, and the text is sent to Chimege. Chimege's terms say what the sound may be used for.",
-        approx_bytes: 0,
-    },
     #[cfg(feature = "orpheus")]
     KnownModel {
         id: crate::orpheus::MODEL_ID,
@@ -214,12 +191,10 @@ pub fn vits_model_of(voice: i32) -> Option<&'static str> {
 }
 
 /// The one model a voice of a model's own reads with - a Vietnamese
-/// voice's, an OmniVoice voice's - and `None` for a voice every model of
-/// its family reads with.
+/// voice's, Orpheus's - and `None` for a voice every model of its family
+/// reads with.
 pub fn own_model_of(voice: i32) -> Option<&'static str> {
     vits_model_of(voice)
-        .or_else(|| crate::omnivoice::preset(voice).map(|_| crate::omnivoice::MODEL_ID))
-        .or_else(|| crate::chimege::voice_of(voice).map(|_| crate::chimege::MODEL_ID))
         .or_else(|| crate::orpheus::voice_of(voice).map(|_| crate::orpheus::MODEL_ID))
 }
 
@@ -229,14 +204,6 @@ pub fn offers_orpheus() -> bool {
     KNOWN_MODELS
         .iter()
         .any(|model| family_of(model.id) == Family::Orpheus)
-}
-
-/// Whether this build offers a Mongolian voice: OmniVoice's, on
-/// Apple-silicon Macs and Linux.
-pub fn offers_mongolian() -> bool {
-    KNOWN_MODELS
-        .iter()
-        .any(|model| family_of(model.id) == Family::Omni)
 }
 
 /// Whether this build offers a Vietnamese voice to download: Piper's and
@@ -282,8 +249,6 @@ pub fn vietnamese_default<'a>(locale: &str, downloaded: &[&'a str]) -> Option<(&
 pub fn read_as<'a>(model_id: &str, text: &'a str) -> Cow<'a, str> {
     match crate::vits::model(model_id) {
         Some(model) if model.language == "vi" => Cow::Owned(crate::vi_text::normalize(text)),
-        // OmniVoice's Mongolian; Orpheus writes its numbers out itself.
-        _ if model_id == crate::omnivoice::MODEL_ID => Cow::Owned(crate::mn_text::normalize(text)),
         _ => Cow::Borrowed(text),
     }
 }
@@ -326,10 +291,6 @@ pub fn voice_family(voice: i32) -> Option<Family> {
         Some(Family::System)
     } else if vits_model_of(voice).is_some() {
         Some(Family::Vits)
-    } else if crate::omnivoice::preset(voice).is_some() {
-        Some(Family::Omni)
-    } else if crate::chimege::voice_of(voice).is_some() {
-        Some(Family::Chimege)
     } else if crate::orpheus::voice_of(voice).is_some() {
         Some(Family::Orpheus)
     } else {
@@ -355,11 +316,9 @@ fn voice_name(voice: i32) -> Option<&'static str> {
                 .find(|(id, _, _)| *id == voice)
                 .map(|(_, name, _)| *name)
         })
-        .or_else(|| crate::omnivoice::preset(voice).map(|preset| preset.name))
         .or_else(|| {
-            crate::chimege::VOICES
+            crate::orpheus::VOICES
                 .iter()
-                .chain(crate::orpheus::VOICES)
                 .find(|(id, _, _)| *id == voice)
                 .map(|(_, name, _)| *name)
         })
@@ -390,9 +349,6 @@ fn model_downloaded(dirs: &AppDirs, id: &str) -> bool {
     match family_of(id) {
         Family::System => system_voice().is_some(),
         Family::Vits => model_dir(dirs, id).is_ok_and(|dir| crate::vits::installed(&dir, id)),
-        Family::Omni => model_dir(dirs, id).is_ok_and(|dir| crate::omnivoice::installed(&dir)),
-        // Nothing to download: ready once a token is set.
-        Family::Chimege => crate::chimege::has_token(),
         // The folder, and a llama-server to run it.
         Family::Orpheus => {
             model_dir(dirs, id).is_ok_and(|dir| crate::orpheus::installed(&dir))
@@ -516,12 +472,7 @@ pub struct SpeakResult {
 /// A loaded engine: Chatterbox, or a Vietnamese voice. With neither in the
 /// build there is nothing to load, and no value of it.
 #[cfg_attr(
-    not(any(
-        feature = "chatterbox",
-        feature = "vits",
-        feature = "omnivoice",
-        feature = "orpheus"
-    )),
+    not(any(feature = "chatterbox", feature = "vits", feature = "orpheus")),
     allow(dead_code)
 )]
 enum Loaded {
@@ -529,20 +480,13 @@ enum Loaded {
     Chatterbox(Box<crate::chatterbox::Engine>),
     #[cfg(feature = "vits")]
     Vits(Box<crate::vits::Engine>),
-    #[cfg(feature = "omnivoice")]
-    Omni(Box<crate::omnivoice::Engine>),
     #[cfg(feature = "orpheus")]
     Orpheus(Box<crate::orpheus::Engine>),
 }
 
 /// The engine loaded for the last read, and which model it is.
 #[cfg_attr(
-    not(any(
-        feature = "chatterbox",
-        feature = "vits",
-        feature = "omnivoice",
-        feature = "orpheus"
-    )),
+    not(any(feature = "chatterbox", feature = "vits", feature = "orpheus")),
     allow(dead_code)
 )]
 struct CachedEngine {
@@ -681,29 +625,6 @@ impl Speech {
                         }),
                 )
                 .chain(
-                    crate::omnivoice::PRESETS
-                        .iter()
-                        .filter(|_| known(crate::omnivoice::MODEL_ID).is_some())
-                        .map(|preset| VoiceInfo {
-                            id: preset.voice,
-                            name: preset.name.to_owned(),
-                            family: Family::Omni,
-                            model: Some(crate::omnivoice::MODEL_ID.to_owned()),
-                            avatar: None,
-                        }),
-                )
-                .chain(
-                    crate::chimege::VOICES
-                        .iter()
-                        .map(|(id, name, _)| VoiceInfo {
-                            id: *id,
-                            name: (*name).to_owned(),
-                            family: Family::Chimege,
-                            model: Some(crate::chimege::MODEL_ID.to_owned()),
-                            avatar: None,
-                        }),
-                )
-                .chain(
                     crate::orpheus::VOICES
                         .iter()
                         .filter(|_| known(crate::orpheus::MODEL_ID).is_some())
@@ -782,14 +703,6 @@ impl Speech {
                 let _ = (destination, cancel, &mut progress);
                 Err("The Vietnamese voices are not part of this build".into())
             }
-            Family::Omni => crate::omnivoice::download(&destination),
-            Family::Chimege => {
-                let _ = (destination, cancel, &mut progress);
-                Err(Halt::Failed(
-                    "Chimege has nothing to download: paste your token from console.chimege.com in Settings > Speech"
-                        .to_owned(),
-                ))
-            }
             Family::Orpheus => crate::orpheus::download(&destination),
         }
     }
@@ -817,12 +730,6 @@ impl Speech {
     pub fn delete_model(&self, dirs: &AppDirs, id: &str) -> Result<(), String> {
         if family_of(id) == Family::System {
             return Err("the phone's voice is part of the phone".to_owned());
-        }
-        if family_of(id) == Family::Chimege {
-            return Err(
-                "Chimege keeps nothing on this machine: clear the token in Settings > Speech"
-                    .to_owned(),
-            );
         }
         let dir = model_dir(dirs, id)?;
         let mut engine = self
@@ -900,8 +807,7 @@ impl Speech {
                 .unwrap_or_default()
         );
         match voice_family(request.voice) {
-            // A Vietnamese voice, or an OmniVoice one, is its own model's
-            // alone.
+            // A Vietnamese voice, or Orpheus's, is its own model's alone.
             Some(owner)
                 if owner == family
                     && own_model_of(request.voice)
@@ -930,12 +836,6 @@ impl Speech {
         };
 
         let dir = model_dir(dirs, &request.model_id)?;
-        if family == Family::Chimege && !crate::chimege::has_token() {
-            return Err(
-                "Chimege needs your token: paste it from console.chimege.com in Settings > Speech"
-                    .into(),
-            );
-        }
         if !model_downloaded(dirs, &request.model_id) {
             return Err(format!(
                 "model {} is not downloaded - see Settings > Speech",
@@ -968,42 +868,8 @@ impl Speech {
             return self.read_vits(request, &dir, speed, &file, cancel, progress, started);
         }
 
-        if family == Family::Omni {
-            return self.read_omni(request, &dir, speed, &file, cancel, progress, started);
-        }
-
         if family == Family::Orpheus {
             return self.read_orpheus(request, &dir, &file, cancel, progress, started);
-        }
-
-        if family == Family::Chimege {
-            progress(JobStage::Working {
-                done: 0.0,
-                next: 0.2,
-            });
-            let (samples, rate) =
-                crate::chimege::speak(text, request.voice, speed, &cancel, &mut |done| {
-                    progress(JobStage::Working {
-                        done,
-                        next: (done + 0.2).min(1.0),
-                    });
-                })
-                .map_err(Halt::from)?;
-            if samples.is_empty() {
-                return Err("Chimege sent no sound for this text".into());
-            }
-            std::fs::write(&file, wav_bytes(&samples, rate))
-                .map_err(|error| format!("could not write {}: {error}", file.display()))?;
-            let duration = samples.len() as f64 / f64::from(rate);
-            log::info!(
-                "tts: wrote {} ({duration:.2}s at {rate} Hz) in {:.1}s",
-                file.display(),
-                started.elapsed().as_secs_f32()
-            );
-            return Ok(SpeakResult {
-                path: file.to_string_lossy().into_owned(),
-                duration,
-            });
         }
 
         if family == Family::System {
@@ -1188,85 +1054,6 @@ impl Speech {
         Err("The Vietnamese voices are not part of this build".into())
     }
 
-    /// Reads `request` with an OmniVoice voice into `file`: the model
-    /// loaded unless it still is, the text read a piece at a time, and the
-    /// samples written as one WAV.
-    #[cfg(feature = "omnivoice")]
-    #[allow(clippy::too_many_arguments)]
-    fn read_omni(
-        &self,
-        request: &SpeakRequest,
-        dir: &Path,
-        speed: f32,
-        file: &Path,
-        cancel: Arc<std::sync::atomic::AtomicBool>,
-        mut progress: impl FnMut(JobStage) + Send + 'static,
-        started: std::time::Instant,
-    ) -> Result<SpeakResult, Halt> {
-        let preset = crate::omnivoice::preset(request.voice)
-            .ok_or_else(|| format!("voice {} is not an OmniVoice voice", request.voice))?;
-        let text = read_as(&request.model_id, request.text.trim());
-        let text = text.trim();
-        let mut engine = self
-            .engine
-            .lock()
-            .map_err(|_| "speech state poisoned".to_owned())?;
-        let stale = engine
-            .as_ref()
-            .is_none_or(|cached| cached.model_id != request.model_id);
-        if stale {
-            // Load before overwriting: a failed load keeps the old engine.
-            progress(JobStage::Loading);
-            let loading = std::time::Instant::now();
-            log::info!("tts: loading {} from {}", request.model_id, dir.display());
-            let tts = Box::new(crate::omnivoice::Engine::load(dir)?);
-            log::info!(
-                "tts: {} loaded in {:.1}s",
-                request.model_id,
-                loading.elapsed().as_secs_f32()
-            );
-            *engine = Some(CachedEngine {
-                model_id: request.model_id.clone(),
-                tts: Loaded::Omni(tts),
-            });
-        }
-        let Some(CachedEngine {
-            tts: Loaded::Omni(omni),
-            ..
-        }) = engine.as_ref()
-        else {
-            return Err("the Mongolian voice did not stay loaded".into());
-        };
-        progress(JobStage::Working {
-            done: 0.0,
-            next: OMNI_STEP,
-        });
-        let samples = omni
-            .speak(text, preset, speed, &cancel, &mut |done| {
-                progress(JobStage::Working {
-                    done,
-                    next: (done + OMNI_STEP).min(1.0),
-                });
-            })
-            .map_err(Halt::from)?;
-        if samples.is_empty() {
-            return Err("the engine produced no audio for this text".into());
-        }
-        let rate = crate::omnivoice::SAMPLE_RATE;
-        std::fs::write(file, wav_bytes(&samples, rate))
-            .map_err(|error| format!("could not write {}: {error}", file.display()))?;
-        let duration = samples.len() as f64 / f64::from(rate);
-        log::info!(
-            "tts: wrote {} ({duration:.2}s at {rate} Hz) in {:.1}s",
-            file.display(),
-            started.elapsed().as_secs_f32()
-        );
-        Ok(SpeakResult {
-            path: file.to_string_lossy().into_owned(),
-            duration,
-        })
-    }
-
     /// Reads `request` with Orpheus into `file`: llama-server started with
     /// the model unless it still runs, the text read a sentence at a time,
     /// the samples written as one WAV. Orpheus reads at its own pace.
@@ -1357,22 +1144,6 @@ impl Speech {
         Err("The Orpheus voice is not part of this build".into())
     }
 
-    /// Without OmniVoice in the build, there is no Mongolian voice.
-    #[cfg(not(feature = "omnivoice"))]
-    #[allow(clippy::too_many_arguments)]
-    fn read_omni(
-        &self,
-        _request: &SpeakRequest,
-        _dir: &Path,
-        _speed: f32,
-        _file: &Path,
-        _cancel: Arc<std::sync::atomic::AtomicBool>,
-        _progress: impl FnMut(JobStage) + Send + 'static,
-        _started: std::time::Instant,
-    ) -> Result<SpeakResult, Halt> {
-        Err("The Mongolian voice is not part of this build".into())
-    }
-
     /// Asks the running synthesis to stop.
     pub fn cancel(&self) {
         self.gate.cancel();
@@ -1447,11 +1218,6 @@ fn recordings_dir(dirs: &AppDirs) -> Result<PathBuf, String> {
 /// reports every few tokens, so a short way.
 #[cfg(feature = "chatterbox")]
 const CHATTERBOX_STEP: f32 = 0.02;
-
-/// How far one step of an OmniVoice read goes, as a share of a short
-/// line: sixteen steps.
-#[cfg(feature = "omnivoice")]
-const OMNI_STEP: f32 = 1.0 / 16.0;
 
 /// `text` in pieces of at most `limit` characters, each ending at a
 /// sentence where one fits and at a space where none does, so the phone's
@@ -1715,12 +1481,6 @@ mod tests {
         assert_eq!(family_of(crate::orpheus::MODEL_ID), Family::Orpheus);
         assert_eq!(own_model_of(3400), Some(crate::orpheus::MODEL_ID));
         assert_eq!(voice_name(3400), Some("mm_bataa"));
-        // Chimege's voice is its own model's, and OmniVoice's theirs.
-        assert_eq!(family_of(crate::chimege::MODEL_ID), Family::Chimege);
-        assert_eq!(voice_family(3300), Some(Family::Chimege));
-        assert_eq!(own_model_of(3300), Some(crate::chimege::MODEL_ID));
-        assert_eq!(voice_family(3201), Some(Family::Omni));
-        assert_eq!(own_model_of(3200), Some(crate::omnivoice::MODEL_ID));
         assert_eq!(own_model_of(2000), None);
         assert_eq!(voice_name(3101), Some("vf_mimic3"));
     }
