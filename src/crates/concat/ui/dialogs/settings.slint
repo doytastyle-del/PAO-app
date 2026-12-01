@@ -96,6 +96,8 @@ export struct SettingsData {
     download-source: int,
     /// the base URL of a custom source
     download-base: string,
+    /// The ElevenLabs API key as typed, for its online Mongolian voices.
+    elevenlabs-key: string,
     /// the Concat API served on a socket while the window is open
     server-enabled: bool,
     /// the two halves of "127.0.0.1:7420", as typed: what is applied
@@ -711,6 +713,7 @@ export component SettingsDialog inherits Sheet {
     callback magnetic-changed(on: bool);
     callback download-source-changed(index: int);
     callback download-base-edited(text: string);
+    callback elevenlabs-key-edited(text: string);
     callback server-enabled-changed(on: bool);
     callback server-host-edited(text: string);
     callback server-port-edited(port: int);
@@ -1388,6 +1391,22 @@ export component SettingsDialog inherits Sheet {
                         remove => { root.model-remove(model.id); }
                         open-link => { root.model-open-link(model.id); }
                         choose-file => { root.model-choose-file(model.id); }
+                    }
+                }
+
+                // ElevenLabs' Mongolian voices are read on its servers with
+                // the person's own API key: typed here, they are ready.
+                DialogSection {
+                    ruled: false;
+                    title: I18n.t("settings.elevenlabsKey");
+                    hint: I18n.t("settings.elevenlabsKeyHint");
+
+                    Field {
+                        value: root.data.elevenlabs-key;
+                        placeholder: I18n.t("settings.elevenlabsKeyPlaceholder");
+                        technical: true;
+                        secret: true;
+                        edited(text) => { root.elevenlabs-key-edited(text); }
                     }
                 }
             }

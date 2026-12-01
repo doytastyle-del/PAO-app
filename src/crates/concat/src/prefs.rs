@@ -217,6 +217,10 @@ pub struct Preferences {
     pub download_source: Option<String>,
     /// The base URL a custom download source appends a model's file to.
     pub download_base: Option<String>,
+    /// The person's ElevenLabs API key, which ElevenLabs' online Mongolian
+    /// voices read with (concat-speech's elevenlabs.rs). Kept here as the
+    /// custom download address is; never logged.
+    pub elevenlabs_key: Option<String>,
     /// The Concat API on a socket while the window is open.
     #[serde(default)]
     pub server: ServerPrefs,

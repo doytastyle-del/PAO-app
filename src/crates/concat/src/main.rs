@@ -90,6 +90,8 @@ fn main() -> Result<(), slint::PlatformError> {
             for error in concat_effects::Catalogue::install(&dirs.effects()) {
                 log::warn!("effects: an imported package was not loaded: {error}");
             }
+            // The online voices' keys, as Settings keeps them.
+            concat::load_speech_keys(&dirs);
         }
         return concat_mcp::run(mode).map_err(|error| {
             log::error!("api: the MCP server for an agent stopped: {error}; PAO exits");

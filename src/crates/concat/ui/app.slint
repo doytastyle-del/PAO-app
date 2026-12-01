@@ -423,6 +423,7 @@ export component App inherits Window {
     callback settings-magnetic-changed(on: bool);
     callback settings-download-source-changed(index: int);
     callback settings-download-base-edited(text: string);
+    callback settings-elevenlabs-key-edited(text: string);
     callback settings-server-enabled-changed(on: bool);
     callback settings-server-host-edited(text: string);
     callback settings-server-port-edited(port: int);
@@ -1044,6 +1045,7 @@ export component App inherits Window {
         magnetic-changed(on) => { root.settings-magnetic-changed(on); }
         download-source-changed(index) => { root.settings-download-source-changed(index); }
         download-base-edited(text) => { root.settings-download-base-edited(text); }
+        elevenlabs-key-edited(text) => { root.settings-elevenlabs-key-edited(text); }
         server-enabled-changed(on) => { root.settings-server-enabled-changed(on); }
         server-host-edited(text) => { root.settings-server-host-edited(text); }
         server-port-edited(port) => { root.settings-server-port-edited(port); }

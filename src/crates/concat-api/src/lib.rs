@@ -2011,6 +2011,7 @@ impl Api {
             concat_speech::tts::Family::System => "system".to_owned(),
             concat_speech::tts::Family::Vits => "vits".to_owned(),
             concat_speech::tts::Family::Orpheus => "orpheus".to_owned(),
+            concat_speech::tts::Family::ElevenLabs => "elevenlabs".to_owned(),
         };
         Ok(ModelsInfo {
             transcribers: heard
@@ -2398,8 +2399,12 @@ impl Api {
             model,
             voice,
             pace,
-            // Chatterbox and Orpheus read at their own pace.
-            paced: !matches!(family, Family::Chatterbox | Family::Orpheus),
+            // Chatterbox and Orpheus read at their own pace; ElevenLabs is
+            // not read again faster to fit, since each read is billed.
+            paced: !matches!(
+                family,
+                Family::Chatterbox | Family::Orpheus | Family::ElevenLabs
+            ),
         })
     }
 

@@ -85,6 +85,8 @@ pub enum SettingsMsg {
     AssistantModelIdEdited(String),
     /// Where Claude Code is, typed; empty looks for it.
     AssistantPathEdited(String),
+    /// The ElevenLabs API key, typed; empty takes its voices away.
+    ElevenLabsKeyEdited(String),
     /// The address half of where the server listens; the port is its own
     /// field, so a person types "127.0.0.1" and "7420" and never a colon.
     /// These four change the page's draft and nothing else.
@@ -285,6 +287,8 @@ pub struct SettingsPane {
     pub download_source: usize,
     /// The base URL of a custom download source.
     pub download_base: String,
+    /// The ElevenLabs API key as typed.
+    pub elevenlabs_key: String,
     /// Why the server is not running when the switch is on: the bind that
     /// failed. Empty while it runs, or is off.
     pub server_error: String,
@@ -348,6 +352,8 @@ impl SettingsPane {
                 self.download_source = Self::download_source(studio).0;
                 self.download_base = studio.prefs.download_base.clone().unwrap_or_default();
                 Self::apply_download_source(studio);
+                self.elevenlabs_key = studio.prefs.elevenlabs_key.clone().unwrap_or_default();
+                concat_speech::elevenlabs::set_key(&self.elevenlabs_key);
                 self.apply_server(studio);
                 self.refresh(studio);
             }
@@ -527,6 +533,16 @@ impl SettingsPane {
                 log::debug!("settings: Claude Code's path edited");
                 studio.prefs.assistant.claude_path = text.trim().to_owned();
                 studio.prefs.save(&studio.host.dirs);
+            }
+            SettingsMsg::ElevenLabsKeyEdited(text) => {
+                let key = text.trim().to_owned();
+                // A key is a secret: what it is is nobody's story.
+                log::debug!("settings: ElevenLabs key edited");
+                self.elevenlabs_key = key.clone();
+                concat_speech::elevenlabs::set_key(&key);
+                studio.prefs.elevenlabs_key = (!key.is_empty()).then_some(key);
+                studio.prefs.save(&studio.host.dirs);
+                self.refresh(studio);
             }
             SettingsMsg::DownloadBaseEdited(text) => {
                 let base = text.trim().to_owned();
@@ -1382,6 +1398,7 @@ impl SettingsPane {
             magnetic: studio.prefs.magnetic(),
             download_source: self.download_source as i32,
             download_base: self.download_base.as_str().into(),
+            elevenlabs_key: self.elevenlabs_key.as_str().into(),
             server_enabled: studio.prefs.server.enabled,
             server_host: server_host.as_str().into(),
             server_port: self.server_draft.port(applied),

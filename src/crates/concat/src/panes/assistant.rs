@@ -1412,11 +1412,19 @@ pub fn system_prompt(project: &str, exports: &Path, language: &str) -> String {
     } else {
         ""
     };
+    // Only once the person has given ElevenLabs' key.
+    let elevenlabs = if concat_speech::elevenlabs::has_key() {
+        " ElevenLabs reads Mongolian too, online: model \"elevenlabs-mn\" with voice 3500 \
+         (a woman) or 3501 (a man); each read uses the person's ElevenLabs characters, so \
+         read a script once rather than trying it again and again."
+    } else {
+        ""
+    };
     let voices = if concat_speech::tts::offers_vietnamese() {
         format!(
             "You can voice titles and scripts in Vietnamese: titles_read_aloud reads titles or \
              captions aloud where they stand, and voiceover_add reads a script at a time on the \
-             timeline.{orpheus}\n\
+             timeline.{orpheus}{elevenlabs}\n\
              \n"
         )
     } else {

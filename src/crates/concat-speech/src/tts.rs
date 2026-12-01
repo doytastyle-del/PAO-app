@@ -57,6 +57,9 @@ pub enum Family {
     /// Orpheus Mongolian, a 3B language model run by llama-server with
     /// SNAC's decoder on ONNX Runtime ([`crate::orpheus`]): one voice.
     Orpheus,
+    /// ElevenLabs, read on its servers with the person's API key
+    /// ([`crate::elevenlabs`]): Mongolian, a woman's voice and a man's.
+    ElevenLabs,
 }
 
 /// The phone's voice, as a model id: there is nothing to download, and the
@@ -71,6 +74,8 @@ pub fn family_of(id: &str) -> Family {
         Family::Vits
     } else if id == crate::orpheus::MODEL_ID {
         Family::Orpheus
+    } else if id == crate::elevenlabs::MODEL_ID {
+        Family::ElevenLabs
     } else {
         Family::Chatterbox
     }
@@ -148,6 +153,12 @@ const KNOWN_MODELS: &[KnownModel] = &[
         blurb: "The clearest Mongolian voice tried, a man's, on this machine. Its author licenses it Apache-2.0 but trained it on speech made with ElevenLabs: check before using it to sell.",
         approx_bytes: crate::orpheus::BUNDLE_BYTES,
     },
+    KnownModel {
+        id: crate::elevenlabs::MODEL_ID,
+        label: "Mongolian · ElevenLabs (online)",
+        blurb: "ElevenLabs' Eleven v4, a woman's voice and a man's, read on its servers: needs your ElevenLabs API key in Settings and the internet, and the text is sent to ElevenLabs. Selling with it needs a paid ElevenLabs plan.",
+        approx_bytes: 0,
+    },
 ];
 
 /// Chatterbox's voices. The model has no speakers of its own: its stock
@@ -191,11 +202,12 @@ pub fn vits_model_of(voice: i32) -> Option<&'static str> {
 }
 
 /// The one model a voice of a model's own reads with - a Vietnamese
-/// voice's, Orpheus's - and `None` for a voice every model of its family
-/// reads with.
+/// voice's, Orpheus's, ElevenLabs' - and `None` for a voice every model
+/// of its family reads with.
 pub fn own_model_of(voice: i32) -> Option<&'static str> {
     vits_model_of(voice)
         .or_else(|| crate::orpheus::voice_of(voice).map(|_| crate::orpheus::MODEL_ID))
+        .or_else(|| crate::elevenlabs::voice_of(voice).map(|_| crate::elevenlabs::MODEL_ID))
 }
 
 /// Whether this build offers Orpheus's Mongolian voice: on Apple-silicon
@@ -249,6 +261,9 @@ pub fn vietnamese_default<'a>(locale: &str, downloaded: &[&'a str]) -> Option<(&
 pub fn read_as<'a>(model_id: &str, text: &'a str) -> Cow<'a, str> {
     match crate::vits::model(model_id) {
         Some(model) if model.language == "vi" => Cow::Owned(crate::vi_text::normalize(text)),
+        // ElevenLabs' Mongolian, its numbers in the forms Mongolian puts
+        // before a noun; Orpheus writes its numbers out itself.
+        _ if model_id == crate::elevenlabs::MODEL_ID => Cow::Owned(crate::mn_text::normalize(text)),
         _ => Cow::Borrowed(text),
     }
 }
@@ -293,6 +308,8 @@ pub fn voice_family(voice: i32) -> Option<Family> {
         Some(Family::Vits)
     } else if crate::orpheus::voice_of(voice).is_some() {
         Some(Family::Orpheus)
+    } else if crate::elevenlabs::voice_of(voice).is_some() {
+        Some(Family::ElevenLabs)
     } else {
         None
     }
@@ -319,6 +336,7 @@ fn voice_name(voice: i32) -> Option<&'static str> {
         .or_else(|| {
             crate::orpheus::VOICES
                 .iter()
+                .chain(crate::elevenlabs::VOICES)
                 .find(|(id, _, _)| *id == voice)
                 .map(|(_, name, _)| *name)
         })
@@ -349,6 +367,8 @@ fn model_downloaded(dirs: &AppDirs, id: &str) -> bool {
     match family_of(id) {
         Family::System => system_voice().is_some(),
         Family::Vits => model_dir(dirs, id).is_ok_and(|dir| crate::vits::installed(&dir, id)),
+        // Nothing to download: ready once a key is set.
+        Family::ElevenLabs => crate::elevenlabs::has_key(),
         // The folder, and a llama-server to run it.
         Family::Orpheus => {
             model_dir(dirs, id).is_ok_and(|dir| crate::orpheus::installed(&dir))
@@ -636,6 +656,17 @@ impl Speech {
                             avatar: None,
                         }),
                 )
+                .chain(
+                    crate::elevenlabs::VOICES
+                        .iter()
+                        .map(|(id, name, _)| VoiceInfo {
+                            id: *id,
+                            name: (*name).to_owned(),
+                            family: Family::ElevenLabs,
+                            model: Some(crate::elevenlabs::MODEL_ID.to_owned()),
+                            avatar: None,
+                        }),
+                )
                 .collect(),
         })
     }
@@ -704,6 +735,13 @@ impl Speech {
                 Err("The Vietnamese voices are not part of this build".into())
             }
             Family::Orpheus => crate::orpheus::download(&destination),
+            Family::ElevenLabs => {
+                let _ = (destination, cancel, &mut progress);
+                Err(Halt::Failed(
+                    "ElevenLabs has nothing to download: paste your API key in Settings > Speech"
+                        .to_owned(),
+                ))
+            }
         }
     }
 
@@ -730,6 +768,12 @@ impl Speech {
     pub fn delete_model(&self, dirs: &AppDirs, id: &str) -> Result<(), String> {
         if family_of(id) == Family::System {
             return Err("the phone's voice is part of the phone".to_owned());
+        }
+        if family_of(id) == Family::ElevenLabs {
+            return Err(
+                "ElevenLabs keeps nothing on this machine: clear the key in Settings > Speech"
+                    .to_owned(),
+            );
         }
         let dir = model_dir(dirs, id)?;
         let mut engine = self
@@ -807,7 +851,8 @@ impl Speech {
                 .unwrap_or_default()
         );
         match voice_family(request.voice) {
-            // A Vietnamese voice, or Orpheus's, is its own model's alone.
+            // A Vietnamese voice, Orpheus's or ElevenLabs', is its own
+            // model's alone.
             Some(owner)
                 if owner == family
                     && own_model_of(request.voice)
@@ -836,6 +881,9 @@ impl Speech {
         };
 
         let dir = model_dir(dirs, &request.model_id)?;
+        if family == Family::ElevenLabs && !crate::elevenlabs::has_key() {
+            return Err("ElevenLabs needs your API key: paste it in Settings > Speech".into());
+        }
         if !model_downloaded(dirs, &request.model_id) {
             return Err(format!(
                 "model {} is not downloaded - see Settings > Speech",
@@ -870,6 +918,38 @@ impl Speech {
 
         if family == Family::Orpheus {
             return self.read_orpheus(request, &dir, &file, cancel, progress, started);
+        }
+
+        if family == Family::ElevenLabs {
+            progress(JobStage::Working {
+                done: 0.0,
+                next: 0.2,
+            });
+            let said = read_as(&request.model_id, text);
+            let samples =
+                crate::elevenlabs::speak(&said, request.voice, speed, &cancel, &mut |done| {
+                    progress(JobStage::Working {
+                        done,
+                        next: (done + 0.2).min(1.0),
+                    });
+                })
+                .map_err(Halt::from)?;
+            if samples.is_empty() {
+                return Err("ElevenLabs sent no sound for this text".into());
+            }
+            let rate = crate::elevenlabs::SAMPLE_RATE;
+            std::fs::write(&file, wav_bytes(&samples, rate))
+                .map_err(|error| format!("could not write {}: {error}", file.display()))?;
+            let duration = samples.len() as f64 / f64::from(rate);
+            log::info!(
+                "tts: wrote {} ({duration:.2}s at {rate} Hz) in {:.1}s",
+                file.display(),
+                started.elapsed().as_secs_f32()
+            );
+            return Ok(SpeakResult {
+                path: file.to_string_lossy().into_owned(),
+                duration,
+            });
         }
 
         if family == Family::System {
@@ -1480,6 +1560,15 @@ mod tests {
         assert_eq!(vits_model_of(2000), None);
         assert_eq!(family_of(crate::orpheus::MODEL_ID), Family::Orpheus);
         assert_eq!(own_model_of(3400), Some(crate::orpheus::MODEL_ID));
+        // ElevenLabs' voices are its own model's.
+        assert_eq!(family_of(crate::elevenlabs::MODEL_ID), Family::ElevenLabs);
+        assert_eq!(voice_family(3500), Some(Family::ElevenLabs));
+        assert_eq!(own_model_of(3501), Some(crate::elevenlabs::MODEL_ID));
+        assert_eq!(voice_name(3500), Some("mf_sarah"));
+        assert_eq!(
+            read_as(crate::elevenlabs::MODEL_ID, "Үнэ нь 50000₮."),
+            "Үнэ нь тавин мянган төгрөг."
+        );
         assert_eq!(voice_name(3400), Some("mm_bataa"));
         assert_eq!(own_model_of(2000), None);
         assert_eq!(voice_name(3101), Some("vf_mimic3"));

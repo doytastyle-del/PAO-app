@@ -52,6 +52,7 @@ Hiệu ứng chữ còn nằm trong mục **Hiệu ứng › Chữ**: *Tô sáng
 - **Cài đặt:** mô hình nặng khoảng 3,6 GB và chưa có chỗ để tải về. Chép thư mục `orpheus-mn-q8` từ máy đã có (hoặc từ `mo-hinh/tts-models` trong thư mục bàn giao) vào thư mục `tts-models` trong thư mục dữ liệu của PAO. Cài đặt › Lời đọc sẽ hiện "Tiếng Mông Cổ · Orpheus (Bataa)" là đã sẵn sàng.
 - **Dùng:** chọn mô hình Tiếng Mông Cổ trong bảng Đọc thành giọng, hoặc nhờ trợ lý "đọc kịch bản này bằng giọng Mông Cổ".
 - **Chữ số:** giá, phần trăm và số tự đổi thành chữ tiếng Mông Cổ, ví dụ "50000₮" đọc thành "тавин мянган төгрөг".
+- **Giọng nữ và nam qua mạng: ElevenLabs.** Trong tài khoản ElevenLabs, vào Developers › API keys, tạo khoá (bắt đầu bằng `sk_`) rồi dán vào Cài đặt › Lời đọc › Khoá API ElevenLabs. Sau đó chọn "Tiếng Mông Cổ · ElevenLabs (qua mạng)" trong bảng Đọc thành giọng, giọng nữ Sarah hoặc giọng nam George, hoặc nhờ trợ lý đọc bằng ElevenLabs. Đọc bằng mô hình Eleven v4. Cần mạng; chữ cần đọc được gửi tới ElevenLabs và trừ vào số ký tự của tài khoản. Muốn dùng âm thanh để bán hàng thì tài khoản phải là gói trả phí (gói miễn phí không được dùng thương mại).
 
 ## Âm thanh
 
@@ -91,4 +92,4 @@ Toàn bộ chữ trên giao diện là tiếng Việt, kể cả thông báo, l�
 
 ## Riêng tư
 
-PAO không gửi gì về máy chủ của Concat: không kiểm tra cập nhật, không tải thư viện âm thanh online (kho âm thanh có sẵn nằm ngay trong app), không gửi dữ liệu dùng app. Giọng đọc, nhận giọng, dò khoảng lặng và tách người đều chạy trên máy. Mạng chỉ dùng khi anh tự tải model (từ trang của bên phát hành model) và khi Trợ lý Claude gọi tới Claude.
+PAO không gửi gì về máy chủ của Concat: không kiểm tra cập nhật, không tải thư viện âm thanh online (kho âm thanh có sẵn nằm ngay trong app), không gửi dữ liệu dùng app. Giọng đọc, nhận giọng, dò khoảng lặng và tách người đều chạy trên máy. Mạng chỉ dùng khi anh tự tải model (từ trang của bên phát hành model), khi Trợ lý Claude gọi tới Claude, và khi anh chọn giọng ElevenLabs (chữ cần đọc được gửi tới ElevenLabs). Khoá ElevenLabs lưu trong tệp cài đặt của PAO trên máy, không ghi vào nhật ký.

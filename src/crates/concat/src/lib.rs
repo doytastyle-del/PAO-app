@@ -121,6 +121,16 @@ use panes::voiceover::VoiceoverMsg;
 use studio::{ASPECTS, Models, OUTPUTS, RATES, SIZES, Studio};
 use ui::*;
 
+/// Hands the speech engine the keys its online voices read with, from the
+/// preferences: for an agent's MCP server, which has no Settings page to
+/// do it.
+pub fn load_speech_keys(dirs: &concat_host::AppDirs) {
+    let preferences = prefs::Preferences::load(dirs);
+    if let Some(key) = &preferences.elevenlabs_key {
+        concat_speech::elevenlabs::set_key(key);
+    }
+}
+
 /// Opens this run's log file and makes it where the app writes things down.
 ///
 /// Each entry point calls this before [`run`], because each knows where its
@@ -2590,6 +2600,11 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     }));
     app.on_settings_assistant_path_edited(on_window!(|state, text: SharedString| {
         state.handle(Msg::Settings(SettingsMsg::AssistantPathEdited(
+            text.to_string(),
+        )));
+    }));
+    app.on_settings_elevenlabs_key_edited(on_window!(|state, text: SharedString| {
+        state.handle(Msg::Settings(SettingsMsg::ElevenLabsKeyEdited(
             text.to_string(),
         )));
     }));
