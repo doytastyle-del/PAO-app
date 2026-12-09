@@ -16,8 +16,9 @@
 //!
 //! What the page asks of a browser, the window does:
 //!
-//! - Links to Facebook, TikTok, Douyin and 1688 open in the person's
-//!   browser, where they are signed in, and the panel keeps its page.
+//! - Links to Facebook, TikTok, Douyin and 1688 open in a window of PAO's,
+//!   signed in as that platform's scanner is (`san_hang_browser`), and the
+//!   panel keeps its page.
 //! - A download goes to Downloads, and the Downloads stack in the Dock
 //!   says so as it does for a browser's.
 //! - `alert` and `confirm` ask in the system's dialog.
@@ -56,23 +57,23 @@ unsafe extern "C" {}
 /// (winit's view is flipped).
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
-struct Point {
-    x: f64,
-    y: f64,
+pub(crate) struct Point {
+    pub(crate) x: f64,
+    pub(crate) y: f64,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
-struct Size {
-    width: f64,
-    height: f64,
+pub(crate) struct Size {
+    pub(crate) width: f64,
+    pub(crate) height: f64,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
-struct Rect {
-    origin: Point,
-    size: Size,
+pub(crate) struct Rect {
+    pub(crate) origin: Point,
+    pub(crate) size: Size,
 }
 
 // SAFETY: the layouts above are CGPoint, CGSize and CGRect's on a 64-bit
@@ -142,7 +143,7 @@ define_class!(
         // ── WKUIDelegate ──
 
         /// A link meant for a window of its own - the page opens the
-        /// posts, videos and shops it lists that way: the browser.
+        /// posts, videos and shops it lists that way: a window of PAO's.
         #[unsafe(method(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:))]
         fn create_web_view(
             &self,
@@ -624,7 +625,8 @@ fn edit_keys(web: &Retained<AnyObject>) -> Option<Retained<AnyObject>> {
     let handler = RcBlock::new(move |event: NonNull<AnyObject>| -> *mut AnyObject {
         // SAFETY: the event AppKit hands its monitors, on the main thread.
         let event_ref = unsafe { event.as_ref() };
-        if let Some(action) = edit_action(event_ref)
+        if in_page_window(event_ref, &page)
+            && let Some(action) = edit_action(event_ref)
             && let Some(keys) = page_keys(&page)
         {
             // Straight to what has the keyboard, and up its responder
@@ -651,8 +653,19 @@ fn edit_keys(web: &Retained<AnyObject>) -> Option<Retained<AnyObject>> {
     }
 }
 
+/// Whether a key press came to the page's own window: one typed in another
+/// window of PAO's - a sign-in window's field - is that window's.
+fn in_page_window(event: &AnyObject, web: &AnyObject) -> bool {
+    // SAFETY: NSEvent's and NSView's own getters, on the main thread.
+    unsafe {
+        let window: *mut AnyObject = msg_send![event, window];
+        let own: *mut AnyObject = msg_send![web, window];
+        !window.is_null() && std::ptr::eq(window, own)
+    }
+}
+
 /// The editing action a key press is a shortcut for, if any.
-fn edit_action(event: &AnyObject) -> Option<Sel> {
+pub(crate) fn edit_action(event: &AnyObject) -> Option<Sel> {
     // NSEventModifierFlagShift, Control, Option, Command.
     const SHIFT: u64 = 1 << 17;
     const CONTROL: u64 = 1 << 18;
@@ -702,7 +715,7 @@ fn page_keys(web: &AnyObject) -> Option<Retained<AnyObject>> {
 }
 
 /// What a navigation in the page may do: a download asked for downloads,
-/// another site taking the page's place goes to the browser instead, and
+/// another site taking the page's place goes to a window of PAO's, and
 /// the rest - the page's own links, frames, blobs - goes ahead.
 fn policy_for(action: &AnyObject) -> isize {
     // SAFETY: WKNavigationAction's and WKFrameInfo's own getters.
@@ -751,19 +764,14 @@ fn url_of_action(action: &AnyObject) -> Option<String> {
     }
 }
 
+/// A link to the web: in a window of PAO's, signed in as that platform's
+/// scanner is (`san_hang_browser`), Chrome being no longer needed.
 fn open_in_browser(url: &str) {
-    let Some(url) = NSURL::URLWithString(&NSString::from_str(url)) else {
-        return;
-    };
-    // SAFETY: NSWorkspace's own method, on the main thread.
-    let _: Bool = unsafe {
-        let workspace: Retained<AnyObject> = msg_send![class!(NSWorkspace), sharedWorkspace];
-        msg_send![&workspace, openURL: &*url]
-    };
+    crate::san_hang_browser::open_link(url);
 }
 
 /// Asks in the system's dialog: an alert's one button, or a confirm's two.
-fn ask(message: &NSString, confirm: bool) -> bool {
+pub(crate) fn ask(message: &NSString, confirm: bool) -> bool {
     // SAFETY: NSAlert's own constructor and methods, on the main thread.
     unsafe {
         let alert: Retained<AnyObject> = msg_send![class!(NSAlert), new];
@@ -836,7 +844,7 @@ fn is_ready() -> bool {
 /// Whether a navigation was cut short by the page's own choice rather than
 /// failed: cancelled (`NSURLErrorCancelled`), or turned into a download
 /// (`WebKitErrorFrameLoadInterruptedByPolicyChange`).
-fn interrupted(error: &AnyObject) -> bool {
+pub(crate) fn interrupted(error: &AnyObject) -> bool {
     // SAFETY: NSError's own getters.
     let (domain, code) = unsafe {
         let domain: Option<Retained<NSString>> = msg_send![error, domain];
@@ -849,7 +857,7 @@ fn interrupted(error: &AnyObject) -> bool {
     (domain == "NSURLErrorDomain" && code == -999) || (domain == "WebKitErrorDomain" && code == 102)
 }
 
-fn describe(error: &AnyObject) -> String {
+pub(crate) fn describe(error: &AnyObject) -> String {
     // SAFETY: NSError's own getter.
     let text: Option<Retained<NSString>> = unsafe { msg_send![error, localizedDescription] };
     text.map(|text| text.to_string()).unwrap_or_default()
