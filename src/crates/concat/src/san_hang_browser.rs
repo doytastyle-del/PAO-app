@@ -1075,8 +1075,18 @@ fn mouse(conn: u64, page: u64, message: &Value) -> Result<(), String> {
         ];
         let event = event.ok_or("the mouse event could not be made")?;
         match kind {
+            // WKWebView has no `mouseMoved:`: its tracking area takes moves
+            // and drops any the real pointer is not under. WebKit's own
+            // simulated move is the one that reaches the page; a macOS
+            // without it has the move left out.
             MOVED => {
-                let _: () = msg_send![&parts.web, mouseMoved: &*event];
+                let simulate = sel!(_simulateMouseMove:);
+                let can: bool = msg_send![&parts.web, respondsToSelector: simulate];
+                if can {
+                    let _: () = msg_send![&parts.web, _simulateMouseMove: &*event];
+                } else {
+                    log::debug!("san hang browser: this web view cannot be moved over");
+                }
             }
             LEFT_DOWN => {
                 let _: () = msg_send![&parts.web, mouseDown: &*event];
