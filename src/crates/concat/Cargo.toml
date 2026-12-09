@@ -95,6 +95,9 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
     "NSString",
     "NSURL",
 ] }
+# Săn hàng win's page in the launch screen answers its web view's callbacks
+# with blocks; see src/san_hang_view.rs. Built already, for the same reason.
+block2 = "0.6"
 
 # The Vietnamese voices, Piper and Mimic 3, through sherpa-onnx linked
 # statically, on the ONNX Runtime ort links: Apple-silicon Macs and Linux

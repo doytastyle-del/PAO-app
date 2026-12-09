@@ -265,6 +265,19 @@ impl CustomApplicationHandler for DropHandler {
             self.wayland_tried = true;
             self.wayland = listen_for_wayland_drops(window, &self.arrived);
         }
+        // A press here is outside Săn hàng win's page, which takes its own:
+        // the keyboard comes back to the window's fields.
+        #[cfg(target_os = "macos")]
+        if let (
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                ..
+            },
+            Some(window),
+        ) = (event, winit_window)
+        {
+            crate::san_hang_view::take_keys_back(window);
+        }
         // Safe start's two signs that the launch got its window: Slint
         // draws the frame as it handles this redraw, and a person presses
         // only what they can see. Before the match, whose arms may return.

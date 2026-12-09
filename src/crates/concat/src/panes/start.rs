@@ -48,8 +48,10 @@ pub enum StartMsg {
     OpenChosen(PathBuf),
     /// Make a project of a CapCut draft, picked from CapCut's drafts.
     ImportCapcut,
-    /// Open Săn hàng win, the person's product finder, in the browser.
-    OpenSanHang,
+    /// Show Săn hàng win, the person's product finder, in the projects'
+    /// panel, or the projects again. The window places the page itself
+    /// once the panel says where it is (`san_hang_view::place`).
+    ShowSanHang(bool),
     OpenRecent(String),
     ForgetRecent(String),
     /// Show a project's folder in the file manager.
@@ -152,6 +154,9 @@ pub struct StartPane {
     /// sheet is about to make: imported into it once it opens, and let go
     /// if the sheet is put down instead.
     pub dropped: Vec<PathBuf>,
+    /// The projects' panel shows Săn hàng win, the person's product
+    /// finder, instead of the projects; see san_hang.rs.
+    pub san_hang_page: bool,
 }
 
 impl Default for StartPane {
@@ -175,6 +180,7 @@ impl Default for StartPane {
             query: String::new(),
             sort: SORT_RECENT,
             dropped: Vec::new(),
+            san_hang_page: false,
         }
     }
 }
@@ -322,20 +328,7 @@ impl StartPane {
                     },
                 );
             }
-            // Its launcher runs on a thread of its own; a failure comes
-            // back to the window as a notice saying where to look.
-            StartMsg::OpenSanHang => crate::san_hang::open(|_| {
-                let _ = slint::invoke_from_event_loop(move || {
-                    crate::host::Shell::with(|shell, app| {
-                        // A native dialog's own loop has the window's state:
-                        // the log has said it, and the person is busy.
-                        if let Ok(mut studio) = shell.studio.try_borrow_mut() {
-                            studio.notify(&t("start.sanHangFailed"), true);
-                            studio.publish(&app, &shell.models);
-                        }
-                    });
-                });
-            }),
+            StartMsg::ShowSanHang(shown) => self.san_hang_page = shown,
             // Both of the grid's verbs report through the toast, as Open
             // does: the sheet is down while a card is pressed, and a notice
             // inside it would go unseen.
@@ -632,6 +625,7 @@ impl StartPane {
             dropped: self.dropped.len() as i32,
             query: self.query.as_str().into(),
             sort: self.sort,
+            san_hang_page: self.san_hang_page,
         }
     }
 }

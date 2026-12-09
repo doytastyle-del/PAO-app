@@ -64,6 +64,7 @@ import {
     ChipOption,
     NewProjectDialog,
     RecentProjectData,
+    SanHangPage,
     StartData,
     StartScreen,
 } from "start.slint";
@@ -118,6 +119,7 @@ import {
 import { SpeedRamp } from "inspector/speed-ramp.slint";
 
 export {
+    SanHangPage,
     Curves,
     Fmt,
     Focus,
@@ -293,8 +295,9 @@ export component App inherits Window {
     callback start-open();
     /// Make a project of a CapCut draft (#477).
     callback start-import-capcut();
-    /// Open Săn hàng win, the person's product finder; see san_hang.rs.
-    callback start-open-san-hang();
+    /// Show Săn hàng win, the person's product finder, in the launch
+    /// screen's projects panel, or the projects again; see san_hang.rs.
+    callback start-show-san-hang(shown: bool);
     callback start-open-recent(path: string);
     callback start-forget-recent(path: string);
     callback start-reveal-recent(path: string);
@@ -314,6 +317,13 @@ export component App inherits Window {
     in property <bool> capcut;
     /// Săn hàng win is on this machine; see san_hang.rs.
     in property <bool> san-hang;
+    /// Săn hàng win's page is to be seen: the launch screen up, the panel
+    /// showing it, wide enough to have the panel (start.slint's 680px), and
+    /// no sheet over it - the page is the system's web view laid over the
+    /// window, and would cover a sheet. Rust places it (san_hang_view.rs).
+    out property <bool> san-hang-visible: root.on-start && root.start.san-hang-page
+        && !root.phone && root.width >= 680px && !root.sheet-open;
+    changed san-hang-visible => { SanHangPage.placed(); }
 
     // Title bar. The drag/maximize pair must be handled in main.rs — a window
     // cannot drag itself from inside the scene graph; the rest are seams like
@@ -799,11 +809,12 @@ export component App inherits Window {
                 can-drop: root.can-drop;
                 capcut: root.capcut;
                 san-hang: root.san-hang;
+                san-hang-page: root.start.san-hang-page;
 
                 compose => { root.start-compose(); }
                 open => { root.start-open(); }
                 import-capcut => { root.start-import-capcut(); }
-                open-san-hang => { root.start-open-san-hang(); }
+                show-san-hang(shown) => { root.start-show-san-hang(shown); }
                 open-settings => { root.open-settings(); }
                 open-recent(path) => { root.start-open-recent(path); }
                 forget-recent(path) => { root.start-forget-recent(path); }

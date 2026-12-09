@@ -73,6 +73,9 @@ mod panes;
 mod prefs;
 mod presets;
 mod san_hang;
+/// Săn hàng win's page, laid over the launch screen's projects panel.
+#[cfg(target_os = "macos")]
+mod san_hang_view;
 mod smoke_assistant;
 mod smoke_export;
 mod smoke_live;
@@ -566,7 +569,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     app.set_app_version(env!("CARGO_PKG_VERSION").into());
     app.set_can_drop(cfg!(not(target_os = "ios")));
     app.set_capcut(concat_host::capcut::drafts_folder().is_some());
-    app.set_san_hang(san_hang::launcher().is_some());
+    app.set_san_hang(san_hang::folder().is_some());
 
     // The user's own packages - imported looks, and any effect folder they
     // or the community wrote - sit beside the built-ins from the first
@@ -1105,9 +1108,20 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     app.on_start_import_capcut(on_window!(|state| {
         state.handle(Msg::Start(StartMsg::ImportCapcut));
     }));
-    app.on_start_open_san_hang(on_window!(|state| {
-        state.handle(Msg::Start(StartMsg::OpenSanHang));
+    app.on_start_show_san_hang(on_window!(|state, shown: bool| {
+        state.handle(Msg::Start(StartMsg::ShowSanHang(shown)));
     }));
+    // Săn hàng win's page goes where the projects' panel says it is, and
+    // away when the panel, the launch screen or the room for it does.
+    #[cfg(target_os = "macos")]
+    {
+        let window = app.as_weak();
+        app.global::<SanHangPage>().on_placed(move || {
+            if let Some(app) = window.upgrade() {
+                san_hang_view::place(&app);
+            }
+        });
+    }
     app.on_start_open_recent(on_window!(|state, path: SharedString| {
         state.handle(Msg::Start(StartMsg::OpenRecent(path.to_string())));
     }));
