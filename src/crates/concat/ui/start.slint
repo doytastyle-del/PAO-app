@@ -151,6 +151,26 @@ export struct StartData {
     /// recent first, 1 by name.
     query: string,
     sort: int,
+    /// The projects' panel shows Săn hàng win, the person's product
+    /// finder, instead of the projects.
+    san-hang-page: bool,
+}
+
+// Where Săn hàng win's page goes: the projects' panel, in the window's
+// logical pixels. The page is a web view of the system's, laid over the
+// window rather than drawn in it (san_hang_view.rs), so Rust has to be told
+// where the panel is, and again each time it moves or changes size.
+export global SanHangPage {
+    in-out property <length> x;
+    in-out property <length> y;
+    in-out property <length> width;
+    in-out property <length> height;
+    /// The page could not be had: its server would not start, or it
+    /// would not load. The panel says so in its place, until the next try
+    /// - the page's next showing.
+    in-out property <bool> failed;
+    /// Something above changed, or the page came or went.
+    callback placed();
 }
 
 // ── the small parts ──────────────────────────────────────────────────────
@@ -1307,6 +1327,8 @@ component SideButton inherits Pressable {
     in property <Glyph> glyph;
     in property <string> title;
     in property <bool> primary;
+    /// The view the projects' panel shows now: Projects or Săn hàng win.
+    in property <bool> active;
 
     property <color> ink: root.primary ? Theme.launch-page : Theme.fg;
 
@@ -1315,7 +1337,7 @@ component SideButton inherits Pressable {
     height: 44px;
     background: root.primary
         ? (root.down ? Theme.fg.with-alpha(0.82) : root.lit ? Theme.fg.with-alpha(0.9) : Theme.fg)
-        : (root.lit || root.down ? Theme.launch-field : Theme.launch-raised);
+        : (root.active || root.lit || root.down ? Theme.launch-field : Theme.launch-raised);
     opacity: root.enabled ? 1.0 : 0.45;
 
     animate background { duration: 120ms; easing: cubic-bezier(0.4, 0, 0.2, 1); }
@@ -1777,11 +1799,14 @@ component WideHome inherits Rectangle {
     in property <bool> capcut;
     /// Săn hàng win, the person's product finder, is on this machine.
     in property <bool> san-hang;
+    /// The projects' panel shows Săn hàng win.
+    in property <bool> san-hang-page;
 
     callback compose();
     callback open();
     callback import-capcut();
-    callback open-san-hang();
+    /// Show Săn hàng win in the projects' panel, or the projects again.
+    callback show-san-hang(shown: bool);
     callback open-recent(path: string);
     callback forget-recent(path: string);
     callback reveal-recent(path: string);
@@ -1811,7 +1836,7 @@ component WideHome inherits Rectangle {
         border-radius: 18px;
         background: Theme.launch-panel;
 
-        property <int> verbs: 2 + (root.capcut ? 1 : 0) + (root.san-hang ? 1 : 0);
+        property <int> verbs: 2 + (root.capcut ? 1 : 0) + (root.san-hang ? 2 : 0);
         property <length> verbs-h: self.verbs * 44px + (self.verbs - 1) * 8px;
         property <length> links-h: Links.desk.length * 34px;
         property <length> news-h: 156px;
@@ -1860,10 +1885,21 @@ component WideHome inherits Rectangle {
                 clicked => { root.import-capcut(); }
             }
 
+            // The panel's two views, where Săn hàng win is on this machine.
+            if root.san-hang: Rectangle { height: 4px; }
+
+            if root.san-hang: SideButton {
+                glyph: Glyph.film;
+                title: I18n.t("start.projectsView");
+                active: !root.san-hang-page;
+                clicked => { root.show-san-hang(false); }
+            }
+
             if root.san-hang: SideButton {
                 glyph: Glyph.tag;
                 title: I18n.t("start.sanHang");
-                clicked => { root.open-san-hang(); }
+                active: root.san-hang-page;
+                clicked => { root.show-san-hang(true); }
             }
 
             Rectangle { vertical-stretch: 1; }
@@ -1887,6 +1923,25 @@ component WideHome inherits Rectangle {
         }
     }
 
+    // Where the panel is, for Săn hàng win's page: told on the way in
+    // and whenever it moves or changes size. See SanHangPage.
+    property <length> page-x: main.absolute-position.x;
+    property <length> page-y: main.absolute-position.y;
+    property <length> page-width: main.width;
+    property <length> page-height: main.height;
+    function place-page() {
+        SanHangPage.x = root.page-x;
+        SanHangPage.y = root.page-y;
+        SanHangPage.width = root.page-width;
+        SanHangPage.height = root.page-height;
+        SanHangPage.placed();
+    }
+    init => { root.place-page(); }
+    changed page-x => { root.place-page(); }
+    changed page-y => { root.place-page(); }
+    changed page-width => { root.place-page(); }
+    changed page-height => { root.place-page(); }
+
     // ── the projects ─────────────────────────────────────────────────
     main := Rectangle {
         x: side.x + side.width + root.gutter;
@@ -1897,7 +1952,22 @@ component WideHome inherits Rectangle {
         background: Theme.launch-panel;
         clip: true;
 
+        // Under the page while its server starts, and where it would be
+        // if it could not: the page covers it once it has loaded.
+        if root.san-hang-page: Text {
+            x: (parent.width - self.width) / 2;
+            width: Math.min(parent.width - 48px, 520px);
+            height: parent.height;
+            text: SanHangPage.failed ? I18n.t("start.sanHangFailed") : I18n.t("start.sanHangLoading");
+            color: Theme.fg-muted;
+            font-size: Theme.fs-prose;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+
         flick := Flickable {
+            visible: !root.san-hang-page;
             content-width: self.width;
             content-height: Math.max(self.height, body.preferred-height);
             interactive: body.preferred-height > self.height;
@@ -2046,12 +2116,10 @@ component NarrowHome inherits Rectangle {
     /// https://github.com/jub0t/Concat/issues/222
     in property <bool> phone;
     in property <bool> capcut;
-    in property <bool> san-hang;
 
     callback compose();
     callback open();
     callback import-capcut();
-    callback open-san-hang();
     callback open-settings();
     callback open-recent(path: string);
     callback forget-recent(path: string);
@@ -2110,15 +2178,6 @@ component NarrowHome inherits Rectangle {
                         label: I18n.t("start.importCapcut");
                         enabled: !root.busy;
                         clicked => { root.import-capcut(); }
-                    }
-                }
-
-                if root.san-hang && !root.phone: VerticalLayout {
-                    alignment: center;
-                    BarAction {
-                        glyph: Glyph.tag;
-                        label: I18n.t("start.sanHang");
-                        clicked => { root.open-san-hang(); }
                     }
                 }
 
@@ -2238,6 +2297,9 @@ export component StartScreen inherits Rectangle {
     in property <bool> capcut;
     /// Săn hàng win, the person's product finder, is on this machine.
     in property <bool> san-hang;
+    /// The projects' panel shows Săn hàng win. Only the wide home has the
+    /// panel; the window hides the page below that width (app.slint).
+    in property <bool> san-hang-page;
 
     /// Put up the sheet a new project is described on.
     callback compose();
@@ -2245,8 +2307,8 @@ export component StartScreen inherits Rectangle {
     callback open();
     /// Make a project of a CapCut draft, picked from CapCut's drafts.
     callback import-capcut();
-    /// Open Săn hàng win in the browser.
-    callback open-san-hang();
+    /// Show Săn hàng win in the projects' panel, or the projects again.
+    callback show-san-hang(shown: bool);
     callback open-recent(path: string);
     callback forget-recent(path: string);
     callback reveal-recent(path: string);
@@ -2273,10 +2335,11 @@ export component StartScreen inherits Rectangle {
         can-drop: root.can-drop;
         capcut: root.capcut;
         san-hang: root.san-hang;
+        san-hang-page: root.san-hang-page;
         compose => { root.compose(); }
         open => { root.open(); }
         import-capcut => { root.import-capcut(); }
-        open-san-hang => { root.open-san-hang(); }
+        show-san-hang(shown) => { root.show-san-hang(shown); }
         open-recent(path) => { root.open-recent(path); }
         forget-recent(path) => { root.forget-recent(path); }
         reveal-recent(path) => { root.reveal-recent(path); }
@@ -2295,11 +2358,9 @@ export component StartScreen inherits Rectangle {
         version: root.version;
         phone: root.phone;
         capcut: root.capcut;
-        san-hang: root.san-hang;
         compose => { root.compose(); }
         open => { root.open(); }
         import-capcut => { root.import-capcut(); }
-        open-san-hang => { root.open-san-hang(); }
         open-settings => { root.open-settings(); }
         open-recent(path) => { root.open-recent(path); }
         forget-recent(path) => { root.forget-recent(path); }
