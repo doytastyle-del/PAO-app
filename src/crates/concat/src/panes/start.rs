@@ -48,6 +48,8 @@ pub enum StartMsg {
     OpenChosen(PathBuf),
     /// Make a project of a CapCut draft, picked from CapCut's drafts.
     ImportCapcut,
+    /// Open Săn hàng win, the person's product finder, in the browser.
+    OpenSanHang,
     OpenRecent(String),
     ForgetRecent(String),
     /// Show a project's folder in the file manager.
@@ -320,6 +322,20 @@ impl StartPane {
                     },
                 );
             }
+            // Its launcher runs on a thread of its own; a failure comes
+            // back to the window as a notice saying where to look.
+            StartMsg::OpenSanHang => crate::san_hang::open(|_| {
+                let _ = slint::invoke_from_event_loop(move || {
+                    crate::host::Shell::with(|shell, app| {
+                        // A native dialog's own loop has the window's state:
+                        // the log has said it, and the person is busy.
+                        if let Ok(mut studio) = shell.studio.try_borrow_mut() {
+                            studio.notify(&t("start.sanHangFailed"), true);
+                            studio.publish(&app, &shell.models);
+                        }
+                    });
+                });
+            }),
             // Both of the grid's verbs report through the toast, as Open
             // does: the sheet is down while a card is pressed, and a notice
             // inside it would go unseen.
