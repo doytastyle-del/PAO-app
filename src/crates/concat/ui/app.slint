@@ -293,6 +293,8 @@ export component App inherits Window {
     callback start-open();
     /// Make a project of a CapCut draft (#477).
     callback start-import-capcut();
+    /// Open Săn hàng win, the person's product finder; see san_hang.rs.
+    callback start-open-san-hang();
     callback start-open-recent(path: string);
     callback start-forget-recent(path: string);
     callback start-reveal-recent(path: string);
@@ -310,6 +312,8 @@ export component App inherits Window {
     in property <bool> can-drop;
     /// CapCut keeps drafts on this machine; see `concat_host::capcut`.
     in property <bool> capcut;
+    /// Săn hàng win is on this machine; see san_hang.rs.
+    in property <bool> san-hang;
 
     // Title bar. The drag/maximize pair must be handled in main.rs — a window
     // cannot drag itself from inside the scene graph; the rest are seams like
@@ -794,10 +798,12 @@ export component App inherits Window {
                 version: root.app-version;
                 can-drop: root.can-drop;
                 capcut: root.capcut;
+                san-hang: root.san-hang;
 
                 compose => { root.start-compose(); }
                 open => { root.start-open(); }
                 import-capcut => { root.start-import-capcut(); }
+                open-san-hang => { root.start-open-san-hang(); }
                 open-settings => { root.open-settings(); }
                 open-recent(path) => { root.start-open-recent(path); }
                 forget-recent(path) => { root.start-forget-recent(path); }
