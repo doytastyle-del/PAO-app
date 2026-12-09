@@ -73,6 +73,9 @@ mod panes;
 mod prefs;
 mod presets;
 mod san_hang;
+/// The browser Săn hàng win's scanners sign in and read with.
+#[cfg(target_os = "macos")]
+mod san_hang_browser;
 /// Săn hàng win's page, laid over the launch screen's projects panel.
 #[cfg(target_os = "macos")]
 mod san_hang_view;
@@ -570,6 +573,8 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     app.set_can_drop(cfg!(not(target_os = "ios")));
     app.set_capcut(concat_host::capcut::drafts_folder().is_some());
     app.set_san_hang(san_hang::folder().is_some());
+    #[cfg(target_os = "macos")]
+    san_hang_browser::start();
 
     // The user's own packages - imported looks, and any effect folder they
     // or the community wrote - sit beside the built-ins from the first
