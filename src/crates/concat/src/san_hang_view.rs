@@ -46,7 +46,7 @@ use slint::winit_030::winit::window::Window as WinitWindow;
 
 use crate::host::Shell;
 use crate::i18n::t;
-use crate::ui::{App, SanHangPage};
+use crate::ui::{App, SanHangPage, Theme};
 
 // WKWebView and its kin, which nothing else in the window links.
 #[link(name = "WebKit", kind = "framework")]
@@ -120,6 +120,8 @@ struct Page {
     frame: Rect,
     hidden: bool,
     load: Load,
+    /// The colours last handed to the page; see `theme_script`.
+    theme: String,
 }
 
 thread_local! {
@@ -333,12 +335,13 @@ pub fn place(app: &App) {
             height: f64::from(logical[3].max(0.0)) * per_point,
         },
     };
+    let theme = theme_script(app);
     let made = PAGE.with(|cell| cell.borrow().is_some());
     if !made {
         if !visible {
             return;
         }
-        let Some(page) = make(app) else {
+        let Some(page) = make(app, theme.clone()) else {
             return;
         };
         PAGE.with(|cell| *cell.borrow_mut() = Some(page));
@@ -360,6 +363,12 @@ pub fn place(app: &App) {
             load_now = true;
         }
         panel.set_failed(page.load == Load::Failed);
+        // The look changed in Settings - shown again as its sheet closes,
+        // so the page takes it on before it is seen.
+        if theme != page.theme {
+            set_theme(&page.web, &theme);
+            page.theme = theme;
+        }
         if frame != page.frame {
             page.frame = frame;
             // SAFETY: NSView's own setter, on the main thread.
@@ -386,8 +395,83 @@ pub fn place(app: &App) {
     }
 }
 
+/// PAO's own colours, for the page to paint itself in: Săn hàng win's
+/// stylesheet maps them onto its own (`html[data-pao]` in app.css). The
+/// launch screen's ladder - the panel the page sits in, its cards and
+/// fields - its ink and hairlines, and the accent chosen in Settings, so
+/// the page reads as the panel it fills, in the dark look or the light.
+fn theme_script(app: &App) -> String {
+    let theme = app.global::<Theme>();
+    let colours = [
+        ("page", theme.get_launch_page()),
+        ("panel", theme.get_launch_panel()),
+        ("well", theme.get_launch_well()),
+        ("raised", theme.get_launch_raised()),
+        ("field", theme.get_launch_field()),
+        ("field-active", theme.get_launch_field_active()),
+        ("line", theme.get_line()),
+        ("line-strong", theme.get_line_strong()),
+        ("fg", theme.get_fg()),
+        ("fg-muted", theme.get_fg_muted()),
+        ("fg-dim", theme.get_fg_dim()),
+        ("fg-hot", theme.get_fg_hot()),
+        ("accent", theme.get_accent()),
+        ("accent-soft", theme.get_accent_soft()),
+        ("on-accent", theme.get_on_accent()),
+        ("warn", theme.get_warn()),
+        ("danger", theme.get_danger()),
+        ("danger-soft", theme.get_danger_soft()),
+    ];
+    let look = if theme.get_dark() { "dark" } else { "light" };
+    let mut script = format!("(function(h){{h.dataset.pao='{look}';var s=h.style;");
+    for (name, colour) in colours {
+        script.push_str(&format!("s.setProperty('--pao-{name}','{}');", css(colour)));
+    }
+    script.push_str("})(document.documentElement);");
+    script
+}
+
+fn css(colour: slint::Color) -> String {
+    format!(
+        "rgba({}, {}, {}, {:.3})",
+        colour.red(),
+        colour.green(),
+        colour.blue(),
+        f32::from(colour.alpha()) / 255.0
+    )
+}
+
+/// `source`, run in the page as its document starts, before anything of
+/// it is drawn: on every load, its own reloads included.
+fn user_script(source: &str) -> Retained<AnyObject> {
+    let source = NSString::from_str(source);
+    // WKUserScriptInjectionTimeAtDocumentStart.
+    const AT_START: isize = 0;
+    // SAFETY: WKUserScript's own initialiser, on the main thread.
+    unsafe {
+        let script: Allocated<AnyObject> = msg_send![class!(WKUserScript), alloc];
+        msg_send![script, initWithSource: &*source, injectionTime: AT_START, forMainFrameOnly: true]
+    }
+}
+
+/// New colours for the page: run now, and kept for its next loads.
+fn set_theme(web: &AnyObject, script: &str) {
+    // SAFETY: WKWebView's, its configuration's and its content controller's
+    // own methods, on the main thread. The configuration it returns is a
+    // copy, but its content controller is the web view's own.
+    unsafe {
+        let configuration: Retained<AnyObject> = msg_send![web, configuration];
+        let scripts: Retained<AnyObject> = msg_send![&configuration, userContentController];
+        let _: () = msg_send![&scripts, removeAllUserScripts];
+        let _: () = msg_send![&scripts, addUserScript: &*user_script(script)];
+        let source = NSString::from_str(script);
+        let done: Option<&Block<dyn Fn(*mut AnyObject, *mut AnyObject)>> = None;
+        let _: () = msg_send![web, evaluateJavaScript: &*source, completionHandler: done];
+    }
+}
+
 /// The web view, made hidden over the window's view.
-fn make(app: &App) -> Option<Page> {
+fn make(app: &App, theme: String) -> Option<Page> {
     let mtm = MainThreadMarker::new()?;
     let view = content_view_of(app)?;
     let delegate = Delegate::new(mtm);
@@ -398,6 +482,8 @@ fn make(app: &App) -> Option<Page> {
         let configuration: Retained<AnyObject> = msg_send![class!(WKWebViewConfiguration), new];
         let name = NSString::from_str("PAO");
         let _: () = msg_send![&configuration, setApplicationNameForUserAgent: &*name];
+        let scripts: Retained<AnyObject> = msg_send![&configuration, userContentController];
+        let _: () = msg_send![&scripts, addUserScript: &*user_script(&theme)];
         let web: Allocated<AnyObject> = msg_send![class!(WKWebView), alloc];
         let web: Retained<AnyObject> =
             msg_send![web, initWithFrame: Rect::default(), configuration: &*configuration];
@@ -422,6 +508,7 @@ fn make(app: &App) -> Option<Page> {
         frame: Rect::default(),
         hidden: true,
         load: Load::Idle,
+        theme,
     })
 }
 
