@@ -85,6 +85,16 @@ libc = "0.2"
 # `leave` in lib.rs.
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
+# The Apple Event that asks the app to open files and folders - Open With,
+# `open -a PAO <path>`, another app handing over a project it made - through
+# the Objective-C runtime; see src/open_documents.rs. The versions the
+# window's backend already builds, so nothing new is compiled for them.
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSString",
+    "NSURL",
+] }
 
 # The Vietnamese voices, Piper and Mimic 3, through sherpa-onnx linked
 # statically, on the ONNX Runtime ort links: Apple-silicon Macs and Linux

@@ -74,3 +74,7 @@ Edits stay in memory until `project_save`, except on the project open in the win
 MCP over stdio, newline-delimited JSON-RPC 2.0. Both protocol eras are served: the `initialize` handshake (2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05) and the per-request `_meta` of 2026-07-28 with `server/discover`. `ping`, `tools/list`, `tools/call`, progress notifications for `export_wait`, `captions_transcribe`, `titles_read_aloud` and `voiceover_add`, and `notifications/cancelled` are supported. Standard output carries only protocol; the server logs to standard error.
 
 For scripts that do not speak MCP, the same API is served as JSON-RPC lines on a socket from Settings > Automation; `PAO --schema` prints its whole contract as JSON Schema.
+
+## Handing a project to the window (macOS)
+
+A script or another app that made a project with `--mcp headless` can show it to the person with `open -a PAO <project folder>`, once it has called `project_close` (or its server has exited) so the folder is no longer locked. The window opens it as File › Open does, whether PAO was running or not: a project already on screen is saved and closed first. Media files handed over the same way (`open -a PAO clip.mp4`, or Finder's Open With) go where dropping them on the window puts them: on the launch screen they start a new project, and otherwise they go into the open project's bin.

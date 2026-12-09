@@ -49,6 +49,9 @@ mod live;
 mod messages;
 mod meters;
 mod motion_tiles;
+/// What macOS asks the app to open: Open With, `open -a PAO <path>`.
+#[cfg(target_os = "macos")]
+mod open_documents;
 mod platform;
 /// What a phone's own crate installs before the window runs: the way to
 /// the system's file picker, and where a finished export is put so the
@@ -382,12 +385,68 @@ fn watch_window_thread() -> slint::Timer {
     tick
 }
 
+/// Files dragged in from outside the window, or handed over to open:
+/// where a drop of them goes.
+fn files_arrived(studio: &mut Studio, paths: Vec<std::path::PathBuf>) {
+    // Sound files dropped while the library shows its Audio page go into
+    // the user's own sounds, as its Import would take them; anything else,
+    // or the page not up, into the project's bin.
+    let to_library = studio.sounds.shown
+        && !paths.is_empty()
+        && paths.iter().all(|path| concat_host::sounds::is_sound(path));
+    if studio.on_start {
+        // On the launch screen there is no project to import into: a
+        // dropped project opens, and media starts one.
+        studio.handle(Msg::Start(StartMsg::Dropped(paths)));
+    } else if to_library {
+        studio.handle(Msg::Sounds(SoundsMsg::Import(paths)));
+    } else {
+        studio.handle(Msg::Media(MediaMsg::Import(paths)));
+    }
+}
+
+/// What macOS asked the app to open (see `open_documents`), on the event
+/// loop. A folder - a project, or a CapCut draft - opens as File › Open
+/// opens it, from the launch screen or over the project on screen, which
+/// is saved and closed first; files go where a drop of them would. Put off
+/// while a native dialog's own loop has the window's state.
+#[cfg(target_os = "macos")]
+pub(crate) fn open_requested() {
+    Shell::with(|shell, app| {
+        let paths = open_documents::take();
+        if paths.is_empty() {
+            return;
+        }
+        {
+            let Ok(mut studio) = shell.studio.try_borrow_mut() else {
+                open_documents::put_back(paths);
+                slint::Timer::single_shot(std::time::Duration::from_millis(250), open_requested);
+                return;
+            };
+            let (folders, files): (Vec<_>, Vec<_>) =
+                paths.into_iter().partition(|path| path.is_dir());
+            if let Some(folder) = folders.into_iter().next() {
+                studio.handle(Msg::Start(StartMsg::OpenChosen(folder)));
+            } else if !files.is_empty() {
+                files_arrived(&mut studio, files);
+            }
+        }
+        shell.studio.borrow_mut().refresh_art();
+        shell.studio.borrow().publish(&app, &shell.models);
+    });
+}
+
 fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint::PlatformError> {
     // What Import and a finished export reach on an iPhone. Android's own
     // crate installs its; iOS runs this crate's binary, so it is here.
     // https://github.com/jub0t/Concat/issues/332
     #[cfg(target_os = "ios")]
     ios::install();
+    // What Open With and `open -a PAO <path>` hand over, before the event
+    // loop starts: the event that launched the app comes as it finishes
+    // launching. See `open_documents`.
+    #[cfg(target_os = "macos")]
+    open_documents::install();
 
     // The interface scale: a percent of the display's own, applied once
     // the window is up and kept through moves between monitors; see
@@ -416,26 +475,7 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
     let gpu = platform::select_backend(
         |paths| {
             Shell::with(|shell, app| {
-                {
-                    let mut studio = shell.studio.borrow_mut();
-                    // Sound files dropped while the library shows its
-                    // Audio page go into the user's own sounds, as its
-                    // Import would take them; anything else, or the page
-                    // not up, into the project's bin.
-                    let to_library = studio.sounds.shown
-                        && !paths.is_empty()
-                        && paths.iter().all(|path| concat_host::sounds::is_sound(path));
-                    if studio.on_start {
-                        // On the launch screen there is no project to
-                        // import into: a dropped project opens, and media
-                        // starts one.
-                        studio.handle(Msg::Start(StartMsg::Dropped(paths)));
-                    } else if to_library {
-                        studio.handle(Msg::Sounds(SoundsMsg::Import(paths)));
-                    } else {
-                        studio.handle(Msg::Media(MediaMsg::Import(paths)));
-                    }
-                }
+                files_arrived(&mut shell.studio.borrow_mut(), paths);
                 shell.studio.borrow_mut().refresh_art();
                 shell.studio.borrow().publish(&app, &shell.models);
             });
