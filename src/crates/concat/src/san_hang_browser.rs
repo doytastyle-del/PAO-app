@@ -525,8 +525,8 @@ fn make_page(
     };
     // SAFETY: WebKit's and AppKit's own constructors and setters, on the
     // main thread. The delegate is kept with the page, which the web view
-    // and its window are too; the private occlusion setter is asked for
-    // before it is sent.
+    // and its window are too; the private occlusion and mute setters are
+    // asked for before they are sent.
     let (web, window) = unsafe {
         let configuration: Retained<AnyObject> = msg_send![class!(WKWebViewConfiguration), new];
         let _: () = msg_send![&configuration, setWebsiteDataStore: &*store];
@@ -562,6 +562,17 @@ fn make_page(
             msg_send![&web, respondsToSelector: sel!(_setWindowOcclusionDetectionEnabled:)];
         if occlusion {
             let _: () = msg_send![&web, _setWindowOcclusionDetectionEnabled: false];
+        }
+        // Its videos play without sound, as a tab Safari mutes: these
+        // windows are the scanners' (hidden, or a login the person only
+        // reads a code from), and a feed playing aloud behind the person's
+        // own work is only noise.
+        let mutes: bool = msg_send![&web, respondsToSelector: sel!(_setPageMuted:)];
+        if mutes {
+            // _WKMediaAudioMuted, of the NSUInteger _WKMediaMutedState.
+            let _: () = msg_send![&web, _setPageMuted: 1usize];
+        } else {
+            log::warn!("san hang browser: this web view cannot be muted");
         }
         let window = match shown {
             Shown::Hidden => hidden_window(frame),
