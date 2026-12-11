@@ -55,11 +55,18 @@ use chat::{Chat, Effect, Notice, RowKind, Step, Tone};
 /// exports, and nowhere else.
 pub const EXPORTS: &str = "exports";
 
-/// A model the assistant offers: Claude Code's alias for it, as its
-/// `--model` takes it, and its name and a note on it in the interface's
-/// language.
+/// A model the assistant offers: the word Preferences keep it by, the
+/// exact model `--model` is given for it, and its name and a note on it in
+/// the interface's language.
+///
+/// The exact ID rather than Claude Code's alias, so the version the picker
+/// names is the one that runs: an alias moves to whatever model the CLI
+/// was last updated to, and "Claude Opus 5.5" in the picker would then be
+/// a promise the conversation did not keep. A model newer than these is
+/// an ID typed in Settings until this list names it.
 pub struct ModelChoice {
     pub alias: &'static str,
+    pub id: &'static str,
     pub label: fn() -> String,
     pub note: fn() -> String,
 }
@@ -76,26 +83,31 @@ pub struct ModelChoice {
 pub const MODELS: [ModelChoice; 5] = [
     ModelChoice {
         alias: "sonnet",
+        id: "claude-sonnet-5-5",
         label: || t("assistant.modelSonnet"),
         note: || t("assistant.modelSonnetNote"),
     },
     ModelChoice {
         alias: "opus",
+        id: "claude-opus-5-5",
         label: || t("assistant.modelOpus"),
         note: || t("assistant.modelOpusNote"),
     },
     ModelChoice {
         alias: "haiku",
+        id: "claude-haiku-5-5",
         label: || t("assistant.modelHaiku"),
         note: || t("assistant.modelHaikuNote"),
     },
     ModelChoice {
         alias: "fable",
+        id: "claude-fable-5-2",
         label: || t("assistant.modelFable"),
         note: || t("assistant.modelFableNote"),
     },
     ModelChoice {
         alias: "default",
+        id: "default",
         label: || t("assistant.modelDefault"),
         note: String::new,
     },
@@ -1320,9 +1332,19 @@ fn model_id(prefs: &crate::prefs::AssistantPrefs) -> Option<&str> {
 }
 
 /// The model the next conversation runs, as `--model` takes it: the ID
-/// typed in Settings, when there is one, or the alias chosen.
+/// typed in Settings, when there is one, or the exact model of the one
+/// chosen.
 pub fn wanted_model(prefs: &crate::prefs::AssistantPrefs) -> String {
-    model_id(prefs).map_or_else(|| model_of(&prefs.model).to_owned(), str::to_owned)
+    model_id(prefs).map_or_else(|| choice_of(&prefs.model).id.to_owned(), str::to_owned)
+}
+
+/// The choice Preferences name, Sonnet when they name none of [`MODELS`].
+fn choice_of(chosen: &str) -> &'static ModelChoice {
+    let alias = model_of(chosen);
+    MODELS
+        .iter()
+        .find(|model| model.alias == alias)
+        .unwrap_or(&MODELS[0])
 }
 
 /// The models a picker offers, its names and its notes in the interface's
@@ -1363,11 +1385,11 @@ pub fn pick_model(prefs: &mut crate::prefs::AssistantPrefs, index: i32) -> Optio
 }
 
 /// A model as the conversation names it: one of [`MODELS`] by its name,
-/// any other by its ID.
+/// whether by its exact ID or the word it is kept by, any other by its ID.
 fn model_name(model: &str) -> String {
     MODELS
         .iter()
-        .find(|choice| choice.alias == model)
+        .find(|choice| choice.id == model || choice.alias == model)
         .map_or_else(|| model.to_owned(), |choice| (choice.label)())
 }
 
@@ -1699,6 +1721,34 @@ mod tests {
         assert_eq!(model_name("claude-x"), "claude-x");
     }
 
+    /// What runs is the version the picker names, never an alias the CLI
+    /// may since have moved on; "default" stays the plan's own choice. A
+    /// preference with no model, or one no longer offered, runs Sonnet's.
+    #[test]
+    fn each_choice_runs_the_exact_model_it_names() {
+        let wanted: Vec<String> = MODELS
+            .iter()
+            .map(|choice| wanted_model(&prefs(choice.alias, "")))
+            .collect();
+        assert_eq!(
+            wanted,
+            [
+                "claude-sonnet-5-5",
+                "claude-opus-5-5",
+                "claude-haiku-5-5",
+                "claude-fable-5-2",
+                "default",
+            ]
+        );
+        assert_eq!(wanted_model(&prefs("", "")), "claude-sonnet-5-5");
+        assert_eq!(wanted_model(&prefs("opusplan", "")), "claude-sonnet-5-5");
+        for choice in &MODELS {
+            assert!(valid_model_id(choice.id), "{}", choice.id);
+            assert_eq!(model_name(choice.id), (choice.label)());
+            assert_eq!(model_name(choice.alias), (choice.label)());
+        }
+    }
+
     #[test]
     fn preferences_saved_before_the_model_id_still_read() {
         for model in ["sonnet", "opus", "haiku"] {
@@ -1708,20 +1758,23 @@ mod tests {
             assert_eq!(read.assistant.model, model);
             assert_eq!(read.assistant.model_id, "");
             assert_eq!(read.assistant.claude_path, "/bin/claude");
-            assert_eq!(wanted_model(&read.assistant), model);
+            assert_eq!(wanted_model(&read.assistant), choice_of(model).id);
         }
     }
 
     #[test]
     fn a_typed_model_id_comes_before_the_choice_and_is_a_row_of_its_own() {
-        assert_eq!(wanted_model(&prefs("opus", "")), "opus");
+        assert_eq!(wanted_model(&prefs("opus", "")), "claude-opus-5-5");
         assert_eq!(
             wanted_model(&prefs("opus", " claude-sonnet-5 ")),
             "claude-sonnet-5"
         );
         // Not an ID: the choice stands.
-        assert_eq!(wanted_model(&prefs("opus", "--dangerously")), "opus");
-        assert_eq!(wanted_model(&prefs("opus", "a b")), "opus");
+        assert_eq!(
+            wanted_model(&prefs("opus", "--dangerously")),
+            "claude-opus-5-5"
+        );
+        assert_eq!(wanted_model(&prefs("opus", "a b")), "claude-opus-5-5");
 
         let (labels, notes, current) = model_options(&prefs("haiku", ""));
         assert_eq!((labels.len(), notes.len()), (MODELS.len(), MODELS.len()));
