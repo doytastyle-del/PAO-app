@@ -739,6 +739,13 @@ impl Studio {
                 let mut pane = std::mem::take(&mut self.media);
                 pane.update(msg, self);
                 self.media = pane;
+                // An edit the bin applies numbers the new media on the
+                // stand-in bin left here while the real one was out, and
+                // that numbering went with the stand-in. Unnumbered, a
+                // fresh import's card dragged "media:0", which names no
+                // row: the drop onto an empty timeline was refused until
+                // some other click renumbered it.
+                self.assign_media_rows();
             }
             crate::panes::Msg::Monitor(msg) => {
                 let mut pane = std::mem::take(&mut self.monitor);
