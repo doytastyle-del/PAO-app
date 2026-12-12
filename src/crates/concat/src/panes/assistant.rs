@@ -72,26 +72,27 @@ pub struct ModelChoice {
 }
 
 /// The models Settings and the pane's picker offer, in their order: the
-/// one list of them. Sonnet first and the default: an assistant turn
-/// reads some fifty thousand tokens of tool descriptions, and Sonnet
-/// spends the plan's limit slower than Opus. Any other model is a full ID
-/// typed in Settings (`AssistantPrefs::model_id`). No `opusplan`: in the
-/// CLI's print mode with `dontAsk` it never enters plan mode, so it ran
-/// Sonnet throughout, and a stored one now reads as Sonnet. "default" is
+/// one list of them. Opus first and the default, as PAO's owner chose: it
+/// edits best, though an assistant turn reads some fifty thousand tokens
+/// of tool descriptions and Opus spends the plan's limit faster than
+/// Sonnet, which is a pick away. Any other model is a full ID typed in
+/// Settings (`AssistantPrefs::model_id`). No `opusplan`: in the CLI's
+/// print mode with `dontAsk` it never enters plan mode, so it ran Sonnet
+/// throughout, and a stored one now reads as the default. "default" is
 /// the plan's default model: the assistant runs with `--setting-sources
 /// project`, so the person's own Claude Code settings are not read.
 pub const MODELS: [ModelChoice; 5] = [
-    ModelChoice {
-        alias: "sonnet",
-        id: "claude-sonnet-5-5",
-        label: || t("assistant.modelSonnet"),
-        note: || t("assistant.modelSonnetNote"),
-    },
     ModelChoice {
         alias: "opus",
         id: "claude-opus-5-5",
         label: || t("assistant.modelOpus"),
         note: || t("assistant.modelOpusNote"),
+    },
+    ModelChoice {
+        alias: "sonnet",
+        id: "claude-sonnet-5-5",
+        label: || t("assistant.modelSonnet"),
+        note: || t("assistant.modelSonnetNote"),
     },
     ModelChoice {
         alias: "haiku",
@@ -1305,8 +1306,9 @@ fn process_runs(_pid: u32) -> Option<bool> {
     None
 }
 
-/// The alias of the model chosen from [`MODELS`]: Sonnet for none, or for
-/// one no longer offered, so every preference saved before still reads.
+/// The alias of the model chosen from [`MODELS`]: the default, Opus, for
+/// none, or for one no longer offered, so every preference saved before
+/// still reads.
 pub fn model_of(chosen: &str) -> &'static str {
     MODELS
         .iter()
@@ -1338,7 +1340,7 @@ pub fn wanted_model(prefs: &crate::prefs::AssistantPrefs) -> String {
     model_id(prefs).map_or_else(|| choice_of(&prefs.model).id.to_owned(), str::to_owned)
 }
 
-/// The choice Preferences name, Sonnet when they name none of [`MODELS`].
+/// The choice Preferences name, Opus when they name none of [`MODELS`].
 fn choice_of(chosen: &str) -> &'static ModelChoice {
     let alias = model_of(chosen);
     MODELS
@@ -1712,9 +1714,10 @@ mod tests {
     }
 
     #[test]
-    fn sonnet_is_the_model_unless_another_is_chosen() {
-        assert_eq!(model_of(""), "sonnet");
-        assert_eq!(model_of("nonsense"), "sonnet");
+    fn opus_is_the_model_unless_another_is_chosen() {
+        assert_eq!(model_of(""), "opus");
+        assert_eq!(model_of("nonsense"), "opus");
+        assert_eq!(model_of("opusplan"), "opus");
         for alias in ["sonnet", "opus", "haiku", "fable", "default"] {
             assert_eq!(model_of(alias), alias);
         }
@@ -1723,7 +1726,7 @@ mod tests {
 
     /// What runs is the version the picker names, never an alias the CLI
     /// may since have moved on; "default" stays the plan's own choice. A
-    /// preference with no model, or one no longer offered, runs Sonnet's.
+    /// preference with no model, or one no longer offered, runs Opus's.
     #[test]
     fn each_choice_runs_the_exact_model_it_names() {
         let wanted: Vec<String> = MODELS
@@ -1733,15 +1736,15 @@ mod tests {
         assert_eq!(
             wanted,
             [
-                "claude-sonnet-5-5",
                 "claude-opus-5-5",
+                "claude-sonnet-5-5",
                 "claude-haiku-5-5",
                 "claude-fable-5-2",
                 "default",
             ]
         );
-        assert_eq!(wanted_model(&prefs("", "")), "claude-sonnet-5-5");
-        assert_eq!(wanted_model(&prefs("opusplan", "")), "claude-sonnet-5-5");
+        assert_eq!(wanted_model(&prefs("", "")), "claude-opus-5-5");
+        assert_eq!(wanted_model(&prefs("opusplan", "")), "claude-opus-5-5");
         for choice in &MODELS {
             assert!(valid_model_id(choice.id), "{}", choice.id);
             assert_eq!(model_name(choice.id), (choice.label)());
@@ -1788,17 +1791,19 @@ mod tests {
 
     #[test]
     fn picking_a_model_lets_a_typed_id_go_and_the_same_one_changes_nothing() {
-        let mut chosen = prefs("sonnet", "");
-        assert_eq!(pick_model(&mut chosen, 0), None, "already Sonnet");
-        assert_eq!(pick_model(&mut chosen, 1).as_deref(), Some("opus"));
-        assert_eq!(chosen, prefs("opus", ""));
+        let mut chosen = prefs("opus", "");
+        assert_eq!(pick_model(&mut chosen, 0), None, "already Opus");
+        assert_eq!(pick_model(&mut chosen, 1).as_deref(), Some("sonnet"));
+        assert_eq!(chosen, prefs("sonnet", ""));
+        // No choice saved reads as Opus, so picking it changes nothing.
+        assert_eq!(pick_model(&mut prefs("", ""), 0), None);
         let mut typed = prefs("opus", "claude-sonnet-5");
         // The ID's own row, and a row past the list: nothing.
         assert_eq!(pick_model(&mut typed, MODELS.len() as i32), None);
         assert_eq!(pick_model(&mut typed, -1), None);
         assert_eq!(typed, prefs("opus", "claude-sonnet-5"));
         // The alias it already had is a change while the ID stood before it.
-        assert_eq!(pick_model(&mut typed, 1).as_deref(), Some("opus"));
+        assert_eq!(pick_model(&mut typed, 0).as_deref(), Some("opus"));
         assert_eq!(typed, prefs("opus", ""));
     }
 
