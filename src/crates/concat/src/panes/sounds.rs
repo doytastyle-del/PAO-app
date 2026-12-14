@@ -16,6 +16,10 @@
 //!
 //! A card is named by an id with its shelf in front - `mine-…` - so one
 //! payload, `sound:<card>:<name>`, carries any shelf's sound.
+//!
+//! The Music library shelf lists tracks free of rights and without words
+//! (`concat_host::sounds::music_catalogue`) by mood; a track is downloaded
+//! the first time it is heard or laid down, its card showing how far.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -38,6 +42,8 @@ use crate::ui::{SoundCardData, VoiceCardData};
 const MINE: &str = "mine-";
 /// The prefix of a card id on the Concat shelf.
 const CONCAT: &str = "concat-";
+/// The prefix of a card id on the Music library shelf.
+const MUSIC: &str = "music-";
 
 /// The built-in shelf's categories, as the manifest names them; the
 /// sidebar shows them in the interface's language, after All, in this
@@ -47,6 +53,10 @@ const CONCAT: &str = "concat-";
 pub const CATEGORIES: [&str; 8] = [
     "Whoosh", "Impact", "Riser", "Pop", "Ding", "Fun", "Ambience", "Music",
 ];
+
+/// The Music library's moods, as its list names them; the sidebar shows
+/// them in the interface's language, after All, in this order.
+pub const MUSIC_CATEGORIES: [&str; 4] = ["Upbeat", "Playful", "Electronic", "Groove"];
 
 /// Where the Concat shelf stands.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -93,6 +103,9 @@ pub enum SoundsMsg {
     ConcatLoaded(Result<Option<Catalogue>, String>),
     /// A category of the Concat shelf picked: 0 All, then [`CATEGORIES`].
     ConcatCategory(i32),
+    /// A mood of the Music library picked: 0 All, then
+    /// [`MUSIC_CATEGORIES`].
+    MusicCategory(i32),
     /// A Concat sound's download, how far.
     Fetching(String, f32),
     /// A Concat sound's download is done.
@@ -114,6 +127,10 @@ pub struct SoundsPane {
     pub concat: ConcatState,
     /// The category shown: 0 All, then a row of [`CATEGORIES`].
     pub category: usize,
+    /// The Music library's tracks, and the mood shown: 0 All, then a row
+    /// of [`MUSIC_CATEGORIES`].
+    pub music: Catalogue,
+    pub music_category: usize,
     /// Downloads running, by card: how far, and what to do once in.
     fetching: HashMap<String, (f32, Then)>,
     /// Stops the downloads when the window goes.
@@ -141,6 +158,7 @@ impl SoundsPane {
                 ConcatState::Idle
             },
             catalogue: catalogue.unwrap_or_default(),
+            music: sounds::music_catalogue().unwrap_or_default(),
             dirs: Some(dirs.clone()),
             ..SoundsPane::default()
         }
@@ -190,6 +208,7 @@ impl SoundsPane {
             SoundsMsg::ConcatCategory(index) => {
                 self.category = (index.max(0) as usize).min(CATEGORIES.len());
             }
+            SoundsMsg::MusicCategory(index) => self.update_music_category(index),
             SoundsMsg::Fetching(card, done) => {
                 if let Some((progress, _)) = self.fetching.get_mut(&card) {
                     *progress = done;
@@ -212,6 +231,9 @@ impl SoundsPane {
                     },
                     Err(Halt::Cancelled) => {}
                     Err(Halt::Failed(error)) => {
+                        log::warn!(
+                            "network: wanted the sound {card} and could not download it: {error}"
+                        );
                         studio.notify(&tf("sounds.downloadFailed", &[&name, &error]), true);
                     }
                 }
@@ -305,7 +327,8 @@ impl SoundsPane {
     }
 
     /// The name and the file a card stands for, when it is on disk: a
-    /// sound of the user's own, or one of Concat's already downloaded.
+    /// sound of the user's own, or a listed one already written out or
+    /// downloaded.
     pub fn file_of(&self, card: &str) -> Option<(String, PathBuf)> {
         if let Some(sound) = self.listed(card) {
             let path = sounds::cached_file(self.dirs.as_ref()?, sound);
@@ -326,13 +349,24 @@ impl SoundsPane {
         Some((sound.name.clone(), sound.duration))
     }
 
-    /// The Concat sound a card names.
+    /// A mood of the Music library picked: 0 All, then a row of
+    /// [`MUSIC_CATEGORIES`].
+    fn update_music_category(&mut self, index: i32) {
+        self.music_category = (index.max(0) as usize).min(MUSIC_CATEGORIES.len());
+    }
+
+    /// The listed sound a card names: one of the built-in shelf's, or a
+    /// Music library track.
     fn listed(&self, card: &str) -> Option<&sounds::Listed> {
+        if let Some(id) = card.strip_prefix(MUSIC) {
+            return self.music.get(id);
+        }
         self.catalogue.get(card.strip_prefix(CONCAT)?)
     }
 
-    /// Downloads a Concat sound on a worker, then does `then` with it. A
-    /// second ask while it comes only changes what is done with it.
+    /// Brings a listed sound in on a worker - written out of the app, or
+    /// downloaded - then does `then` with it. A second ask while it comes
+    /// only changes what is done with it.
     pub fn fetch(&mut self, card: &str, then: Then) {
         let (Some(sound), Some(dirs)) = (self.listed(card).cloned(), self.dirs.clone()) else {
             return;
@@ -376,17 +410,37 @@ impl SoundsPane {
             .category
             .checked_sub(1)
             .and_then(|row| CATEGORIES.get(row));
+        self.rows(&self.catalogue, CONCAT, category.copied())
+    }
+
+    /// The Music library's rows, narrowed to the mood picked.
+    pub fn music_rows(&self) -> Vec<SoundCardData> {
+        let category = self
+            .music_category
+            .checked_sub(1)
+            .and_then(|row| MUSIC_CATEGORIES.get(row));
+        self.rows(&self.music, MUSIC, category.copied())
+    }
+
+    /// A listed shelf's cards, their ids under `prefix`, narrowed to
+    /// `category` when one is picked.
+    fn rows(
+        &self,
+        catalogue: &Catalogue,
+        prefix: &str,
+        category: Option<&str>,
+    ) -> Vec<SoundCardData> {
         let Some(dirs) = self.dirs.as_ref() else {
             return Vec::new();
         };
-        self.catalogue
+        catalogue
             .sounds
             .iter()
             .filter(|sound| {
                 category.is_none_or(|wanted| sound.category.eq_ignore_ascii_case(wanted))
             })
             .map(|sound| {
-                let card = format!("{CONCAT}{}", sound.id);
+                let card = format!("{prefix}{}", sound.id);
                 let progress = self.fetching.get(&card).map_or(-1.0, |(done, _)| *done);
                 SoundCardData {
                     // Carried, it is as good as on disk: nothing to fetch,
@@ -438,8 +492,8 @@ impl SoundsPane {
     }
 }
 
-/// A category as the interface says it: one of [`CATEGORIES`] in its
-/// language, or the manifest's own word.
+/// A category as the interface says it: one of [`CATEGORIES`] or of
+/// [`MUSIC_CATEGORIES`] in its language, or the manifest's own word.
 pub fn category_label(category: &str) -> String {
     match category.to_ascii_lowercase().as_str() {
         "whoosh" => t("sounds.catWhoosh"),
@@ -450,6 +504,10 @@ pub fn category_label(category: &str) -> String {
         "fun" => t("sounds.catFun"),
         "ambience" => t("sounds.catAmbience"),
         "music" => t("sounds.catMusic"),
+        "upbeat" => t("sounds.musicUpbeat"),
+        "playful" => t("sounds.musicPlayful"),
+        "electronic" => t("sounds.musicElectronic"),
+        "groove" => t("sounds.musicGroove"),
         _ => category.to_owned(),
     }
 }
@@ -581,8 +639,8 @@ impl Studio {
         if let Some((name, path)) = self.sounds.file_of(card) {
             self.place_sound(&name, &path, track_id, start);
         } else {
-            // One of Concat's not downloaded yet: it lands where it was
-            // dropped once it is in.
+            // A listed one not on disk yet: it lands where it was dropped
+            // once it is in.
             self.sounds.fetch(card, Then::Place(track_id, start));
         }
     }
@@ -708,6 +766,51 @@ mod tests {
         assert!(!whooshes.is_empty() && whooshes.len() < rows.len());
         let label = category_label("Whoosh");
         assert!(whooshes.iter().all(|row| row.detail.as_str() == label));
+        assert!(
+            !sounds::cache_dir(&dirs).exists(),
+            "nothing written to list them"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The Music library shelf lists every track, none downloaded yet -
+    /// each card offering its download, its envelope drawn - and a mood
+    /// row narrows it to that mood, every track under one; a card names
+    /// its track for a drop. Nothing is fetched to list them.
+    #[test]
+    fn the_music_shelf_lists_every_track_by_mood_before_any_download() {
+        let _language = crate::i18n::language_lock();
+        let root = std::env::temp_dir().join(format!("concat-music-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dirs = concat_host::AppDirs::under(&root);
+        let mut pane = SoundsPane::open(&dirs);
+        let tracks = sounds::music_catalogue().expect("a music library");
+        let rows = pane.music_rows();
+        assert_eq!(rows.len(), tracks.sounds.len());
+        for row in &rows {
+            assert!(row.id.starts_with(MUSIC), "{}", row.id);
+            assert!(!row.ready, "{} is not on disk yet", row.id);
+            assert!(!row.wave.is_empty(), "{} has no envelope", row.id);
+            assert!(!row.removable && row.progress < 0.0, "{}", row.id);
+        }
+        let mut under = 0;
+        for (index, mood) in MUSIC_CATEGORIES.iter().enumerate() {
+            pane.update_music_category(index as i32 + 1);
+            let narrowed = pane.music_rows();
+            assert!(!narrowed.is_empty(), "no track is {mood}");
+            let label = category_label(mood);
+            assert!(!label.starts_with("sounds."), "{mood} has a word: {label}");
+            assert!(narrowed.iter().all(|row| row.detail.as_str() == label));
+            under += narrowed.len();
+        }
+        assert_eq!(under, rows.len(), "every track is under a mood");
+        let first = &tracks.sounds[0];
+        let card = format!("{MUSIC}{}", first.id);
+        assert_eq!(
+            pane.summary(&card),
+            Some((first.name.clone(), first.duration))
+        );
+        assert!(pane.file_of(&card).is_none(), "not downloaded");
         assert!(
             !sounds::cache_dir(&dirs).exists(),
             "nothing written to list them"

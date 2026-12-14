@@ -797,6 +797,8 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         app.global::<Sounds>()
             .set_concat(ModelRc::from(models.sounds_concat.clone()));
         app.global::<Sounds>()
+            .set_music(ModelRc::from(models.sounds_music.clone()));
+        app.global::<Sounds>()
             .set_voices_builtin(ModelRc::from(models.voices_builtin.clone()));
         app.global::<Sounds>()
             .set_styles(ModelRc::from(models.voice_styles.clone()));
@@ -1994,6 +1996,9 @@ fn start(project: Option<std::path::PathBuf>, smoke: Smoke) -> Result<(), slint:
         }));
         sounds.on_concat_category_changed(on_window!(|state, index: i32| {
             state.handle(Msg::Sounds(SoundsMsg::ConcatCategory(index)));
+        }));
+        sounds.on_music_category_changed(on_window!(|state, index: i32| {
+            state.handle(Msg::Sounds(SoundsMsg::MusicCategory(index)));
         }));
         sounds.on_voice_open(on_window!(|state, id: SharedString| {
             state.open_voice(id.as_str());

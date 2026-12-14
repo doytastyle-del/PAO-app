@@ -403,16 +403,18 @@ pub enum Request {
     /// card's `style` as the command's, so it lands as the window's would.
     #[serde(rename = "shapes.list")]
     ShapesList,
-    /// The sounds the app carries, the Audio page's built-in shelf: each
-    /// one's id, name, category and length, every one free of rights
-    /// (CC0). Empty where the app carries none, as on a phone.
+    /// The sounds the app carries, the Audio page's built-in shelf, then
+    /// the Music library's tracks: each one's id, name, category and
+    /// length, every one free of rights (CC0). The built-in sounds are
+    /// none where the app carries none, as on a phone.
     #[serde(rename = "sounds.list")]
     SoundsList,
-    /// Puts one of the sounds the app carries on the timeline at `start`,
-    /// on the first lane with room, as the Audio page's plus does: its file
-    /// copied into the project's `audio` folder and brought into the bin
-    /// (once - the same sound placed again reuses the bin's), the bin item
-    /// and the clip one undo step.
+    /// Puts one of the sounds the app carries, or a Music library track,
+    /// on the timeline at `start`, on the first lane with room, as the
+    /// Audio page's plus does: its file - a track downloaded first, the
+    /// first time - copied into the project's `audio` folder and brought
+    /// into the bin (once - the same sound placed again reuses the bin's),
+    /// the bin item and the clip one undo step.
     #[serde(rename = "sounds.place")]
     SoundsPlace {
         /// The project folder.
@@ -819,16 +821,19 @@ pub struct ClipBounds {
     pub offset_y: f64,
 }
 
-/// One of the sounds the app carries.
+/// One of the sounds the app carries, or a Music library track.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SoundInfo {
     /// What [`Request::SoundsPlace`] names it by; stable.
     pub id: String,
-    /// What the Audio page's card says, in Vietnamese.
+    /// What the Audio page's card says: a built-in sound's in Vietnamese,
+    /// a track's own title.
     pub name: String,
-    /// One of Whoosh, Impact, Riser, Pop, Ding, Fun, Ambience and Music.
+    /// A built-in sound's: one of Whoosh, Impact, Riser, Pop, Ding, Fun,
+    /// Ambience and Music. A Music library track's mood: Upbeat, Playful,
+    /// Electronic or Groove - instrumental, without words.
     pub category: String,
     /// Seconds.
     pub duration: f64,

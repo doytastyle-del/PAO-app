@@ -57,6 +57,7 @@ Hiệu ứng chữ còn nằm trong mục **Hiệu ứng › Chữ**: *Tô sáng
 ## Âm thanh
 
 - **Kho âm thanh có sẵn:** trong thư viện, mở trang **Âm thanh**, kệ **Âm thanh có sẵn** chia theo nhóm: Tiếng vút (chuyển cảnh), Va chạm, Dâng trào, Tiếng bật (chữ, sticker hiện ra), Chuông & ting ting (giá, tiền), Vui nhộn, Âm thanh môi trường và Nhạc nền. Nhấp vào một âm thanh để nghe thử, nhấn **+** để thêm tại đầu phát, hoặc kéo thả vào dòng thời gian. Âm thanh đi kèm app, không cần mạng, và đều miễn phí bản quyền (CC0): dùng cho video bán hàng thoải mái, không phải ghi nguồn.
+- **Kho nhạc:** cũng trong trang **Âm thanh**, 74 bài nhạc không lời, vui, hợp làm nhạc nền video bán hàng, chia theo nhóm Vui tươi, Tinh nghịch, Điện tử, Sôi động. Dùng như kho âm thanh: nhấp để nghe, **+** để thêm, hoặc kéo vào dòng thời gian. Lần đầu nghe hay thêm một bài, app tải bài đó từ GitHub (vài giây, thẻ hiện tiến độ) rồi giữ lại trên máy. Nhạc lấy từ FreePD, miễn phí bản quyền (CC0): dùng thương mại thoải mái, không phải ghi nguồn. Trợ lý Claude cũng chọn được nhạc trong kho này, ví dụ "thêm nhạc nền vui tươi cho cả video".
 - **Âm thanh của tôi:** nhập tệp âm thanh của anh một lần, sau đó dùng được ở mọi dự án.
 - **Xoá khoảng lặng:** vào Thuộc tính › Âm thanh của một clip có tiếng. App dò giọng nói rồi cắt bỏ các đoạn im lặng và kéo liền lại.
 - **Tự giảm nhạc khi có giọng:** chuột phải vào clip nhạc. Nhạc tự nhỏ xuống còn khoảng -12 dB ở những chỗ có người nói, rồi to lại sau đó. Nếu clip đã có keyframe âm lượng anh tự đặt, như fade-in, thì vẫn giữ nguyên.
@@ -92,4 +93,4 @@ Toàn bộ chữ trên giao diện là tiếng Việt, kể cả thông báo, l�
 
 ## Riêng tư
 
-PAO không gửi gì về máy chủ của Concat: không kiểm tra cập nhật, không tải thư viện âm thanh online (kho âm thanh có sẵn nằm ngay trong app), không gửi dữ liệu dùng app. Giọng đọc, nhận giọng, dò khoảng lặng và tách người đều chạy trên máy. Mạng chỉ dùng khi anh tự tải model (từ trang của bên phát hành model), khi Trợ lý Claude gọi tới Claude, và khi anh chọn giọng ElevenLabs (chữ cần đọc được gửi tới ElevenLabs). Khoá ElevenLabs lưu trong tệp cài đặt của PAO trên máy, không ghi vào nhật ký.
+PAO không gửi gì về máy chủ của Concat: không kiểm tra cập nhật, không tải thư viện âm thanh online (kho âm thanh có sẵn nằm ngay trong app), không gửi dữ liệu dùng app. Giọng đọc, nhận giọng, dò khoảng lặng và tách người đều chạy trên máy. Mạng chỉ dùng khi anh tự tải model (từ trang của bên phát hành model), khi tải một bài trong Kho nhạc lần đầu (từ GitHub, kho nhạc FreePD), khi Trợ lý Claude gọi tới Claude, và khi anh chọn giọng ElevenLabs (chữ cần đọc được gửi tới ElevenLabs). Khoá ElevenLabs lưu trong tệp cài đặt của PAO trên máy, không ghi vào nhật ký.

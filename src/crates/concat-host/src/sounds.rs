@@ -335,11 +335,17 @@ pub struct Listed {
     /// before the file is ever opened; empty for none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bars: Vec<f32>,
+    /// Where a sound neither carried nor on Concat's mirror is downloaded
+    /// from, tried in order: the music library's tracks (see
+    /// [`music_catalogue`]). `https` only; empty for none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub urls: Vec<String>,
 }
 
 impl Listed {
     /// Whether the entry can be offered: a plain file name, an id of the
-    /// shape the cache keys on, a digest to check against, and CC0.
+    /// shape the cache keys on, a digest to check against, CC0, and only
+    /// `https` addresses to fetch it from.
     pub fn is_offered(&self) -> bool {
         let license = self.license.to_ascii_uppercase();
         !self.id.is_empty()
@@ -351,6 +357,7 @@ impl Listed {
             && self.sha256.len() == 64
             && self.sha256.chars().all(|c| c.is_ascii_hexdigit())
             && (license == "CC0" || license == "CC0-1.0")
+            && self.urls.iter().all(|url| url.starts_with("https://"))
     }
 }
 
@@ -428,6 +435,33 @@ pub const ONLINE: bool = false;
 /// Why a sound was not fetched, when [`ONLINE`] is off.
 pub const OFFLINE: &str = "PAO does not download online sounds";
 
+// ── The music library ──────────────────────────────────────────────────
+
+/// The music library's list, compiled in from `music/manifest.json`:
+/// tracks free of rights (CC0), without words, picked for a seller's
+/// videos; `music/README.md` says where they come from. The files are not
+/// carried - some three hundred megabytes of them - but downloaded from each
+/// track's own `urls` the first time it is heard or laid down, checked
+/// against its digest, and kept in [`cache_dir`] after. Those addresses
+/// are public repositories of free music, not Concat's, so [`ONLINE`]
+/// does not govern them.
+const MUSIC_MANIFEST: &[u8] = include_bytes!("../music/manifest.json");
+
+/// The music library, when its list reads and offers a track.
+pub fn music_catalogue() -> Option<Catalogue> {
+    Catalogue::parse(MUSIC_MANIFEST)
+        .ok()
+        .filter(|catalogue| !catalogue.sounds.is_empty())
+}
+
+/// A sound the app offers by its id: one it carries, else a track of the
+/// music library.
+pub fn offered(id: &str) -> Option<Listed> {
+    builtin_catalogue()
+        .and_then(|catalogue| catalogue.get(id).cloned())
+        .or_else(|| music_catalogue().and_then(|catalogue| catalogue.get(id).cloned()))
+}
+
 /// The manifest as last fetched, when it has been.
 pub fn cached_catalogue(dirs: &AppDirs) -> Option<Catalogue> {
     let bytes = std::fs::read(cache_dir(dirs).join("manifest.json")).ok()?;
@@ -501,22 +535,10 @@ fn write_builtin(
         )
         .into());
     }
-    use std::sync::atomic::{AtomicU64, Ordering};
-    /// Numbers each write in this process, so no two share a partial file.
-    static WRITES: AtomicU64 = AtomicU64::new(0);
-
     let dir = cache_dir(dirs);
     std::fs::create_dir_all(&dir)
         .map_err(|error| format!("could not create {}: {error}", dir.display()))?;
-    // A name of this write's own - the window's pane and an API server in
-    // the same process can write the same sound at once, and so can two
-    // processes - so each finishes its own copy before it is moved into
-    // place.
-    let partial = target.with_extension(format!(
-        "partial-{}-{}",
-        std::process::id(),
-        WRITES.fetch_add(1, Ordering::Relaxed)
-    ));
+    let partial = partial_of(target);
     std::fs::write(&partial, bytes).map_err(|error| {
         let _ = std::fs::remove_file(&partial);
         format!("could not write {}: {error}", partial.display())
@@ -533,9 +555,25 @@ fn write_builtin(
     Ok(target.to_path_buf())
 }
 
+/// A name of one write's own beside `target` - the window's pane and an
+/// API server in the same process can write the same sound at once, and
+/// so can two processes - so each finishes its own copy before it is moved
+/// into place.
+fn partial_of(target: &Path) -> PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    /// Numbers each write in this process, so no two share a partial file.
+    static WRITES: AtomicU64 = AtomicU64::new(0);
+    target.with_extension(format!(
+        "partial-{}-{}",
+        std::process::id(),
+        WRITES.fetch_add(1, Ordering::Relaxed)
+    ))
+}
+
 /// Brings `sound` into the cache and returns where it is: written out of
-/// the app when the app carries it (see [`write_builtin`]), else - online
-/// only ([`ONLINE`]) - downloaded from the mirror, then the repository, and
+/// the app when the app carries it (see [`write_builtin`]), else
+/// downloaded - from its own `urls`, a music library track's, or, online
+/// only ([`ONLINE`]), from Concat's mirror and then its repository - and
 /// checked against its digest, a file that does not match deleted. Blocks:
 /// a worker's.
 pub fn fetch_sound(
@@ -551,31 +589,42 @@ pub fn fetch_sound(
     if let Some(bytes) = builtin_bytes(&sound.file) {
         return write_builtin(dirs, sound, bytes, &target);
     }
-    if !ONLINE {
+    let sources = if !sound.urls.is_empty() {
+        sound.urls.clone()
+    } else if ONLINE {
+        crate::models::sound_sources(&sound.file)
+    } else {
         return Err(OFFLINE.into());
-    }
+    };
     let dir = cache_dir(dirs);
     std::fs::create_dir_all(&dir)
         .map_err(|error| format!("could not create {}: {error}", dir.display()))?;
-    let partial = target.with_extension("partial");
+    let partial = partial_of(&target);
     let mut last = String::new();
-    for url in crate::models::sound_sources(&sound.file) {
-        match crate::models::download(&url, &partial, sound.bytes, cancel, progress) {
+    for url in sources.iter().filter(|url| url.starts_with("https://")) {
+        // Each source from its first byte: a piece of another's file is
+        // not resumed into this one's.
+        let _ = std::fs::remove_file(&partial);
+        match crate::models::download(url, &partial, sound.bytes, cancel, progress) {
             Ok(_) => match crate::models::verify(&partial, &sound.sha256) {
                 Ok(()) => {
-                    std::fs::rename(&partial, &target)
-                        .map_err(|error| format!("could not keep {}: {error}", target.display()))?;
-                    return Ok(target);
+                    return std::fs::rename(&partial, &target)
+                        .map(|()| target.clone())
+                        .map_err(|error| {
+                            let _ = std::fs::remove_file(&partial);
+                            format!("could not keep {}: {error}", target.display()).into()
+                        });
                 }
-                Err(error) => {
-                    let _ = std::fs::remove_file(&partial);
-                    last = error;
-                }
+                Err(error) => last = error,
             },
-            Err(Halt::Cancelled) => return Err(Halt::Cancelled),
+            Err(Halt::Cancelled) => {
+                let _ = std::fs::remove_file(&partial);
+                return Err(Halt::Cancelled);
+            }
             Err(Halt::Failed(error)) => last = error,
         }
     }
+    let _ = std::fs::remove_file(&partial);
     Err(Halt::Failed(last))
 }
 
@@ -818,6 +867,104 @@ mod tests {
             Path::new("/cache/sounds/aaaaaaaaaaaa-w.ogg")
         );
         assert!(Catalogue::parse(b"not json").is_err());
+    }
+
+    /// The Music library: every track offered (CC0, a digest, a plain file
+    /// name), none carried, ids unique and apart from the built-in shelf's,
+    /// each under one of the four moods with every mood filled, a length
+    /// and an envelope; and each fetched only over `https` from the two
+    /// free music mirrors - never from Concat's servers.
+    #[test]
+    fn the_music_library_is_offered_from_free_mirrors_only() {
+        let raw: serde_json::Value =
+            serde_json::from_slice(MUSIC_MANIFEST).expect("the music list is JSON");
+        let listed = raw["sounds"].as_array().expect("a list of tracks").len();
+        let catalogue = music_catalogue().expect("a music library");
+        assert_eq!(catalogue.sounds.len(), listed, "every track is offered");
+        assert!(listed >= 40, "{listed} tracks");
+        let builtin: Vec<String> = builtin_catalogue()
+            .map(|catalogue| catalogue.sounds.into_iter().map(|sound| sound.id).collect())
+            .unwrap_or_default();
+        let moods = ["Upbeat", "Playful", "Electronic", "Groove"];
+        let mut ids = std::collections::HashSet::new();
+        for track in &catalogue.sounds {
+            assert!(ids.insert(track.id.clone()), "{} twice", track.id);
+            assert!(
+                !builtin.contains(&track.id),
+                "{} is a built-in id",
+                track.id
+            );
+            assert!(moods.contains(&track.category.as_str()), "{}", track.id);
+            assert!(!carries(track), "{} would be carried", track.id);
+            assert!(!track.name.trim().is_empty(), "{} has no name", track.id);
+            assert!(
+                track.duration > 0.0 && track.bytes > 0,
+                "{} has no length",
+                track.id
+            );
+            assert_eq!(track.bars.len(), BARS, "{} draws its card", track.id);
+            assert!(
+                !track.urls.is_empty(),
+                "{} has nowhere to come from",
+                track.id
+            );
+            for url in &track.urls {
+                assert!(
+                    url.starts_with("https://raw.githubusercontent.com/0lhi/FreePD/")
+                        || url.starts_with(
+                            "https://raw.githubusercontent.com/SoundSafari/CC0-1.0-Music/main/freepd.com/"
+                        ),
+                    "{}: {url}",
+                    track.id
+                );
+            }
+            assert_eq!(offered(&track.id).as_ref(), Some(track));
+        }
+        for mood in moods {
+            assert!(
+                catalogue.sounds.iter().any(|track| track.category == mood),
+                "no track is {mood}"
+            );
+        }
+        let text = String::from_utf8_lossy(MUSIC_MANIFEST).to_ascii_lowercase();
+        for host in ["jub0t", "concatapp", "standalones.org", "api.github.com"] {
+            assert!(!text.contains(host), "the music list names {host}");
+        }
+    }
+
+    /// A sound with addresses of its own is fetched from them even with
+    /// Concat's sounds off - only `https`, a plain `http` address not
+    /// offered at all - and one that cannot be reached fails with why,
+    /// leaving nothing half-written in the cache.
+    #[test]
+    fn a_track_is_fetched_from_its_own_addresses_and_leaves_nothing_when_missed() {
+        let plain = Listed {
+            id: "plain".into(),
+            name: "Plain".into(),
+            file: "plain.mp3".into(),
+            license: "CC0-1.0".into(),
+            sha256: "a".repeat(64),
+            urls: vec!["http://example.com/plain.mp3".into()],
+            ..Listed::default()
+        };
+        assert!(!plain.is_offered(), "http is not offered");
+        let track = Listed {
+            urls: vec!["https://127.0.0.1:9/track.mp3".into()],
+            ..plain
+        };
+        assert!(track.is_offered());
+        let dir = scratch("track");
+        let dirs = AppDirs::under(&dir);
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        match fetch_sound(&dirs, &track, &cancel, &mut |_, _| {}) {
+            Err(Halt::Failed(error)) => assert_ne!(error, OFFLINE, "its own address was tried"),
+            other => panic!("nothing answers there: {other:?}"),
+        }
+        let left: Vec<_> = std::fs::read_dir(cache_dir(&dirs))
+            .map(|entries| entries.flatten().map(|entry| entry.file_name()).collect())
+            .unwrap_or_default();
+        assert!(left.is_empty(), "{left:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// An index that names a file outside the folder is not believed.

@@ -1910,7 +1910,8 @@ impl Api {
         self.apply(path, command)
     }
 
-    /// [`Request::SoundsPlace`]: one of the sounds the app carries, its
+    /// [`Request::SoundsPlace`]: one of the sounds the app carries or a
+    /// Music library track, downloaded first when it is not yet, its
     /// file copied into the project's `audio` folder as the Audio page's
     /// plus copies it - under the same name, so either finds the other's
     /// copy and the bin item already made from it - and laid at `start` on
@@ -1921,13 +1922,11 @@ impl Api {
                 "a sound starts at 0 s or later, not {start} s"
             )));
         }
-        let sound = concat_host::sounds::builtin_catalogue()
-            .and_then(|catalogue| catalogue.get(id).cloned())
-            .ok_or_else(|| {
-                ApiError::invalid(format!(
-                    "no built-in sound {id:?}: sounds.list names the sounds this build carries"
-                ))
-            })?;
+        let sound = concat_host::sounds::offered(id).ok_or_else(|| {
+            ApiError::invalid(format!(
+                "no built-in sound or track {id:?}: sounds.list names the ones this build offers"
+            ))
+        })?;
         // The project's folder as its session has it - the window's own
         // spelling in live mode - not the caller's, which may name the same
         // folder another way: the bin item's path must be the one the
@@ -3098,22 +3097,19 @@ fn halt_error(halt: Halt, cancelled: &str) -> ApiError {
 }
 
 /// [`Request::SoundsList`]: the sounds the app carries, in the shelf's
-/// order.
+/// order, then the Music library's tracks.
 fn builtin_sounds() -> Vec<SoundInfo> {
     concat_host::sounds::builtin_catalogue()
-        .map(|catalogue| {
-            catalogue
-                .sounds
-                .into_iter()
-                .map(|sound| SoundInfo {
-                    id: sound.id,
-                    name: sound.name,
-                    category: sound.category,
-                    duration: sound.duration,
-                })
-                .collect()
+        .into_iter()
+        .chain(concat_host::sounds::music_catalogue())
+        .flat_map(|catalogue| catalogue.sounds)
+        .map(|sound| SoundInfo {
+            id: sound.id,
+            name: sound.name,
+            category: sound.category,
+            duration: sound.duration,
         })
-        .unwrap_or_default()
+        .collect()
 }
 
 /// The word effect `name`d, or the one `chosen` on the window's Captions
@@ -5012,7 +5008,15 @@ mod tests {
             panic!("a list of sounds");
         };
         let carried = concat_host::sounds::builtin_catalogue().expect("carried");
-        assert_eq!(listed.len(), carried.sounds.len());
+        let tracks = concat_host::sounds::music_catalogue().expect("a music library");
+        assert_eq!(listed.len(), carried.sounds.len() + tracks.sounds.len());
+        assert!(
+            tracks
+                .sounds
+                .iter()
+                .all(|track| listed.iter().any(|sound| sound.id == track.id)),
+            "every track listed"
+        );
         let sound = listed
             .iter()
             .find(|sound| sound.category.eq_ignore_ascii_case("whoosh"))
