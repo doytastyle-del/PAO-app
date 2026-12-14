@@ -33,6 +33,12 @@
 //! moves [`AssistantPane::generation`] on, so whatever a conversation that
 //! has ended still sends is dropped. A new project, or none, ends the
 //! conversation and starts another (`Studio::assistant_project_changed`).
+//!
+//! A project keeps its conversation in [`HISTORY`] beside its own file,
+//! written after each message and each turn: opened again - after the pane
+//! was closed, another project worked on, the app quit - the conversation
+//! is back on screen, and the new process is told the latest of it, so
+//! Claude goes on where it was. A new conversation, asked for, forgets it.
 
 pub mod chat;
 
@@ -55,6 +61,75 @@ use chat::{Chat, Effect, Notice, RowKind, Step, Tone};
 /// The folder under the project the assistant writes into when the person
 /// has chosen no export folder of their own.
 pub const EXPORTS: &str = "exports";
+
+/// The file beside a project's own that keeps its conversation with the
+/// assistant, so it is there when the project is opened again, on this
+/// machine or wherever the folder is copied.
+pub const HISTORY: &str = "claude-chat.json";
+
+/// How many entries of a conversation the project keeps.
+const KEPT: usize = 400;
+
+/// How much of the kept conversation a new process is told, in characters:
+/// the latest of it, enough to go on from without spending the plan on
+/// all of it each time.
+const RECALLED: usize = 16_000;
+
+/// [`HISTORY`]'s contents.
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+struct History {
+    #[serde(default)]
+    version: u32,
+    #[serde(default)]
+    items: Vec<chat::Saved>,
+}
+
+/// The conversation `project` keeps; none when it keeps none, or one that
+/// cannot be read - which is left where it is, for the person to look at.
+fn load_history(project: &str) -> Vec<chat::Saved> {
+    let path = Path::new(project).join(HISTORY);
+    let Ok(bytes) = std::fs::read(&path) else {
+        return Vec::new();
+    };
+    match serde_json::from_slice::<History>(&bytes) {
+        Ok(history) => history.items,
+        Err(error) => {
+            log::warn!("assistant: the kept conversation does not read: {error}");
+            Vec::new()
+        }
+    }
+}
+
+/// Keeps `chat` with `project`, whole or not at all: written beside it and
+/// moved into place. A conversation in which nothing was asked writes
+/// nothing, so opening a project never empties what it kept.
+fn save_history(project: &str, chat: &Chat) {
+    let items = chat.saved(KEPT);
+    if items.is_empty() {
+        return;
+    }
+    let history = History { version: 1, items };
+    let path = Path::new(project).join(HISTORY);
+    let partial = path.with_extension("json.partial");
+    let written = serde_json::to_vec_pretty(&history)
+        .map_err(|error| error.to_string())
+        .and_then(|bytes| std::fs::write(&partial, bytes).map_err(|error| error.to_string()))
+        .and_then(|()| std::fs::rename(&partial, &path).map_err(|error| error.to_string()));
+    if let Err(error) = written {
+        let _ = std::fs::remove_file(&partial);
+        log::warn!("assistant: could not keep the conversation with the project: {error}");
+    }
+}
+
+/// `project` keeps no conversation any more: a new one was asked for.
+fn forget_history(project: &str) {
+    let path = Path::new(project).join(HISTORY);
+    if let Err(error) = std::fs::remove_file(&path)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        log::warn!("assistant: could not forget the kept conversation: {error}");
+    }
+}
 
 /// A model the assistant offers: the word Preferences keep it by, the
 /// exact model `--model` is given for it, and its name and a note on it in
@@ -284,6 +359,9 @@ pub struct AssistantPane {
     /// Where the conversation was last told its exports go: the next
     /// message says so again when the person has chosen another folder.
     told: Option<PathBuf>,
+    /// The next start is a new conversation, not the one the project
+    /// kept: the person asked for one.
+    fresh: bool,
     /// The Claude account, for Settings.
     pub account: Account,
     /// Moved on at each ask of the account, so an older answer is dropped.
@@ -333,11 +411,13 @@ impl AssistantPane {
                 }
                 self.chat.clear();
                 if project.is_some() {
-                    if self.project.is_some() || self.phase == Phase::NoProject {
+                    let switched = self.project.is_some() || self.phase == Phase::NoProject;
+                    self.begin(studio);
+                    // A project that kept its conversation says so itself.
+                    if switched && !self.chat.asked() {
                         self.chat
                             .notice(Notice::NewProject(studio.project_name.clone()));
                     }
-                    self.begin(studio);
                 } else {
                     self.end(studio);
                     self.project = None;
@@ -380,6 +460,10 @@ impl AssistantPane {
             AssistantMsg::NewChat => {
                 self.open = true;
                 self.chat.clear();
+                if let Some(project) = open_project(studio) {
+                    forget_history(&project);
+                }
+                self.fresh = true;
                 self.begin(studio);
                 focus_soon();
             }
@@ -510,29 +594,43 @@ impl AssistantPane {
                 if generation != self.generation {
                     return;
                 }
-                for event in events {
-                    match self.chat.apply(event) {
-                        Effect::None => {}
-                        Effect::ToolsMissing => {
-                            // The turn would run on without a single tool
-                            // and answer as if it could edit; it is stopped,
-                            // and nothing more is taken.
-                            log::warn!("assistant: PAO's tools did not connect");
-                            self.phase = Phase::Problem(Problem::ToolsMissing);
-                            if let Some(session) = &self.session {
-                                let _ = session.interrupt();
-                            }
-                        }
-                        Effect::Exited(code) => {
-                            // Asked for, the generation would have moved on:
-                            // this one ended by itself.
-                            log::warn!("assistant: claude ended by itself (code {code:?})");
-                            self.generation += 1;
-                            stop_server(studio);
-                            self.session = None;
-                            self.phase = Phase::Problem(Problem::Exited(code));
-                        }
+                let was_running = self.chat.running;
+                self.handle_events(studio, events);
+                // A turn over, or the process gone: kept with the project.
+                if was_running
+                    && !self.chat.running
+                    && let Some(project) = self.project.as_deref()
+                {
+                    save_history(project, &self.chat);
+                }
+            }
+        }
+    }
+
+    /// Folds a batch of the process's events into the chat, and does what
+    /// they ask of the pane.
+    fn handle_events(&mut self, studio: &mut Studio, events: Vec<Event>) {
+        for event in events {
+            match self.chat.apply(event) {
+                Effect::None => {}
+                Effect::ToolsMissing => {
+                    // The turn would run on without a single tool and
+                    // answer as if it could edit; it is stopped, and
+                    // nothing more is taken.
+                    log::warn!("assistant: PAO's tools did not connect");
+                    self.phase = Phase::Problem(Problem::ToolsMissing);
+                    if let Some(session) = &self.session {
+                        let _ = session.interrupt();
                     }
+                }
+                Effect::Exited(code) => {
+                    // Asked for, the generation would have moved on: this
+                    // one ended by itself.
+                    log::warn!("assistant: claude ended by itself (code {code:?})");
+                    self.generation += 1;
+                    stop_server(studio);
+                    self.session = None;
+                    self.phase = Phase::Problem(Problem::Exited(code));
                 }
             }
         }
@@ -548,6 +646,12 @@ impl AssistantPane {
             self.phase = Phase::NoProject;
             return;
         };
+        // The conversation the project kept, back on screen, unless one is
+        // already there - the model changed under it - or a new one was
+        // asked for.
+        if !std::mem::take(&mut self.fresh) && !self.chat.asked() {
+            self.chat.restore(load_history(&project));
+        }
         self.project = Some(project);
         self.model = wanted_model(&studio.prefs.assistant);
         self.phase = Phase::Starting;
@@ -584,11 +688,12 @@ impl AssistantPane {
             let model = self.model.clone();
             let mut config = Config::new(claude, model.clone(), folder(&studio.host.dirs));
             config.mcp = Some(McpServer::window(exe, address.to_string(), token));
-            config.system_prompt = Some(system_prompt(
-                &project,
-                &destination,
-                &reply_language(&studio.host.dirs),
-            ));
+            let mut prompt =
+                system_prompt(&project, &destination, &reply_language(&studio.host.dirs));
+            if let Some(earlier) = self.chat.earlier(RECALLED) {
+                prompt.push_str(&earlier_prompt(&earlier));
+            }
+            config.system_prompt = Some(prompt);
             self.told = Some(destination);
             let inbox = Arc::new(Inbox {
                 generation: self.generation,
@@ -783,8 +888,7 @@ impl AssistantPane {
         if wanted == self.model && matches!(self.phase, Phase::Starting | Phase::Ready) {
             return;
         }
-        log::info!("assistant: a new conversation on {wanted}");
-        self.chat.clear();
+        log::info!("assistant: the conversation goes on on {wanted}");
         self.chat.notice(Notice::ModelChanged(model_name(&wanted)));
         self.begin(studio);
     }
@@ -814,6 +918,9 @@ impl AssistantPane {
                 log::info!("assistant: asked, {} characters", text.chars().count());
                 self.chat.send(text);
                 self.sent += 1;
+                if let Some(project) = self.project.as_deref() {
+                    save_history(project, &self.chat);
+                }
                 if moved {
                     self.told = destination;
                 }
@@ -1572,6 +1679,18 @@ pub fn system_prompt(project: &str, exports: &Path, language: &str) -> String {
     )
 }
 
+/// What the process is told of the conversation the project kept, after its
+/// own prompt: in English, for the model, the conversation quoted as it
+/// was.
+fn earlier_prompt(earlier: &str) -> String {
+    format!(
+        "\n\nEarlier conversation on this project, kept by PAO (its latest part, oldest \
+         first). Go on from it as one conversation. The project may have changed since: read \
+         the timeline before you act on anything said there.\n\
+         <earlier-conversation>\n{earlier}\n</earlier-conversation>"
+    )
+}
+
 /// What the problem card says and offers.
 struct Card {
     title: String,
@@ -1900,6 +2019,39 @@ mod tests {
         for id in ["", "-x", "--model", "a b", "x;rm", "ý", &"a".repeat(201)] {
             assert!(!valid_model_id(id), "{id}");
         }
+    }
+
+    /// A project keeps its conversation beside its own file and gives it
+    /// back; a conversation with nothing asked does not empty what it
+    /// kept; forgotten, it is gone; and what the process is told of it is
+    /// quoted apart from the prompt's own words.
+    #[test]
+    fn a_project_keeps_its_conversation_beside_it() {
+        let project = std::env::temp_dir().join(format!("pao-history-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&project);
+        std::fs::create_dir_all(&project).unwrap();
+        let path = project.to_string_lossy().into_owned();
+        assert!(load_history(&path).is_empty());
+        let mut chat = Chat::default();
+        chat.send("Xuất video giúp anh");
+        chat.running = false;
+        save_history(&path, &chat);
+        assert!(project.join(HISTORY).is_file());
+        assert_eq!(load_history(&path), chat.saved(KEPT));
+        save_history(&path, &Chat::default());
+        assert_eq!(
+            load_history(&path).len(),
+            1,
+            "an empty chat keeps what was kept"
+        );
+        std::fs::write(project.join(HISTORY), b"not json").unwrap();
+        assert!(load_history(&path).is_empty());
+        forget_history(&path);
+        assert!(!project.join(HISTORY).exists());
+        forget_history(&path);
+        let told = earlier_prompt("User: hi");
+        assert!(told.contains("<earlier-conversation>\nUser: hi\n</earlier-conversation>"));
+        let _ = std::fs::remove_dir_all(&project);
     }
 
     /// Exports go where the person chose on the Export sheet; with no

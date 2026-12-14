@@ -17,8 +17,15 @@
 //! happened: what Claude said it would do, the tools it used, what it
 //! found. Calls and their results are matched by the call's id, never by
 //! order: one model message can come as several lines.
+//!
+//! A project keeps its conversation: [`Chat::saved`] is what is written
+//! beside the project (see `History` in the pane), [`Chat::restore`] puts
+//! it back on screen when the project is opened again, and
+//! [`Chat::earlier`] is the latest of it as text, for the next process to
+//! read, so Claude goes on where it was.
 
 use concat_assistant::{Event, TOOL_PREFIX};
+use serde::{Deserialize, Serialize};
 
 use crate::i18n::{t, tf};
 
@@ -75,9 +82,32 @@ pub enum Notice {
     NewProject(String),
     /// A message could not be handed to the process.
     NotSent(String),
-    /// A new conversation, on the model of this name: the person chose
-    /// another.
+    /// The process runs on the model of this name now: the person chose
+    /// another. The conversation goes on.
     ModelChanged(String),
+    /// What is above was said earlier on this project, and kept with it.
+    Earlier,
+}
+
+/// One entry of the conversation as it is kept with the project: what the
+/// person asked, Claude's answers and the tools it used - never the
+/// window's own notices, which were about that moment.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum Saved {
+    User {
+        text: String,
+    },
+    Reply {
+        text: String,
+    },
+    Tool {
+        tool: String,
+        /// `done`, `failed` or `stopped`.
+        step: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        error: String,
+    },
 }
 
 /// How a turn failed, as the CLI put it.
@@ -365,6 +395,113 @@ impl Chat {
         Effect::None
     }
 
+    /// The conversation as it is kept with the project: its last `most`
+    /// entries, notices left out; empty when nothing was asked.
+    pub fn saved(&self, most: usize) -> Vec<Saved> {
+        if !self.asked() {
+            return Vec::new();
+        }
+        let kept: Vec<Saved> = self
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::User(text) => Some(Saved::User { text: text.clone() }),
+                Item::Reply(text) if !text.trim().is_empty() => {
+                    Some(Saved::Reply { text: text.clone() })
+                }
+                Item::Activity(activity) => Some(Saved::Tool {
+                    tool: activity.tool.clone(),
+                    step: match activity.step {
+                        Step::Done => "done",
+                        Step::Failed => "failed",
+                        Step::Running | Step::Stopped => "stopped",
+                    }
+                    .to_owned(),
+                    error: activity.error.clone(),
+                }),
+                _ => None,
+            })
+            .collect();
+        let skip = kept.len().saturating_sub(most);
+        kept.into_iter().skip(skip).collect()
+    }
+
+    /// A kept conversation back on screen, in front of whatever is there,
+    /// and a line under it saying it is from before.
+    pub fn restore(&mut self, saved: Vec<Saved>) {
+        if saved.is_empty() {
+            return;
+        }
+        let mut items: Vec<Item> = saved
+            .into_iter()
+            .enumerate()
+            .map(|(at, entry)| match entry {
+                Saved::User { text } => Item::User(text),
+                Saved::Reply { text } => Item::Reply(text),
+                Saved::Tool { tool, step, error } => Item::Activity(Activity {
+                    // Never a call id the CLI gives (`toolu_…`), so no
+                    // answer of the new process lands on one of these.
+                    id: format!("earlier-{at}"),
+                    tool,
+                    step: match step.as_str() {
+                        "done" => Step::Done,
+                        "failed" => Step::Failed,
+                        _ => Step::Stopped,
+                    },
+                    error,
+                    refused: false,
+                }),
+            })
+            .collect();
+        items.push(Item::Notice(Notice::Earlier));
+        items.append(&mut self.items);
+        self.items = items;
+        self.close_reply();
+    }
+
+    /// The latest of the conversation as plain text, oldest first, for a
+    /// new process to read: what was asked and answered and the tools
+    /// used, from the end back until `budget` characters; `None` when
+    /// nothing was asked.
+    pub fn earlier(&self, budget: usize) -> Option<String> {
+        let mut lines: Vec<String> = Vec::new();
+        let mut used = 0;
+        let mut tools: Vec<&str> = Vec::new();
+        let flush = |tools: &mut Vec<&str>, lines: &mut Vec<String>| {
+            if !tools.is_empty() {
+                tools.reverse();
+                lines.push(format!("[tools used: {}]", tools.join(", ")));
+                tools.clear();
+            }
+        };
+        for item in self.items.iter().rev() {
+            let line = match item {
+                Item::User(text) => format!("User: {}", clipped(text.trim())),
+                Item::Reply(text) if !text.trim().is_empty() => {
+                    format!("Assistant: {}", clipped(plain(text).trim()))
+                }
+                Item::Activity(activity) => {
+                    tools.push(&activity.tool);
+                    continue;
+                }
+                _ => continue,
+            };
+            flush(&mut tools, &mut lines);
+            let length = line.chars().count();
+            if used + length > budget && !lines.is_empty() {
+                break;
+            }
+            used += length;
+            lines.push(line);
+        }
+        flush(&mut tools, &mut lines);
+        if !lines.iter().any(|line| line.starts_with("User: ")) {
+            return None;
+        }
+        lines.reverse();
+        Some(lines.join("\n\n"))
+    }
+
     /// Whether the person has asked anything in this conversation: until
     /// then the pane still shows its invitation, whatever notice is there.
     pub fn asked(&self) -> bool {
@@ -540,7 +677,22 @@ fn notice_row(notice: &Notice, now: u64) -> Row {
             String::new(),
             Tone::Info,
         ),
+        Notice::Earlier => row(t("assistant.earlier"), String::new(), Tone::Info),
     }
+}
+
+/// How much of one message [`Chat::earlier`] keeps: a long answer is not
+/// the whole of what a new process is told.
+const EARLIER_LINE_CHARS: usize = 3000;
+
+/// `text` cut to [`EARLIER_LINE_CHARS`], marked where it was cut.
+fn clipped(text: &str) -> String {
+    if text.chars().count() <= EARLIER_LINE_CHARS {
+        return text.to_owned();
+    }
+    let mut kept: String = text.chars().take(EARLIER_LINE_CHARS).collect();
+    kept.push('…');
+    kept
 }
 
 /// A failed turn in the person's words, and a second line under it.
@@ -757,6 +909,91 @@ fn unbold(line: &str) -> String {
 mod tests {
     use super::*;
     use std::path::{Path, PathBuf};
+
+    /// A conversation of one question, two tools and an answer, then a
+    /// notice of the window's.
+    fn kept_chat() -> Chat {
+        let mut chat = Chat::default();
+        chat.send("Cắt khoảng lặng giúp anh");
+        chat.items.push(Item::Activity(Activity {
+            id: "toolu_1".into(),
+            tool: "timeline_read".into(),
+            step: Step::Done,
+            error: String::new(),
+            refused: false,
+        }));
+        chat.items.push(Item::Activity(Activity {
+            id: "toolu_2".into(),
+            tool: "clip_cut_silences".into(),
+            step: Step::Failed,
+            error: "busy".into(),
+            refused: false,
+        }));
+        chat.items.push(Item::Reply("Em đã **cắt** xong.".into()));
+        chat.running = false;
+        chat.notice(Notice::Stopped);
+        chat
+    }
+
+    /// What a project keeps is the question, the tools and the answer -
+    /// never the window's notices - and it comes back on screen as it was,
+    /// in front of what is there, under a line saying it is from before;
+    /// a conversation in which nothing was asked keeps nothing.
+    #[test]
+    fn a_kept_conversation_comes_back_as_it_was() {
+        assert!(Chat::default().saved(10).is_empty());
+        let chat = kept_chat();
+        let saved = chat.saved(400);
+        assert_eq!(saved.len(), 4, "{saved:?}");
+        assert_eq!(
+            saved[0],
+            Saved::User {
+                text: "Cắt khoảng lặng giúp anh".into()
+            }
+        );
+        assert!(
+            matches!(&saved[2], Saved::Tool { step, error, .. } if step == "failed" && error == "busy")
+        );
+        assert_eq!(chat.saved(2).len(), 2, "the latest kept");
+        let json = serde_json::to_string(&saved).unwrap();
+        let read: Vec<Saved> = serde_json::from_str(&json).unwrap();
+        assert_eq!(read, saved);
+
+        let mut again = Chat::default();
+        again.notice(Notice::NewProject("Mắt".into()));
+        again.restore(read);
+        assert!(again.asked());
+        assert_eq!(again.items.len(), 6);
+        assert_eq!(again.items[4], Item::Notice(Notice::Earlier));
+        assert_eq!(
+            again.items[5],
+            Item::Notice(Notice::NewProject("Mắt".into()))
+        );
+        assert_eq!(again.saved(400), saved, "kept again unchanged");
+        // A tool of the new process never answers one from before.
+        assert!(again.items.iter().all(
+            |item| !matches!(item, Item::Activity(activity) if activity.id.starts_with("toolu_"))
+        ));
+    }
+
+    /// What a new process is told: oldest first, the tools used between
+    /// the question and the answer, the answer's markdown gone; from the
+    /// end back until the budget, the latest message always in.
+    #[test]
+    fn the_latest_of_a_conversation_is_told_in_order() {
+        assert_eq!(Chat::default().earlier(1000), None);
+        let mut chat = kept_chat();
+        let told = chat.earlier(10_000).expect("something asked");
+        assert_eq!(
+            told,
+            "User: Cắt khoảng lặng giúp anh\n\n\
+             [tools used: timeline_read, clip_cut_silences]\n\n\
+             Assistant: Em đã cắt xong."
+        );
+        chat.send("Thêm nhạc nền");
+        let latest = chat.earlier(20).expect("the latest");
+        assert_eq!(latest, "User: Thêm nhạc nền");
+    }
 
     /// The CLI's recorded lines (concat-assistant's fixtures), read as the
     /// session reads them: every event in order, `Other` left out.
