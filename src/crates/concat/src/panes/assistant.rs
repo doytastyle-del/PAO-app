@@ -13,8 +13,9 @@
 //!   on loopback, behind a token it mints, listed nowhere, its API
 //!   live-only - the project on screen and nothing else, always lent,
 //!   never another project opened or made, no speech model fetched or
-//!   removed - and writing only into the project's `exports` folder,
-//!   never over the project's own files. It shares the window's export
+//!   removed - and writing only into the project's `exports` folder and
+//!   the export folder the person chose on the Export sheet
+//!   ([`export_destination`]), never over the project's own files. It shares the window's export
 //!   slot, models and reverse slot, as the Automation page's server does,
 //!   and is apart from that one: switching Automation off or restarting
 //!   it never touches this.
@@ -51,8 +52,8 @@ use crate::studio::{Models, Studio, sync};
 use crate::ui::{App, AssistantAccount, AssistantData, AssistantItemData, PaneKind};
 use chat::{Chat, Effect, Notice, RowKind, Step, Tone};
 
-/// The folder under the project the assistant may write into: its
-/// exports, and nowhere else.
+/// The folder under the project the assistant writes into when the person
+/// has chosen no export folder of their own.
 pub const EXPORTS: &str = "exports";
 
 /// A model the assistant offers: the word Preferences keep it by, the
@@ -280,6 +281,9 @@ pub struct AssistantPane {
     /// Moved on each time a message is taken, for the field to be emptied:
     /// one that could not be sent stays in it.
     sent: i32,
+    /// Where the conversation was last told its exports go: the next
+    /// message says so again when the person has chosen another folder.
+    told: Option<PathBuf>,
     /// The Claude account, for Settings.
     pub account: Account,
     /// Moved on at each ask of the account, so an older answer is dropped.
@@ -364,7 +368,7 @@ impl AssistantPane {
                     self.model_changed(studio);
                 }
             }
-            AssistantMsg::Send(text) => self.send(&text),
+            AssistantMsg::Send(text) => self.send(studio, &text),
             AssistantMsg::Stop => {
                 if self.chat.running
                     && let Some(session) = &self.session
@@ -574,7 +578,7 @@ impl AssistantPane {
             self.phase = Phase::NoProject;
             return;
         };
-        let started = start_server(studio, &project).and_then(|(address, token, exports)| {
+        let started = start_server(studio, &project).and_then(|(address, token, destination)| {
             let exe = std::env::current_exe()
                 .map_err(|error| tf("assistant.ownProgramMissing", &[&error]))?;
             let model = self.model.clone();
@@ -582,9 +586,10 @@ impl AssistantPane {
             config.mcp = Some(McpServer::window(exe, address.to_string(), token));
             config.system_prompt = Some(system_prompt(
                 &project,
-                &exports,
+                &destination,
                 &reply_language(&studio.host.dirs),
             ));
+            self.told = Some(destination);
             let inbox = Arc::new(Inbox {
                 generation: self.generation,
                 events: Mutex::new(Vec::new()),
@@ -784,7 +789,7 @@ impl AssistantPane {
         self.begin(studio);
     }
 
-    fn send(&mut self, text: &str) {
+    fn send(&mut self, studio: &Studio, text: &str) {
         let text = text.trim();
         if text.is_empty() || !self.can_send() {
             return;
@@ -792,12 +797,26 @@ impl AssistantPane {
         let Some(session) = &self.session else {
             return;
         };
-        match session.send(text) {
+        // Another export folder chosen since Claude was last told: said in
+        // front of the message, which the chat shows as typed.
+        let destination = self
+            .project
+            .as_deref()
+            .map(|project| export_destination(studio, project));
+        let moved = destination.is_some() && destination != self.told;
+        let message = match destination.as_deref().filter(|_| moved) {
+            Some(folder) => format!("{}\n\n{text}", moved_note(folder)),
+            None => text.to_owned(),
+        };
+        match session.send(&message) {
             Ok(()) => {
                 // Never what the person typed.
                 log::info!("assistant: asked, {} characters", text.chars().count());
                 self.chat.send(text);
                 self.sent += 1;
+                if moved {
+                    self.told = destination;
+                }
             }
             Err(error) => {
                 log::warn!("assistant: could not send a message: {error}");
@@ -1079,8 +1098,60 @@ pub fn folder(dirs: &concat_host::AppDirs) -> PathBuf {
     dirs.data.join("assistant")
 }
 
+/// Where the assistant exports for `project`: the folder the person chose
+/// with the Export sheet's Browse - for this project, or last in any - as
+/// the sheet itself would export to; with none chosen, the project's own
+/// `exports` folder, never the project's folder, whose files are not the
+/// assistant's to write over.
+pub fn export_destination(studio: &Studio, project: &str) -> PathBuf {
+    destination_for(&studio.export.folder, project)
+}
+
+/// [`export_destination`] for the sheet's folder `chosen` - the project's
+/// own when nothing was picked.
+fn destination_for(chosen: &str, project: &str) -> PathBuf {
+    let project_folder = Path::new(project);
+    let project_folder = project_folder
+        .canonicalize()
+        .unwrap_or_else(|_| project_folder.to_path_buf());
+    let picked = Path::new(chosen);
+    let picked = picked
+        .canonicalize()
+        .unwrap_or_else(|_| picked.to_path_buf());
+    if !chosen.is_empty() && picked != project_folder && picked.is_dir() {
+        return picked;
+    }
+    let exports = project_folder.join(EXPORTS);
+    exports.canonicalize().unwrap_or(exports)
+}
+
+/// What the next message says in front when the person has chosen another
+/// export folder since Claude was told: in English, for the model.
+fn moved_note(folder: &Path) -> String {
+    format!(
+        "(PAO: the user chose another export folder in PAO's Export sheet. From now on an \
+         export goes in {}.)",
+        serde_json::to_string(&folder.display().to_string()).unwrap_or_default()
+    )
+}
+
+/// Lets the assistant's server write under the export folder the person
+/// chose (see [`export_destination`]), as it stands now: called when its
+/// server starts and whenever the Export sheet's Browse picks another.
+pub(crate) fn share_export_folder(studio: &Studio) {
+    let Some(project) = open_project(studio) else {
+        return;
+    };
+    let destination = export_destination(studio, &project);
+    *studio
+        .host
+        .assistant_roots
+        .write()
+        .unwrap_or_else(PoisonError::into_inner) = vec![destination];
+}
+
 /// Starts the assistant's server for `project`, replacing one that runs:
-/// its address, its token and the folder it writes into.
+/// its address, its token and the folder it exports into.
 fn start_server(
     studio: &mut Studio,
     project: &str,
@@ -1090,6 +1161,9 @@ fn start_server(
     std::fs::create_dir_all(&exports)
         .map_err(|error| tf("common.couldNotCreateFolder", &[&exports.display(), &error]))?;
     let exports = exports.canonicalize().unwrap_or(exports);
+    share_export_folder(studio);
+    let roots = Arc::clone(&studio.host.assistant_roots);
+    let destination = export_destination(studio, project);
     studio.host.assistant_lease = concat_api::live::Lease::new();
     let lease = studio.host.assistant_lease.clone();
     let exporter = studio.host.exporter.clone();
@@ -1118,6 +1192,7 @@ fn start_server(
         api.caption_by_default(captioning);
         api.share_speech(speech);
         api.share_reversers(reversers);
+        api.share_write_roots(roots);
         // Always lent: this server exists to edit the project on screen.
         api.share_window(Arc::new(crate::live::Live::new(
             Arc::new(AtomicBool::new(true)),
@@ -1133,10 +1208,10 @@ fn start_server(
     let token = server.token();
     studio.host.assistant_server = Some(server);
     log::info!(
-        "assistant: server on {address}, writing into {}",
-        exports.display()
+        "assistant: server on {address}, exporting into {}",
+        destination.display()
     );
-    Ok((address, token, exports))
+    Ok((address, token, destination))
 }
 
 /// Stops the assistant's server, if it runs: its lease ended first, so a
@@ -1471,7 +1546,11 @@ pub fn system_prompt(project: &str, exports: &Path, language: &str) -> String {
          you are not sure what is on it.\n\
          - Make one small change at a time. After a change that shows, look at it with \
          preview_frame.\n\
-         - Do not export unless the user asks you to. An export goes in {exports}.\n\
+         - Do not export unless the user asks you to. An export goes in {exports}: the folder \
+         the user chose in PAO's Export sheet, or the project's exports folder when they chose \
+         none; name the file as the user calls the video, accents and all. To export \
+         somewhere else, ask the user to pick that folder with Browse in PAO's Export sheet: \
+         you can write there from then on, and you will be told.\n\
          - You can caption a clip from what is said in it: captions_transcribe hears its words, \
          each with its time - in Vietnamese by default in a Vietnamese window, or pass language - \
          and captions_place lays them down from that hearing's job, in short runs, whole lines or \
@@ -1821,6 +1900,34 @@ mod tests {
         for id in ["", "-x", "--model", "a b", "x;rm", "ý", &"a".repeat(201)] {
             assert!(!valid_model_id(id), "{id}");
         }
+    }
+
+    /// Exports go where the person chose on the Export sheet; with no
+    /// pick - the sheet on the project's own folder - or a pick gone, into
+    /// the project's `exports`, never the project's folder itself. A new
+    /// pick is said to Claude as a quoted path.
+    #[test]
+    fn exports_go_to_the_folder_chosen_on_the_sheet() {
+        let root = std::env::temp_dir().join(format!("pao-destination-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let project = root.join("Reel");
+        let chosen = root.join("video edit");
+        std::fs::create_dir_all(project.join(EXPORTS)).unwrap();
+        std::fs::create_dir_all(&chosen).unwrap();
+        let project_text = project.to_string_lossy().into_owned();
+        let exports = project.join(EXPORTS).canonicalize().unwrap();
+        assert_eq!(destination_for("", &project_text), exports);
+        assert_eq!(destination_for(&project_text, &project_text), exports);
+        assert_eq!(
+            destination_for(&root.join("gone").to_string_lossy(), &project_text),
+            exports
+        );
+        let picked = destination_for(&chosen.to_string_lossy(), &project_text);
+        assert_eq!(picked, chosen.canonicalize().unwrap());
+        let note = moved_note(&picked);
+        let quoted = serde_json::to_string(&picked.display().to_string()).unwrap();
+        assert!(note.contains(&quoted), "{note}");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

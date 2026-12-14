@@ -84,13 +84,19 @@ pub struct Host {
     /// The Claude assistant's own server, while its pane is open on a
     /// project (`crate::panes::assistant`): loopback, a token it mints,
     /// listed nowhere, lending the project on screen and nothing else, and
-    /// writing only into that project's `exports` folder. Apart from
+    /// writing only into that project's `exports` folder and the export
+    /// folder the person chose (`assistant_roots`). Apart from
     /// `server`, so the Automation page switching its server off or
     /// restarting it never touches the assistant's.
     pub assistant_server: Option<concat_server::Server>,
     /// `assistant_server`'s hold on the window, as `server_lease` is
     /// `server`'s.
     pub assistant_lease: concat_api::live::Lease,
+    /// The folders `assistant_server` may write under besides the
+    /// project's `exports`: the export folder the person chose on the
+    /// Export sheet, kept up to date as they choose another
+    /// (`crate::panes::assistant::share_export_folder`).
+    pub assistant_roots: std::sync::Arc<std::sync::RwLock<Vec<std::path::PathBuf>>>,
 }
 
 impl Drop for Host {
@@ -137,6 +143,7 @@ impl Host {
             server_lease: concat_api::live::Lease::new(),
             assistant_server: None,
             assistant_lease: concat_api::live::Lease::new(),
+            assistant_roots: Default::default(),
         };
         // Every effect's pipeline, compiled while the window opens rather
         // than at the first frame each effect draws.

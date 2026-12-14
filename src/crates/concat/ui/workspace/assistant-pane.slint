@@ -13,7 +13,7 @@ import { I18n } from "../i18n.slint";
 import { Theme } from "../theme/theme.slint";
 import { Glyph, Icon } from "../icons.slint";
 import { Focus } from "../util.slint";
-import { Button, Field } from "../primitives/modal.slint";
+import { Button, CopyChip, Field } from "../primitives/modal.slint";
 import { ThinScrollbar } from "../primitives/scrollbar.slint";
 import { ResizeBox } from "../primitives/resize-box.slint";
 import { Tip } from "../primitives/tooltip.slint";
@@ -177,6 +177,20 @@ component ChatScroll inherits Rectangle {
     }
 }
 
+// A message's words, selectable and never editable: a caption, a script or a
+// path Claude wrote is something to paste somewhere else, and a sentence
+// that cannot be lifted off the screen has to be retyped from a screenshot.
+// Dragged over, or double-clicked, it selects; Cmd+C (Ctrl+C) copies.
+component ChatText inherits TextInput {
+    read-only: true;
+    single-line: false;
+    wrap: word-wrap;
+    color: Theme.fg;
+    font-size: Theme.fs-prose;
+    selection-background-color: Theme.accent;
+    selection-foreground-color: Theme.on-accent;
+}
+
 // One row of the conversation, drawn as what it is.
 component ChatRow inherits VerticalLayout {
     in property <AssistantItemData> item;
@@ -197,22 +211,29 @@ component ChatRow inherits VerticalLayout {
                 padding-right: 10px;
                 padding-top: 7px;
                 padding-bottom: 7px;
-                Text {
+                ChatText {
                     text: root.item.text;
-                    color: Theme.fg;
-                    font-size: Theme.fs-prose;
-                    wrap: word-wrap;
                 }
             }
         }
     }
 
-    // Claude's answer: the column's own ground, full width.
-    if root.item.kind == 1: Text {
-        text: root.item.text;
-        color: Theme.fg;
-        font-size: Theme.fs-prose;
-        wrap: word-wrap;
+    // Claude's answer: the column's own ground, full width, and a Copy
+    // chip over its corner while the pointer is on it, for the whole
+    // answer at once. The hover is the parent's, so it holds over the
+    // words, which take the presses for a selection.
+    if root.item.kind == 1: reply := TouchArea {
+        VerticalLayout {
+            ChatText {
+                text: root.item.text;
+            }
+        }
+
+        if reply.has-hover && root.item.text != "": CopyChip {
+            x: parent.width - self.width;
+            y: 0;
+            text: root.item.text;
+        }
     }
 
     // A tool: its mark for how it went, and what it is doing in words.
@@ -277,17 +298,15 @@ component ChatRow inherits VerticalLayout {
             padding: 8px;
             spacing: 3px;
 
-            Text {
+            ChatText {
                 text: root.item.text;
                 color: root.item.tone == 2 ? Theme.danger : Theme.fg-muted;
                 font-size: Theme.fs;
-                wrap: word-wrap;
             }
-            if root.item.detail != "": Text {
+            if root.item.detail != "": ChatText {
                 text: root.item.detail;
                 color: Theme.fg-muted;
                 font-size: Theme.fs-sm;
-                wrap: word-wrap;
             }
         }
     }
