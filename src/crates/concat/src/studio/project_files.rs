@@ -683,9 +683,15 @@ impl Studio {
         }
         match msg {
             crate::panes::Msg::Export(msg) => {
+                let chose = matches!(msg, crate::panes::export::ExportMsg::FolderChosen(_));
                 let mut pane = std::mem::take(&mut self.export);
                 pane.update(msg, self);
                 self.export = pane;
+                // The assistant may export into a folder chosen there from
+                // now on; read once the sheet is back with its pick.
+                if chose {
+                    crate::panes::assistant::share_export_folder(self);
+                }
             }
             crate::panes::Msg::Settings(msg) => {
                 let mut pane = std::mem::take(&mut self.settings);

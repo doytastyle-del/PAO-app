@@ -434,6 +434,10 @@ pub struct Api {
     /// template, an export or a preview file lands under one of these.
     /// Empty means anywhere, for the process's own owner at a terminal.
     roots: Vec<PathBuf>,
+    /// More roots, kept by whoever embeds this API and changed while it
+    /// runs: the window's chosen export folder, for the assistant's server
+    /// (see [`Api::share_write_roots`]).
+    shared_roots: Option<Arc<std::sync::RwLock<Vec<PathBuf>>>>,
     /// Which project folders are open on this machine, across this API
     /// and a window it is embedded in.
     open: OpenProjects,
@@ -530,6 +534,7 @@ impl Api {
             exporter: Exporter::new(),
             sessions: BTreeMap::new(),
             roots: Vec::new(),
+            shared_roots: None,
             open: OpenProjects::default(),
             events,
             jobs: Jobs::default(),
@@ -717,6 +722,16 @@ impl Api {
         &self.roots
     }
 
+    /// Lets writes land under the folders in `roots` too, beside those of
+    /// [`Api::restrict_writes_to`], as the list stands at each write: the
+    /// embedder changes it while the API runs - the window, when the
+    /// person picks another export folder. It widens a confined API only;
+    /// one that confines nothing stays so. The embedder canonicalises the
+    /// folders it puts in.
+    pub fn share_write_roots(&mut self, roots: Arc<std::sync::RwLock<Vec<PathBuf>>>) {
+        self.shared_roots = Some(roots);
+    }
+
     /// `path` as somewhere this API may write, or why not.
     fn writable(&self, path: &str) -> Result<(), ApiError> {
         if self.roots.is_empty() {
@@ -745,7 +760,14 @@ impl Api {
             return Err(outside());
         }
         let target = resolved(given);
-        if self.roots.iter().any(|root| target.starts_with(root)) {
+        let shared = self.shared_roots.as_ref().is_some_and(|shared| {
+            shared
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .iter()
+                .any(|root| target.starts_with(root))
+        });
+        if shared || self.roots.iter().any(|root| target.starts_with(root)) {
             Ok(())
         } else {
             Err(outside())
@@ -6676,6 +6698,50 @@ mod tests {
                 .as_str()
                 .is_some_and(|written| written.ends_with("first.png"))
         );
+    }
+
+    /// A root the embedder shares is written under as it stands at each
+    /// write: refused before the folder is put in, taken after, refused
+    /// again once it is taken out; and a `..` out of it is still refused.
+    #[test]
+    fn a_shared_root_is_written_under_as_it_stands() {
+        let (mut api, scratch, _events) = api();
+        let allowed = scratch.path().join("allowed");
+        let chosen = scratch.path().join("chosen");
+        std::fs::create_dir_all(&allowed).expect("allowed");
+        std::fs::create_dir_all(&chosen).expect("chosen");
+        api.restrict_writes_to(vec![allowed.clone()]);
+        let shared = Arc::new(std::sync::RwLock::new(Vec::new()));
+        api.share_write_roots(Arc::clone(&shared));
+        let inside = allowed.to_string_lossy().into_owned();
+        ok(api.dispatch(Request::ProjectCreate {
+            location: inside.clone(),
+            name: "In".to_owned(),
+            video: None,
+        }));
+        let path = format!("{inside}/In");
+        let frame = |output: String| Request::PreviewFrame {
+            path: path.clone(),
+            time: 0.0,
+            output: Some(output),
+            width: Some(16),
+            height: Some(9),
+        };
+        let there = chosen.join("frame.png").to_string_lossy().into_owned();
+        assert_eq!(
+            err(api.dispatch(frame(there.clone()))).code,
+            ErrorCode::Refused
+        );
+        shared
+            .write()
+            .expect("the list")
+            .push(chosen.canonicalize().expect("chosen"));
+        ok(api.dispatch(frame(there.clone())));
+        assert!(chosen.join("frame.png").is_file());
+        let escape = format!("{}/../elsewhere/frame.png", chosen.display());
+        assert_eq!(err(api.dispatch(frame(escape))).code, ErrorCode::Refused);
+        shared.write().expect("the list").clear();
+        assert_eq!(err(api.dispatch(frame(there))).code, ErrorCode::Refused);
     }
 
     #[test]
