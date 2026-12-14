@@ -397,3 +397,15 @@ folder's `README.md` and `manifest.json` (each entry's `source` and
 
 The files were trimmed, faded, loudness-normalised and encoded to AAC for
 the app; those edits are dedicated to the public domain as well.
+
+## Music library (PAO)
+
+The Audio page's Music library ("Kho nhạc") lists instrumental tracks from
+FreePD (https://freepd.com), whose music is dedicated to the public domain
+under CC0 1.0, so none owes attribution. The app does not carry them: each
+is downloaded, unchanged, the first time it is played or added, from the
+public mirrors https://github.com/0lhi/FreePD and
+https://github.com/SoundSafari/CC0-1.0-Music (its `freepd.com` folder only),
+and checked against the digest in
+`src/crates/concat-host/music/manifest.json`; see that folder's
+`README.md`.

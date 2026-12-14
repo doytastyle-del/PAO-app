@@ -2152,6 +2152,7 @@ impl Studio {
         // The Audio page.
         sync(&models.sounds_mine, self.sounds.mine());
         sync(&models.sounds_concat, self.sounds.concat_rows());
+        sync(&models.sounds_music, self.sounds.music_rows());
         {
             use crate::panes::sounds::ConcatState;
             let page = app.global::<crate::ui::Sounds>();
@@ -2163,6 +2164,7 @@ impl Studio {
                 ConcatState::Offline => 4,
             });
             page.set_concat_category(self.sounds.category as i32);
+            page.set_music_category(self.sounds.music_category as i32);
         }
         app.global::<crate::ui::Sounds>()
             .set_importing(self.sounds.importing);

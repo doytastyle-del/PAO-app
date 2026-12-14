@@ -82,6 +82,13 @@ export global Sounds {
     callback load-concat();
     callback concat-category-changed(index: int);
 
+    /// The Music library: tracks free of rights and without words, each
+    /// downloaded the first time it is heard or laid down, narrowed to the
+    /// mood picked - 0 All, then Upbeat, Playful, Electronic, Groove.
+    in property <[SoundCardData]> music;
+    in property <int> music-category;
+    callback music-category-changed(index: int);
+
     /// The Import button: the system's picker, for sound files.
     callback import();
     /// A row clicked: play it, or pause it when it is the one playing.

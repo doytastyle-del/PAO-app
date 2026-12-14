@@ -2091,6 +2091,7 @@ export component MediaPane inherits Rectangle {
     property <int> audio-category: Sounds.concat-state == 2 ? 1 : 0;
     property <bool> sounds-open: true;
     property <bool> builtin-open: true;
+    property <bool> music-open: true;
     property <bool> voices-open: true;
     /// How far left the page strip can be pushed: nothing, while its chips
     /// fit. See `strip`.
@@ -2482,6 +2483,28 @@ export component MediaPane inherits Rectangle {
                                 clicked => {
                                     root.audio-category = 1;
                                     Sounds.concat-category-changed(index);
+                                }
+                            }
+                        }
+                        // The Music library, by mood, in the order of the
+                        // window's MUSIC_CATEGORIES after All.
+                        CategoryHeading {
+                            height: 26px;
+                            title: I18n.t("sounds.musicLibrary");
+                            open: root.music-open;
+                            toggled => { root.music-open = !root.music-open; }
+                        }
+                        if root.music-open: VerticalLayout {
+                            spacing: 1px;
+                            for label[index] in [I18n.t("sounds.all"), I18n.t("sounds.musicUpbeat"),
+                                I18n.t("sounds.musicPlayful"), I18n.t("sounds.musicElectronic"),
+                                I18n.t("sounds.musicGroove")]: CategoryRow {
+                                height: 24px;
+                                label: label;
+                                current: root.audio-category == 2 && Sounds.music-category == index;
+                                clicked => {
+                                    root.audio-category = 2;
+                                    Sounds.music-category-changed(index);
                                 }
                             }
                         }
@@ -2928,6 +2951,24 @@ export component MediaPane inherits Rectangle {
                     }
                     SoundList {
                         items: Sounds.concat;
+                    }
+                }
+
+                // The Music library: instrumental tracks free of rights,
+                // narrowed to the mood picked; each downloaded the first
+                // time it is heard or laid down, its card showing how far.
+                if root.tab == 8 && root.audio-category == 2: VerticalLayout {
+                    padding: 8px;
+                    spacing: 8px;
+
+                    Text {
+                        text: I18n.t("sounds.musicHint");
+                        color: Theme.fg-muted;
+                        font-size: Theme.fs-prose;
+                        wrap: word-wrap;
+                    }
+                    SoundList {
+                        items: Sounds.music;
                     }
                 }
 

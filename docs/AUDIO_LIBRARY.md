@@ -14,6 +14,18 @@ in `src/crates/concat-host/sounds/README.md` and THIRD_PARTY_NOTICES.md.
 Concat's own list was never published (the address below answers 404), and
 PAO does not ask for it (`concat_host::sounds::ONLINE`).
 
+Beside it, the **Music library** shelf ("Kho nhạc") lists instrumental
+tracks by mood - Upbeat, Playful, Electronic, Groove - from
+`src/crates/concat-host/music/manifest.json`, compiled in. Their files are
+not carried: an entry there also has `urls`, `https` addresses tried in
+order, and a track is downloaded from them the first time it is heard or
+laid down, checked against its `sha256` like any sound, and kept in the
+cache. Those addresses are public mirrors of FreePD's CC0 music, not
+Concat's, so `ONLINE` does not govern them; the tests refuse any other
+host. The API's `sounds.list` and `sounds.place` offer the tracks too.
+Where they come from and how they were picked is in that folder's
+`README.md`.
+
 To add a sound: put the file in that folder, add its entry to
 `manifest.json` (a `category` from the list above, its `bytes` and
 `sha256`), and run `cargo test -p concat-host sounds` - the tests refuse a

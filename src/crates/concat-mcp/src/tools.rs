@@ -566,7 +566,7 @@ pub fn catalogue() -> Vec<Tool> {
         method(
             "sounds_list",
             "List the built-in sounds",
-            "The sound effects and music PAO carries, all free to use (CC0): each one's `id`, Vietnamese `name`, `category` (Whoosh, Impact, Riser, Pop, Ding, Fun, Ambience, Music) and length in seconds. Lay one with `sound_add`.",
+            "The sound effects and music PAO carries, then its Music library's tracks, all free to use (CC0): each one's `id`, `name`, `category` and length in seconds. A built-in sound's name is Vietnamese and its category one of Whoosh, Impact, Riser, Pop, Ding, Fun, Ambience, Music; a track's name is its title and its category its mood - Upbeat, Playful, Electronic or Groove - instrumental, without words, for background music under a sales video. Lay one with `sound_add`.",
             "sounds.list",
             Raw,
         )
@@ -574,7 +574,7 @@ pub fn catalogue() -> Vec<Tool> {
         method(
             "sound_add",
             "Add a sound effect or music",
-            "Puts one of the built-in sounds (`soundId`, an `id` from `sounds_list`) on the timeline at `start` seconds, on the first lane with room, in one undoable step: its file is copied into the project and brought into the bin. A whoosh for a cut starts a little before it; music for the whole video starts at 0.",
+            "Puts one of the built-in sounds or Music library tracks (`soundId`, an `id` from `sounds_list`) on the timeline at `start` seconds, on the first lane with room, in one undoable step: its file is copied into the project and brought into the bin; a track is downloaded first, the first time, which can take some seconds. A whoosh for a cut starts a little before it; music for the whole video starts at 0.",
             "sounds.place",
             Summary,
         ),
