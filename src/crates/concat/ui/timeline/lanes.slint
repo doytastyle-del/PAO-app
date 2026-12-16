@@ -182,7 +182,8 @@ component Clip inherits Rectangle {
     callback pointer-at(x: length);
     callback released();
     /// A press and release that never travelled, on the body rather than
-    /// an edge: a click, at this x in the clip. The playhead goes there.
+    /// an edge: a click, at this x in the clip. It selects; the playhead
+    /// stays where it was.
     callback clicked(x: length);
     callback context-requested();
     /// The pointer over this clip, at this x in it, and then not. For the
@@ -1323,10 +1324,12 @@ export component Lanes inherits Rectangle {
     in property <float> duration-seconds;
     /// Hand tool: wheel and drag pan time instead of scrolling the stack.
     in property <bool> pan-mode: false;
-    /// A click on a clip or on an empty lane sends the playhead there, as
-    /// a click on the ruler does. Off, the ruler alone moves the playhead:
-    /// a click in the lanes selects, or clears the selection, and the
-    /// playhead stays where it was.
+    /// A click on an empty lane sends the playhead there, as a click on
+    /// the ruler does. Off, the ruler alone moves the playhead: a click in
+    /// the lanes clears the selection and the playhead stays where it was.
+    /// A click on a clip never moves it (PAO): the clip is selected and the
+    /// playhead stays on the frame it was set to, so a cut lined up on one
+    /// clip can be made on another.
     in property <bool> click-moves-playhead: true;
     /// The preview axis: a hairline follows the pointer across the lanes
     /// and the monitor shows the frame under it. Off, the lanes say nothing
@@ -1855,20 +1858,12 @@ export component Lanes inherits Rectangle {
                 root.clip-dragging = false;
                 root.clip-released();
             }
-            // Click anywhere on the timeline and the playhead goes there,
-            // a clip included: it is selected and the playhead lands on it.
-            // Not under a finger: the lanes are held at the playhead there,
-            // and a tap that moved it would slide the whole cut half a
-            // screen to bring the clip to the middle - the clip tapped
-            // would leap away from the thumb that tapped it. A tap selects;
-            // the lanes stay where they were, the way they do in every
-            // phone editor. Nor where the ruler alone is to move the
-            // playhead (see `click-moves-playhead`): the click selects.
-            clicked(x) => {
-                if (!root.finger && root.click-moves-playhead) {
-                    root.scrubbed(Math.max(0, root.seconds-at(self.x + x)));
-                }
-            }
+            // A click on a clip selects it and leaves the playhead alone
+            // (PAO), as in the editors people come from: the playhead set
+            // on one clip for a cut stays there while another clip is
+            // picked to make the cut on. Concat sent the playhead to the
+            // click; the ruler and an empty lane still do.
+            clicked(x) => {}
             hovered(x) => { root.hover-at(self.x + x); }
             hover-ended => { root.hover-off(); }
             context-requested => {
