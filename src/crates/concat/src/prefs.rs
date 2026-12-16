@@ -134,11 +134,10 @@ pub struct Preferences {
     /// it is put. Off by default: a click past the last clip lands there, so
     /// a clip can be dropped at the playhead beyond everything else.
     pub playhead_stops_at_end: bool,
-    /// A click on a clip or on an empty lane sends the playhead there, as
-    /// a click on the ruler does. `None` is on, the way the timeline has
-    /// always answered a click. Off, the ruler alone moves the playhead and
-    /// a click in the lanes only selects: for whoever picks clips all over
-    /// the cut and wants the monitor left where it was. Read it through
+    /// A click on an empty lane sends the playhead there, as a click on
+    /// the ruler does. `None` is on. Off, the ruler alone moves the
+    /// playhead. A click on a clip never moves it in PAO, whatever this
+    /// says: it only selects. Read it through
     /// [`Preferences::click_moves_playhead`].
     pub click_moves_playhead: Option<bool>,
     /// The playhead snaps as it is scrubbed: within a few pixels of the
@@ -343,8 +342,8 @@ impl Preferences {
         self.vu_meters.unwrap_or(true)
     }
 
-    /// Whether a click in the lanes moves the playhead; see the field of
-    /// the same name.
+    /// Whether a click on an empty lane moves the playhead; see the field
+    /// of the same name.
     pub fn click_moves_playhead(&self) -> bool {
         self.click_moves_playhead.unwrap_or(true)
     }

@@ -59,8 +59,8 @@ pub enum SettingsMsg {
     /// The log level's row: an index into [`LOG_LEVELS`].
     LogLevelChanged(i32),
     PlayheadStopsChanged(bool),
-    /// The switch over whether a click in the lanes moves the playhead; see
-    /// `Preferences::click_moves_playhead`.
+    /// The switch over whether a click on an empty lane moves the
+    /// playhead; see `Preferences::click_moves_playhead`.
     ClickMovesPlayheadChanged(bool),
     /// The scrub copies switch: whether every video gets a small copy that
     /// a scrub reads; see `Preferences::scrub_copies`.

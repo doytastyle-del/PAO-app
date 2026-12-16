@@ -59,6 +59,7 @@ Hiệu ứng chữ còn nằm trong mục **Hiệu ứng › Chữ**: *Tô sáng
 
 ## Âm thanh
 
+- **Chọn clip:** nhấp vào clip chỉ chọn clip đó, đầu phát đứng yên. Muốn dời đầu phát thì nhấp lên thước thời gian hoặc chỗ trống trên dòng thời gian. Có thể tắt việc nhấp chỗ trống trong Cài đặt › **Nhấp vào chỗ trống di chuyển đầu phát**.
 - **Kho âm thanh có sẵn:** trong thư viện, mở trang **Âm thanh**, kệ **Âm thanh có sẵn** chia theo nhóm: Tiếng vút (chuyển cảnh), Va chạm, Dâng trào, Tiếng bật (chữ, sticker hiện ra), Chuông & ting ting (giá, tiền), Vui nhộn, Âm thanh môi trường và Nhạc nền. Nhấp vào một âm thanh để nghe thử, nhấn **+** để thêm tại đầu phát, hoặc kéo thả vào dòng thời gian. Âm thanh đi kèm app, không cần mạng, và đều miễn phí bản quyền (CC0): dùng cho video bán hàng thoải mái, không phải ghi nguồn.
 - **Kho nhạc:** cũng trong trang **Âm thanh**, 74 bài nhạc không lời, vui, hợp làm nhạc nền video bán hàng, chia theo nhóm Vui tươi, Tinh nghịch, Điện tử, Sôi động. Dùng như kho âm thanh: nhấp để nghe, **+** để thêm, hoặc kéo vào dòng thời gian. Lần đầu nghe hay thêm một bài, app tải bài đó từ GitHub (vài giây, thẻ hiện tiến độ) rồi giữ lại trên máy. Nhạc lấy từ FreePD, miễn phí bản quyền (CC0): dùng thương mại thoải mái, không phải ghi nguồn. Trợ lý Claude cũng chọn được nhạc trong kho này, ví dụ "thêm nhạc nền vui tươi cho cả video".
 - **Âm thanh của tôi:** nhập tệp âm thanh của anh một lần, sau đó dùng được ở mọi dự án.
