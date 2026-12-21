@@ -1081,7 +1081,7 @@
   "start.reportProblem": "Report a problem",
   "start.safeMode": "PAO closed while starting once, so it draws in software until its next update: slower, but it opens. To try the graphics card now, turn on Draw on the GPU in Settings > General.",
   "start.sanHang": "Săn hàng win",
-  "start.sanHangFailed": "Could not open Săn hàng win. Double-click Mở Săn Hàng.command in Documents › tự tìm sản phẩm to see why.",
+  "start.sanHangFailed": "Could not open Săn hàng win. Double-click Mở Săn Hàng.command in its folder in Documents to see why.",
   "start.sanHangLoading": "Starting Săn hàng win…",
   "start.sanHangOk": "OK",
   "start.searchProjects": "Search projects",
