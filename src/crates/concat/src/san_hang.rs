@@ -3,8 +3,8 @@
 
 //! Săn hàng win, the person's own product finder, inside the launch screen.
 //!
-//! Săn hàng win is a local web app of theirs, kept in
-//! `~/Documents/tự tìm sản phẩm`, that finds products selling well on
+//! Săn hàng win is a local web app of theirs, kept in `~/Documents` under
+//! one of the names in `FOLDERS`, that finds products selling well on
 //! Facebook, TikTok, Douyin and 1688. Its Make video builds a PAO project
 //! around a video it found and hands it to the window (`open_documents`).
 //! The launch screen shows its page in the projects' panel
@@ -21,8 +21,15 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// Where Săn hàng win lives, under the home folder.
-const FOLDER: &str = "Documents/tự tìm sản phẩm";
+/// Where Săn hàng win may live, under the home folder, first found wins:
+/// the folder it was first made in, then the names of its public
+/// repositories (github.com/doytastyle-del/san-hang-win, san-hang-pao)
+/// as `git clone` leaves them in Documents.
+const FOLDERS: [&str; 3] = [
+    "Documents/tự tìm sản phẩm",
+    "Documents/san-hang-win",
+    "Documents/san-hang-pao",
+];
 /// Its server, in that folder.
 const SERVER: &str = "src/may-chu.js";
 /// Where its server listens (the launcher's `DIA_CHI`).
@@ -39,8 +46,10 @@ pub fn folder() -> Option<PathBuf> {
         return None;
     }
     let home = std::env::var_os("HOME")?;
-    let folder = Path::new(&home).join(FOLDER);
-    folder.join(SERVER).is_file().then_some(folder)
+    FOLDERS
+        .iter()
+        .map(|f| Path::new(&home).join(f))
+        .find(|folder| folder.join(SERVER).is_file())
 }
 
 /// Whether the server answers.
