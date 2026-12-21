@@ -34,7 +34,7 @@ Hướng dẫn đầy đủ: [docs/HUONG-DAN-PAO.md](docs/HUONG-DAN-PAO.md).
 
 PAO hiện chạy trên **macOS 12 trở lên, máy Apple silicon (M1 trở lên)**. Giọng Mông Cổ Orpheus cần macOS 13.3 trở lên.
 
-Cách nhanh nhất: tải `PAO-macos-arm64.zip` ở [bản mới nhất](https://github.com/doytastyle-del/PAO-app/releases/latest), giải nén rồi kéo `PAO.app` vào thư mục Ứng dụng. Lần đầu mở, chuột phải vào PAO › Mở › Mở, vì bản này chưa được Apple chứng nhận. FFmpeg đã kèm sẵn trong app. Các mô hình (phụ đề, giọng đọc, tách nền) PAO tự hỏi tải khi bạn dùng lần đầu.
+Cách nhanh nhất: tải `PAO-macos-arm64.zip` ở [bản mới nhất](https://github.com/doytastyle-del/PAO-app/releases/latest), giải nén rồi kéo `PAO.app` vào thư mục Ứng dụng. Lần đầu mở, chuột phải vào PAO › Mở › Mở, vì bản này chưa được Apple chứng nhận. FFmpeg đã kèm sẵn trong app. Các mô hình (phụ đề, giọng đọc, tách nền) không nằm trong file tải: khi cần, vào Cài đặt của PAO và bấm Tải xuống ở mô hình đó.
 
 Muốn tìm sản phẩm bán chạy ngay trong PAO thì tải thêm [Săn hàng win](https://github.com/doytastyle-del/san-hang-win) vào thư mục Tài liệu.
 
